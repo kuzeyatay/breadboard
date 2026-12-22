@@ -30,7 +30,7 @@ test("Memory Saver defaults on, applies only at launch and persists per profile"
   const root = profile(t);
   const first = launch(root);
   assert.deepEqual(first.switches, ["--breadboard-memory-saver", "--enable-low-end-device-mode",
-    "--renderer-process-limit=6", "--js-flags=--optimize-for-size"]);
+    "--renderer-process-limit=6", "--js-flags=--optimize-for-size --max-old-space-size=768", "--disable-rgba-4444-textures"]);
   assert.deepEqual(first.saver.read(), { enabled: true, active: true });
   assert.deepEqual(first.saver.save(false), { enabled: false, active: true });
   assert.deepEqual(first.saver.save(true), { enabled: true, active: true });
@@ -43,6 +43,24 @@ test("Memory Saver defaults on, applies only at launch and persists per profile"
   assert.deepEqual(second.saver.save(true), { enabled: true, active: false });
   assert.deepEqual(second.saver.launchArgs(), first.switches);
   assert.deepEqual(launch(root).switches, first.switches);
+});
+
+test("a managed relaunch upgrades the old shared heap and color settings once", t => {
+  const root = profile(t);
+  const old = [".", "--breadboard-dev", "--breadboard-memory-saver", "--enable-low-end-device-mode",
+    "--renderer-process-limit=6", "--js-flags=--optimize-for-size"];
+  const previous = new MemorySaver(root, old);
+  assert.equal(previous.needsBootstrap(), true);
+  const { switches, saver } = launch(root, old);
+  assert.deepEqual(switches, [...old.slice(0, -1), "--js-flags=--optimize-for-size --max-old-space-size=768", "--disable-rgba-4444-textures"]);
+  const withColor = launch(root, [...old, "--disable-rgba-4444-textures"]);
+  assert.deepEqual([...withColor.switches].sort(), [...switches].sort());
+  const custom = [...old, "--js-flags=--max-old-space-size=1536"];
+  assert.equal(new MemorySaver(root, custom).needsBootstrap(), false);
+  assert.deepEqual(launch(root, custom).switches.filter(s => s.startsWith("--js-flags=")), [custom.at(-1)]);
+  saver.save(false);
+  assert.deepEqual(saver.launchArgs(), [".", "--breadboard-dev"]);
+  assert.deepEqual(launch(root, old).switches, [".", "--breadboard-dev"]);
 });
 
 test("explicit policies remain intact and failed writes retain the saved value", t => {

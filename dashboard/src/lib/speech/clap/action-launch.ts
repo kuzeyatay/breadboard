@@ -23,7 +23,7 @@ export async function openGestureAction(launch: Omit<GestureLaunch, 'at'>, actio
       localStorage.removeItem(key);
     }
     localStorage.setItem(PREFIX + token, JSON.stringify({ ...launch, at: Date.now() }));
-    href = '/dashboard?';
+    href = '/terminal?';
     href += `${GESTURE_LAUNCH_PARAM}=${token}`;
   }
   try {

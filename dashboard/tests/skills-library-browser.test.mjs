@@ -69,12 +69,12 @@ test("My skills opens ready documents, explains failures, searches across pages,
   await library.getByRole("button", { name: /^\/book\s/ }).click();
   await page.getByRole("button", { name: "Use /book", exact: true }).click();
   assert.equal(await page.evaluate(() => window.usedSkill), "document:book");
-  await page.getByRole("button", { name: "← Back to skills" }).click();
+  await page.getByRole("button", { name: "Back to skills", exact: true }).click();
   for (const slug of ["building", "failed"]) {
     await library.getByRole("button", { name: new RegExp(`^/${slug}\\s`) }).click();
     assert.equal(await page.getByRole("button", { name: `Use /${slug}`, exact: true }).count(), 0);
     await page.getByText(slug === "failed" ? "Document skill build failed" : "Building document skill", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "← Back to skills" }).click();
+    await page.getByRole("button", { name: "Back to skills", exact: true }).click();
   }
   await page.getByRole("textbox", { name: "Search my skills", exact: true }).fill("writing");
   await page.getByRole("status").filter({ hasText: "54 matching skills" }).waitFor();

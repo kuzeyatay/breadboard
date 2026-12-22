@@ -11,13 +11,15 @@ import {
   IGNORED_AFTER_MS,
   INITIATIVE_MODES,
   INITIATIVE_SOURCES,
+  sourceDefault,
+  sourcePreferences,
+  sourcesRestricted,
   PARK_AFTER_IGNORED_MS,
   normalizeScores,
   type FeedbackLabel,
   type FindingScores,
   type InitiativeMode,
   type InitiativeSettings,
-  type InitiativeSource,
   type LedgerView,
   type SkipReason,
 } from "./gate.ts";
@@ -200,11 +202,10 @@ export class InitiativeStore {
       quietStart: String(row.quiet_start),
       quietEnd: String(row.quiet_end),
       minGapMinutes: Number(row.min_gap_minutes),
-      sources: Object.fromEntries(
-        INITIATIVE_SOURCES.filter((source) => sources[source] === false).map((source) => [source, false]),
-      ) as Partial<Record<InitiativeSource, boolean>>,
+      sources: sourcePreferences(sources),
       pausedUntil: row.paused_until === null ? null : Number(row.paused_until),
       morningBrief: row.morning_brief !== 0,
+      briefOnActivity: row.brief_on_activity === 1,
       callFirst: row.call_first === 1,
     };
   }
@@ -248,8 +249,9 @@ export class InitiativeStore {
     if (input.sources && typeof input.sources === "object") {
       for (const source of INITIATIVE_SOURCES) {
         const value = (input.sources as Record<string, unknown>)[source];
-        if (value === false) sources[source] = false;
-        else if (value === true) delete sources[source];
+        if (typeof value !== "boolean") continue;
+        if (value === sourceDefault(source)) delete sources[source];
+        else sources[source] = value;
       }
     }
     const pausedUntil =
@@ -262,7 +264,7 @@ export class InitiativeStore {
       UPDATE initiative_settings
          SET mode = ?, mode_chosen = MAX(mode_chosen, ?), quiet_start = ?,
              quiet_end = ?, min_gap_minutes = ?,
-             sources = ?, paused_until = ?, morning_brief = ?, call_first = ?, updated_at = datetime('now')
+             sources = ?, paused_until = ?, morning_brief = ?, brief_on_activity = ?, call_first = ?, updated_at = datetime('now')
        WHERE user_id = ?
     `).run(
       mode,
@@ -273,6 +275,7 @@ export class InitiativeStore {
       JSON.stringify(sources),
       pausedUntil,
       (input.morningBrief === undefined ? current.morningBrief : input.morningBrief !== false) ? 1 : 0,
+      (typeof input.briefOnActivity === "boolean" ? input.briefOnActivity : current.briefOnActivity) ? 1 : 0,
       (typeof input.callFirst === "boolean" ? input.callFirst : current.callFirst) ? 1 : 0,
       userId,
     );
@@ -395,9 +398,20 @@ export class InitiativeStore {
     return row ?? null;
   }
 
+  /** One timestamp per account. Never cache message bodies or document bytes. */
+  lastConnectedRead(userId: number): number | undefined {
+    return this.db.prepare("SELECT seen_at FROM initiative_signals_seen WHERE user_id = ? AND signal_id = 'connected:read'")
+      .pluck().get(userId) as number | undefined;
+  }
+
+  markConnectedRead(userId: number, at: number) {
+    this.db.prepare("INSERT OR REPLACE INTO initiative_signals_seen(user_id,signal_id,seen_at) VALUES (?, 'connected:read', ?)")
+      .run(userId, at);
+  }
+
   briefFailuresSince(userId: number, since: number): { count: number; last: number | null } {
     return this.db.prepare(`SELECT COUNT(*) AS count, MAX(started_at) AS last FROM initiative_runs
-      WHERE user_id = ? AND started_at >= ? AND reason IN ('brief_incomplete','brief_not_started')`)
+      WHERE user_id = ? AND started_at >= ? AND reason IN ('brief_incomplete','brief_not_started','brief_delivery_failed')`)
       .get(userId, since) as { count: number; last: number | null };
   }
 
@@ -412,15 +426,17 @@ export class InitiativeStore {
     this.db.prepare("DELETE FROM initiative_pending_judgments WHERE user_id = ? AND item_id = ?").run(userId, itemId);
   }
 
-  pendingJudgment(userId: number, settings: InitiativeSettings, now: number): { itemId: number; finding: ResearchFinding } | null {
+  pendingJudgment(userId: number, settings: InitiativeSettings, now: number): { itemId: number; finding: ResearchFinding; expiresAt: number } | null {
     const row = this.db.prepare(`SELECT j.*, i.status FROM initiative_pending_judgments j
       JOIN initiative_items i ON i.id = j.item_id AND i.user_id = j.user_id WHERE j.user_id = ?`).get(userId) as
       { item_id: number; research: string; sources: string; expires_at: number; status: string } | undefined;
     if (!row) return null;
     const sources = parseJson<InitiativeSettings["sources"]>(row.sources, {});
-    const restricted = INITIATIVE_SOURCES.some(source => sources[source] !== false && settings.sources[source] === false);
+    const restricted = sourcesRestricted(sources, settings.sources);
     const finding = parseJson<ResearchFinding | null>(row.research, null);
-    if (finding?.worthTelling && row.status === "open" && !restricted && row.expires_at > now) return { itemId: row.item_id, finding };
+    if (finding?.worthTelling && row.status === "open" && !restricted && row.expires_at > now) {
+      return { itemId: row.item_id, finding, expiresAt: row.expires_at };
+    }
     this.clearPendingJudgment(userId, row.item_id);
     return null;
   }
@@ -630,7 +646,7 @@ export class InitiativeStore {
     const item = this.itemByKey(userId, finding.subjectKey);
     const sources = parseJson<InitiativeSettings["sources"]>(row.sources, {});
     const settings = this.settings(userId);
-    const restricted = INITIATIVE_SOURCES.some(source => sources[source] !== false && settings.sources[source] === false);
+    const restricted = sourcesRestricted(sources, settings.sources);
     const expired = now >= Math.min(finding.expiresAt ?? Infinity, finding.createdAt + 24 * 60 * 60_000);
     const superseded = currentChecks !== undefined && finding.subjectKey.startsWith("timed-check-") && !currentChecks.has(finding.subjectKey);
     if (!restricted && !expired && !superseded && item?.status === "open" && !(item.parkedUntil && item.parkedUntil > now) &&

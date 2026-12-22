@@ -5,13 +5,7 @@ Provides a unified interface for MLX and PyTorch backends,
 and a model config registry that eliminates per-engine dispatch maps.
 """
 
-# Install HF compatibility patches before any backend imports transformers /
-# huggingface_hub. The module runs ``patch_transformers_mistral_regex`` at
-# import time, which wraps transformers' tokenizer load against the
-# unconditional HuggingFace metadata call that otherwise raises on
-# HF_HUB_OFFLINE=1 and on network failures.
-from ..utils import hf_offline_patch  # noqa: F401
-
+import os
 import threading
 from dataclasses import dataclass, field
 from typing import Protocol, Optional, Tuple, List
@@ -21,6 +15,9 @@ import numpy as np
 DEFAULT_LLM_MAX_TOKENS = 512
 DEFAULT_LLM_TEMPERATURE = 0.7
 
+# Install the Hub compatibility patches before any backend uses transformers.
+from ..utils import hf_offline_patch
+from ..utils.device_status import DEFER_INFERENCE
 from ..utils.platform_detect import get_backend_type
 
 LANGUAGE_CODE_TO_NAME = {
@@ -606,35 +603,40 @@ def unload_model_by_config(config: ModelConfig) -> bool:
     return False
 
 
+def existing_backend(engine: str):
+    """Health checks must not allocate a model instance."""
+    if engine == "whisper":
+        return _stt_backend
+    if engine == "qwen_llm":
+        return _llm_backends.get(engine)
+    return _tts_backends.get(engine)
+
+
 def check_model_loaded(config: ModelConfig) -> bool:
-    """Check if a model is currently loaded."""
-    from . import get_tts_backend_for_engine
-    from ..services import tts, transcribe, llm as llm_service
-
+    backend = existing_backend(config.engine)
+    if backend is None:
+        return False
     try:
-        if config.engine == "whisper":
-            whisper_model = transcribe.get_whisper_model()
-            return whisper_model.is_loaded() and getattr(whisper_model, "model_size", None) == config.model_size
-
-        if config.engine == "qwen_llm":
-            backend = llm_service.get_llm_model()
-            loaded_size = getattr(backend, "_current_model_size", None) or getattr(backend, "model_size", None)
-            return backend.is_loaded() and loaded_size == config.model_size
-
-        if config.engine == "qwen":
-            tts_model = tts.get_tts_model()
-            loaded_size = getattr(tts_model, "_current_model_size", None) or getattr(tts_model, "model_size", None)
-            return tts_model.is_loaded() and loaded_size == config.model_size
-
-        if config.engine == "qwen_custom_voice":
-            backend = get_tts_backend_for_engine(config.engine)
-            loaded_size = getattr(backend, "_current_model_size", None) or getattr(backend, "model_size", None)
-            return backend.is_loaded() and loaded_size == config.model_size
-
-        backend = get_tts_backend_for_engine(config.engine)
-        return backend.is_loaded()
+        if not backend.is_loaded():
+            return False
+        if config.engine in ("qwen_llm", "qwen", "qwen_custom_voice", "whisper"):
+            size = getattr(backend, "model_size", None)
+            if config.engine != "whisper":
+                size = getattr(backend, "_current_model_size", None) or size
+            return size == config.model_size
+        return True
     except Exception:
         return False
+
+
+_tokenizer_lock = threading.Lock()
+
+
+def _prepare_tokenizers() -> None:
+    """Postpone the transformers import only when no model is installed yet."""
+    if DEFER_INFERENCE and os.environ.get("VOICEBOX_OFFLINE_PATCH", "1") != "0":
+        with _tokenizer_lock:
+            hf_offline_patch.patch_transformers_mistral_regex()
 
 
 def get_model_load_func(config: ModelConfig):
@@ -689,6 +691,7 @@ def get_tts_backend_for_engine(engine: str) -> TTSBackend:
         if engine in _tts_backends:
             return _tts_backends[engine]
 
+        _prepare_tokenizers()
         if engine == "qwen":
             backend_type = get_backend_type()
             if backend_type == "mlx":
@@ -740,6 +743,7 @@ def get_stt_backend() -> STTBackend:
     global _stt_backend
 
     if _stt_backend is None:
+        _prepare_tokenizers()
         backend_type = get_backend_type()
 
         if backend_type == "mlx":
@@ -770,6 +774,7 @@ def get_llm_backend_for_engine(engine: str) -> LLMBackend:
         if engine in _llm_backends:
             return _llm_backends[engine]
 
+        _prepare_tokenizers()
         if engine == "qwen_llm":
             backend_type = get_backend_type()
             if backend_type == "mlx":

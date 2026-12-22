@@ -237,6 +237,33 @@ test("the pump adopts saved progress before it writes anything of its own", () =
   assert.match(source, /if \(toolCalls\.some\(\(call\) => call\.toolCallId === event\.payload\.toolCallId\)\) return;/);
 });
 
+// 2026-12-16: a garden turn ran 25 minutes, Breadboard restarted, and the pump
+// that took it over heard nothing — so the turn was reported as "never sent any
+// output" and its tool list was saved empty.
+test("a taken-over turn that already showed work is never called silent", () => {
+  const source = fs.readFileSync(new URL("../src/lib/hermes/event-stream.ts", import.meta.url), "utf8");
+  const supervisor = source.slice(source.indexOf("silentStreamTimedOut = true;"), source.indexOf("runtimeSubscription.abort();\n    }), STREAM_SUPERVISOR_POLL_MS"));
+  // Saved progress is adopted before the silence is described…
+  assert.ok(supervisor.indexOf("adoptSavedProgress()") >= 0 && supervisor.indexOf("adoptSavedProgress()") < supervisor.indexOf("emit({"));
+  // …and a turn that showed output reads as cut off partway, not silent.
+  assert.match(supervisor, /decision\.kind === "silent_timeout" && sawTurnOutput/);
+  assert.match(supervisor, /lost this turn partway through/);
+});
+
+test("a garden turn saves its tool rows while it runs, not only at the end", () => {
+  const source = fs.readFileSync(new URL("../src/lib/hermes/garden-chat-adapter.ts", import.meta.url), "utf8");
+  const completed = source.slice(source.indexOf('if (event.type === "tool.completed") {'));
+  const push = completed.indexOf("toolCalls.push({");
+  assert.ok(push > 0 && completed.indexOf("checkpointToolCalls();") > push, "each finished tool is checkpointed");
+  assert.match(source, /persistAssistantProgress\(\{ conversationId: session\.row\.conversation_id, clientMessageId, toolCalls \}\)/);
+  // Saved rows are what a replacement pump adopts.
+  const turn = newTurn();
+  persistAssistantProgress({ ...turn, progressNotes: ["Drafting the list."] });
+  persistAssistantProgress({ ...turn, toolCalls: [{ toolCallId: "call-1", toolName: "web_search", success: true }] });
+  assert.deepEqual(readSavedAssistantProgress(turn).toolCalls.map((call) => call.toolCallId), ["call-1"]);
+  assert.deepEqual(readSavedAssistantProgress(turn).progressNotes, ["Drafting the list."]);
+});
+
 test("a broken connection is waited out only while the turn is still the agent's", () => {
   const base = {
     ownAbort: false, supervisorTimedOut: false, persisted: false, runActive: true,

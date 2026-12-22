@@ -47,7 +47,7 @@ test("clamping a model with no modes yields nothing to select", () => {
 
 test("a fresh model starts on the default level when it exists", () => {
   const full = modes.toIntelligenceModes(["low", "medium", "high", "xhigh", "max"]);
-  assert.equal(modes.defaultIntelligenceMode(full), "high");
+  assert.equal(modes.defaultIntelligenceMode(full), "medium");
   // Otherwise it falls to the nearest weaker one.
   assert.equal(modes.defaultIntelligenceMode(modes.toIntelligenceModes(["low"])), "low");
 });
@@ -80,11 +80,14 @@ test("the sentinel keeps its max reasoning variant", () => {
 
 test("the Intelligence menu overrides the profile fallback locally", () => {
   const hook = source("src/app/components/use-assistant-intelligence.ts");
-  // The account preference route updates the global runtime default too.
+  // Only the explicit fallback can change ChatMock's recovery model. A chat
+  // provider like Decisions v1 cannot take over background completions.
   assert.doesNotMatch(hook, /patchAssistantPreferences/);
   assert.match(hook, /writeOverride\(key,/);
   const route = source("src/app/api/assistant-preferences/route.ts");
-  assert.match(route, /await setDefaultModel\(request, model\)/);
+  assert.match(route, /await setFallbackModel\(request, fallbackModel\)/);
+  assert.doesNotMatch(route, /await set(?:Default|Fallback)Model\(request, model\)/);
+  assert.match(route, /DECISIONS_MODEL\]\.includes\(fallbackModel/);
   assert.match(hook, /clampIntelligenceMode/);
 
   // Settings shows it but must not offer a second, rival control.

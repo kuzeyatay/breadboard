@@ -26,6 +26,11 @@ internal static class BreadboardDictation
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread, ref GuiInfo info);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RealGetWindowClass(IntPtr handle, StringBuilder name, uint size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowLong(IntPtr handle, int index);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr handle);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr SendMessageTimeout(IntPtr handle, uint message, IntPtr param, string text, uint flags, uint timeout, out UIntPtr result);
     [DllImport("user32.dll")] private static extern int MapWindowPoints(IntPtr from, IntPtr to, ref Rect points, uint count);
     [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("oleacc.dll")] private static extern int AccessibleObjectFromWindow(IntPtr window, uint objectId, ref Guid iid,
@@ -309,7 +314,6 @@ internal static class BreadboardDictation
                 }
                 if (session.Accessible == null && session.Element == null)
                     throw new InvalidOperationException("Click an editable text field, then hold Ctrl + Shift.");
-                CapturePreview(session);
                 Anchor anchor = ReadAnchor(session);
                 lock (gate)
                 {
@@ -320,6 +324,10 @@ internal static class BreadboardDictation
                     Emit(new { type = "start", id = session.Id, window = session.Window.ToInt64(), anchor = anchor, mode = session.ScreenAware ? "reply" : "dictate" });
                     if (session.Released) Emit(new { type = "stop", id = session.Id });
                 }
+                // Start audio once the editable target is verified. Resolving
+                // the selection can take several more accessibility calls.
+                // The same worker serializes this with all edits below.
+                CapturePreview(session);
             }
             catch (Exception error)
             {
@@ -386,7 +394,8 @@ internal static class BreadboardDictation
     private static IntPtr OnMouse(int code, IntPtr message, IntPtr data)
     {
         int kind = message.ToInt32();
-        if (code >= 0 && (kind == 0x201 || kind == 0x204 || kind == 0x207 || kind == 0x20B || kind == 0x20A)) chord.Interrupt();
+        if (code >= 0 && (kind == 0x201 || kind == 0x204 || kind == 0x207 || kind == 0x20B)) chord.Interrupt();
+        if (code >= 0 && (kind == 0x20A || kind == 0x20E)) chord.OnWheel();
         return CallNextHookEx(mouse, code, message, data);
     }
     private static bool OwnsField(Session session)
@@ -597,6 +606,18 @@ internal static class BreadboardDictation
             });
         }
     }
+    private static bool CanReplaceSelection(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero) return false;
+        var name = new StringBuilder(128);
+        if (RealGetWindowClass(handle, name, (uint)name.Capacity) == 0
+            || !String.Equals(name.ToString(), "Edit", StringComparison.OrdinalIgnoreCase)) return false;
+        const int GWL_STYLE = -16, ES_PASSWORD = 0x20, ES_READONLY = 0x800, ES_NUMBER = 0x2000;
+        int style = GetWindowLong(handle, GWL_STYLE);
+        if (style == 0 || !IsWindowEnabled(handle) || (style & (ES_PASSWORD | ES_READONLY)) != 0)
+            throw new InvalidOperationException("Click an editable text field, then hold Ctrl + Shift.");
+        return (style & ES_NUMBER) == 0;
+    }
     private static void Insert(int id, string text, bool submit)
     {
         Session session;
@@ -615,6 +636,11 @@ internal static class BreadboardDictation
                 if (!UpdatePreview(session, text)) throw new InvalidOperationException("The text field changed. The visible dictation draft has been kept.");
                 insertionText = "";
             }
+            // A plain Windows edit control can apply a long transcript as
+            // one undoable change. Keep previews, Enter and custom editors on
+            // their existing paths. Never redirect a failed edit as keystrokes.
+            bool replace = !submit && !session.VoiceFinished && insertionText.Length > 0
+                && insertionText.IndexOfAny(new char[] { '\r', '\n', '\t' }) < 0 && CanReplaceSelection(session.Focus);
             Input[] inputs;
             lock (gate)
             {
@@ -624,6 +650,7 @@ internal static class BreadboardDictation
                 // Releasing either shortcut key finishes recording. Owned
                 // modifiers stay neutral so Enter cannot become Ctrl/Shift+Enter.
                 if (Modifiers() && (!session.VoiceFinished || OtherModifiers())) { session.PendingText = text; session.PendingSubmit = submit; return; }
+                if (replace) insertionText = "";
                 int prefix = session.VoiceFinished ? 2 : 0;
                 inputs = new Input[prefix + insertionText.Length * 2 + (submit ? 2 : 0)];
                 if (prefix > 0) { inputs[0] = Key(0xA2, 0, 2); inputs[1] = Key(0xA3, 0, 3); }
@@ -640,7 +667,14 @@ internal static class BreadboardDictation
                     inputs[prefix + insertionText.Length * 2 + 1] = Key(0x0D, 0, 2);
                 }
             }
-            if (inputs.Length > 0 && SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) != inputs.Length)
+            if (replace) {
+                const uint EM_REPLACESEL = 0x00C2, SMTO_ABORTIFHUNG = 2, SMTO_ERRORONEXIT = 0x20;
+                UIntPtr ignored;
+                if (SendMessageTimeout(session.Focus, EM_REPLACESEL, new IntPtr(1), text,
+                    SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, 1000, out ignored) == IntPtr.Zero)
+                    throw new InvalidOperationException("Windows could not confirm the edit. Check the text field before retrying.");
+            }
+            else if (inputs.Length > 0 && SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) != inputs.Length)
                 throw new InvalidOperationException("Windows blocked text insertion. The target app may be running as administrator.");
             lock (gate) {
                 if (current != session) return;

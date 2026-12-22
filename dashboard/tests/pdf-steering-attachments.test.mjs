@@ -60,7 +60,7 @@ test("a same-named user PDF survives steering, retry and queued dispatch while a
       return [marker, reader, image];
     },
     pdfDocumentRef: { current: {} }, pageNumberRef: { current: 15 },
-    busy: false, loading: false, preparingRef: { current: false }, pendingAttachmentsRef: { current: 1 },
+    busy: false, loading: false, preparingRef: { current: false }, addingAttachments: true,
     sendGenerationRef: { current: 0 }, mountedRef: { current: true }, intelligence: {},
     chatAttachments: [], setPreparing: noop, setPreparationLabel: noop, setError: noop,
     setInput: fail, setChatAttachments: fail, setComposerSelection: fail,

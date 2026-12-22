@@ -109,6 +109,28 @@ test("all 33 process services have one audited packaged closure row", () => {
   );
 });
 
+test("the supervisor stop reader ships and is checked before each dependent service starts", () => {
+  const helper = "runtime-v2-service-stop.mjs";
+  assert.ok(preparer.includes(JSON.stringify(helper)));
+  assert.ok(verifier.includes(JSON.stringify(helper)));
+  let checked = 0;
+  for (const service of manifest.services) {
+    for (const profile of service.launchProfiles) {
+      const entry = profile.arguments.find(({ path }) => path?.startsWith("dashboard/scripts/") && path.endsWith(".mjs"));
+      if (!entry) continue;
+      const source = fs.readFileSync(path.join(repoRoot, entry.path), "utf8");
+      const dependencies = profile.installProbe.files.filter(({ authority }) => authority === "app-root").map(({ path }) => path);
+      const usesGateway = source.includes("./runtime-v2-gateway-http.mjs");
+      if (usesGateway) assert.ok(dependencies.includes("dashboard/scripts/runtime-v2-gateway-http.mjs"), service.id);
+      if (usesGateway || source.includes("./" + helper) || service.id === "quartz") {
+        assert.ok(dependencies.includes("dashboard/scripts/" + helper), service.id);
+        checked++;
+      }
+    }
+  }
+  assert.ok(checked > 0);
+});
+
 test("packaged native services launch only reviewed immutable artifacts", () => {
   const byId = new Map(manifest.services.map((service) => [service.id, service]));
   const packaged = (id) =>

@@ -9,13 +9,13 @@ import tailwind from "@tailwindcss/postcss";
 import { chromium } from "playwright";
 
 const root = path.resolve(import.meta.dirname, "..");
-test("Ask in chat moves its quote from the real composer into the steered message", { timeout: 180_000 }, async () => {
+test("the composer keeps quotes through steering, stacking replies, editing the queue and sending", { timeout: 180_000 }, async () => {
   const bundle = await esbuild.build({
     stdin: { resolveDir: root, loader: "tsx", contents: `
       import React, {useState} from 'react';
       import {createRoot} from 'react-dom/client';
       import AgentRuntimePanel from './src/app/components/hermes/agent-runtime-panel';
-      window.steered = []; window.sent = [];
+      window.steered = []; window.sent = []; window.replies = [];
       window.fetch = async () => Response.json({settings:{},models:[],sessions:[],messages:[],artifacts:[],success:true});
       function App() {
         const [input, setInput] = useState('');
@@ -26,10 +26,20 @@ test("Ask in chat moves its quote from the real composer into the steered messag
           {id:'question:next',role:'user',content:'Explain the charges.',clientMessageId:'next'},
           {id:'answer:next',role:'assistant',content:'',clientMessageId:'next'},
         ]);
+        window.showReplies = () => setMessages([...['Voltage', 'Current', 'Resistance', 'Power', 'Charge', 'Energy'].flatMap((name, i) => [
+          {id:'q'+i,role:'user',content:'What is '+name+'?',clientMessageId:'unit'+i},
+          {id:'a'+i,role:'assistant',content:name+' is measured in '+['volts','amperes','ohms','watts','coulombs','joules'][i]+'.',
+            clientMessageId:'unit'+i,responseCompletedAt:'2026-10-25T10:00:00Z'},
+        ]), {id:'q6',role:'user',content:'Go on',clientMessageId:'unit6'},
+          {id:'a6',role:'assistant',content:'',clientMessageId:'unit6'}]);
+        window.finish = () => setBusy(false);
         return <AgentRuntimePanel messages={messages} sessionId="conv_quote" createdSessionId="conv_quote"
           activities={[]} connection={busy?'streaming':'idle'} runState={busy?'running':'idle'}
           input={input} onInputChange={setInput} onSubmit={()=>{}} onAbort={()=>setBusy(false)}
-          onAskSelection={()=>{}} onSteer={async (text, attachments, textSelection)=>{
+          onAskSelection={async (text, textSelection)=>{
+            window.replies.push({text,textSelection});
+            setMessages(current=>[...current,{id:'comparison',role:'user',content:text,textSelection}]);
+          }} onSteer={async (text, attachments, textSelection)=>{
             window.steered.push({text,attachments,textSelection});
             setMessages(current=>[...current,{id:'steer:wire',role:'user',content:text,textSelection,
               courseCorrection:true,courseCorrectionTargetClientMessageId:'next',courseCorrectionOffset:0}]);
@@ -122,6 +132,54 @@ test("Ask in chat moves its quote from the real composer into the steered messag
     assert.equal(await page.evaluate(() => window.steered[0].text), question);
     assert.equal(await row.count(), 0);
     assert.ok((await page.locator("[data-selection-exclude]").filter({ hasText: question }).innerText()).includes(quote));
+
+    await page.evaluate(() => window.showReplies());
+    const buttons = page.getByRole("button", { name: "Reply to message", exact: true });
+    const cards = composer.locator("[data-composer-selection]");
+    const input = composer.locator("textarea");
+    const draft = "How do these quantities relate?";
+    await input.fill(draft);
+    await buttons.nth(1).click();
+    await buttons.nth(0).click();
+    await buttons.nth(1).click();
+    const quotes = ["Current is measured in amperes.", "Voltage is measured in volts."];
+    assert.deepEqual(await cards.locator("p").allTextContents(), quotes);
+    for (const width of [1144, 390]) {
+      await page.setViewportSize({width, height: 720});
+      // Take one layout snapshot while the composer adapts to the new width.
+      const [top, bottom, editor] = await composer.evaluate(node => [
+        ...node.querySelectorAll("[data-composer-selection]"), node.querySelector("textarea"),
+      ].map(element => element.getBoundingClientRect().toJSON()));
+      assert.ok(top.bottom <= bottom.top + 0.5 && bottom.bottom <= editor.top + 0.5, JSON.stringify({top, bottom, editor}));
+      assert.ok(top.left >= 0 && bottom.right <= width);
+    }
+    if (process.env.REPLY_STACK_SCREENSHOT) await composer.screenshot({path: process.env.REPLY_STACK_SCREENSHOT});
+    for (const index of [2,3,4,5]) await buttons.nth(index).click();
+    assert.equal(await cards.count(), 6);
+    assert.ok(await cards.last().evaluate(node => {
+      const stack = node.parentElement;
+      return stack.scrollTop > 0 && node.getBoundingClientRect().bottom <= stack.getBoundingClientRect().bottom + 1;
+    }));
+    for (const index of [2,3,2,2]) await cards.nth(index).getByRole("button").click();
+    assert.deepEqual(await cards.locator("p").allTextContents(), quotes);
+    assert.equal(await input.inputValue(), draft);
+    await input.press("Enter");
+    await row.waitFor();
+    for (const text of quotes) assert.ok((await row.innerText()).includes(text));
+    await row.getByRole("button", { name: /^Edit queued message:/ }).click();
+    assert.deepEqual(await cards.locator("p").allTextContents(), quotes);
+    await cards.first().getByRole("button").click();
+    assert.deepEqual(await cards.locator("p").allTextContents(), [quotes[1]]);
+    await buttons.nth(1).click();
+    await page.evaluate(() => window.finish());
+    await composer.getByRole("button", { name: "Send", exact: true }).waitFor();
+    await input.press("Enter");
+    await page.waitForFunction(() => window.replies.length === 1);
+    const sent = await page.evaluate(() => window.replies[0]);
+    assert.equal(sent.text, draft);
+    assert.deepEqual([sent.textSelection.quote, ...sent.textSelection.additionalReplies.map(item => item.quote)], [quotes[1], quotes[0]]);
+    assert.equal(await cards.count(), 0);
+    for (const text of quotes) assert.ok((await page.getByText(text, {exact:false}).allTextContents()).some(value => value.includes("Selected text:")));
     assert.deepEqual(errors, []);
   } catch (error) {
     console.log("Failed panel state", await page?.evaluate(() => ({body:document.body.innerText, sent:window.sent, steered:window.steered})), errors);

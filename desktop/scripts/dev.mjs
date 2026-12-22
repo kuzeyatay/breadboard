@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { devElectronBinary } from "./dev-electron-binary.mjs";
 import { launchOutsideTree } from "./launch-outside-tree.mjs";
+import { startLocalQwen } from "./local-qwen.mjs";
 import { waitForCompleteStandaloneBuild } from "./standalone-build-ready.mjs";
 import {
   loadDashboardEnv,
@@ -64,6 +65,7 @@ export async function runDesktopDev({
   const require = createRequire(import.meta.url);
   const electronEnv = desktopDevEnvironment(env, dashboardMode);
   const desktopRoot = path.join(repoRoot, "desktop");
+  const electronBinary = require("electron");
   const { MemorySaver } = require(path.join(desktopRoot, "dist/main/memory-saver.js"));
   const args = new MemorySaver(desktopDevUserData(electronArgs, env), [".", "--breadboard-dev", ...electronArgs]).launchArgs();
   if (dashboardMode === "standalone") {
@@ -77,7 +79,7 @@ export async function runDesktopDev({
   // Windows: show up in Task Manager as its own "Breadboard" app with its icon,
   // not as "Electron" nested inside the terminal that launched it.
   if (process.platform === "win32" && env.BREADBOARD_DEV_PLAIN_ELECTRON !== "1") {
-    const binary = await devElectronBinary(require("electron"), { desktopRoot });
+    const binary = await devElectronBinary(electronBinary, { desktopRoot });
     const launched = await launchOutsideTree(binary, args, {
       cwd: desktopRoot, env: electronEnv,
     });
@@ -89,7 +91,6 @@ export async function runDesktopDev({
     }
     process.stderr.write("[desktop] could not start Breadboard outside the terminal; starting it directly\n");
   }
-  const electronBinary = require("electron");
   const electronChild = spawn(
     electronBinary,
     args,
@@ -129,5 +130,11 @@ if (invokedAsMain) {
   loadRootEnv(defaultRepoRoot);
   loadDashboardEnv(defaultRepoRoot);
   const launch = parseDesktopDevArguments(process.argv.slice(2));
-  process.exitCode = await runDesktopDev(launch);
+  const stopQwen = launch.electronArgs.some(arg => arg.startsWith("--breadboard-user-data-dir="))
+    ? () => {} : startLocalQwen(defaultRepoRoot);
+  try {
+    process.exitCode = await runDesktopDev(launch);
+  } finally {
+    stopQwen();
+  }
 }

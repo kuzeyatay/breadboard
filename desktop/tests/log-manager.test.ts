@@ -5,6 +5,33 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { LogManager } from "../src/main/log-manager";
 
+test("linked files cannot become log targets or appear in the crash recovery tail", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-linked-log-"));
+  const logs = new LogManager({ logsDir: dir });
+  t.after(() => { logs.closeAll(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const other = path.join(dir, "unrelated");
+  fs.writeFileSync(other, "private file contents");
+  fs.linkSync(other, path.join(dir, "desktop.log"));
+  const writer = logs.forService("desktop");
+  writer.write("retained in memory");
+  assert.equal(writer.readTail(4).length, 1);
+  assert.match(writer.readTail(4)[0]!, /retained in memory/);
+  assert.equal(logs.prune(Date.now(), 0), 0);
+  assert.equal(fs.readFileSync(other, "utf8"), "private file contents");
+});
+
+test("clearing an open diagnostic log preserves a usable append handle", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-clear-log-"));
+  const logs = new LogManager({ logsDir: dir });
+  t.after(() => { logs.closeAll(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const writer = logs.forService("desktop");
+  writer.write("old evidence");
+  assert.ok(logs.prune(Date.now(), 0) > 0);
+  assert.equal(fs.statSync(writer.filePath).size, 0);
+  writer.write("new evidence");
+  assert.match(fs.readFileSync(writer.filePath, "utf8"), /new evidence/);
+});
+
 test("writes lines and reads a tail", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-lm-"));
   const logs = new LogManager({ logsDir: dir });

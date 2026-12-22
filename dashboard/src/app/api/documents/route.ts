@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server';
-import path from 'path';
 import { pageUnderstanding } from '@/lib/page-understanding.ts';
 import { pageFlagColor, understandingPageSlug } from '@/lib/page-understanding-types.ts';
-import { listClusterFolders, scanClusterKnowledgeCooperatively } from '@/lib/knowledge';
+import { scanClusterListingCooperatively } from '@/lib/knowledge';
 import { gardenDirectory } from '@/lib/garden-directory';
 import { findGardenSourceNote } from '@/lib/source-pdf-garden';
 import { gardenDocumentNoteSlug } from '@/lib/garden-document-route';
@@ -38,7 +37,7 @@ export async function GET(request: Request) {
       if (doc) return NextResponse.json({ document: doc }, { headers: { 'Cache-Control': 'no-store' } });
     }
     const understanding = new Map(pageUnderstanding.list(userId, cluster.slug).map(page => [page.pageSlug, page]));
-    const knowledge = await scanClusterKnowledgeCooperatively(contentPath, cluster.slug);
+    const { knowledge, folders: scannedFolders } = await scanClusterListingCooperatively(contentPath, cluster.slug);
     const linkCountBySlug = new Map<string, number>();
     for (const edge of knowledge.edges) {
       linkCountBySlug.set(
@@ -70,6 +69,7 @@ export async function GET(request: Request) {
         sourceType: node.sourceType,
         sourceFile: node.sourceFile,
         sourcePdf: node.sourcePdf,
+        extractionWarning: node.extractionWarning,
         sourceMedia: node.sourceMedia,
         sourceDocument: node.sourceDocument,
         manualFlagColor: pageFlagColor(node.flagColor),
@@ -106,7 +106,7 @@ export async function GET(request: Request) {
     const foldersWithVisibleDocuments = new Set(
       documents.map((document) => document.folder?.toLowerCase()).filter(Boolean),
     );
-    const folders = listClusterFolders(path.join(contentPath, cluster.slug)).filter(
+    const folders = scannedFolders.filter(
       (folder) =>
         includeInternalConcepts ||
         (!folder.toLowerCase().startsWith('internal/') &&

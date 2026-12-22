@@ -15,6 +15,7 @@ export interface MinidumpInfo {
   debugId: string | null;
   fastFailCode: number | null;
   processType: string | null;
+  runtimeFault?: "rust-panic" | "service-controller" | "worker-dispatcher";
 }
 
 const MAX_FILE_BYTES = 200 * 1024 * 1024;
@@ -25,7 +26,23 @@ const THREAD_NAMES = new Set([
 ]);
 const PROCESS_TYPES = new Set(["browser", "renderer", "gpu-process", "utility", "zygote", "node"]);
 const MODULES = 4, EXCEPTION = 6, MISC = 15, THREAD_NAMES_STREAM = 24, CRASHPAD = 0x43500001;
+// See RuntimePaths::write_runtime_failure_snapshot. Read the one fixed
+// 12-byte stream and only the requesting thread's stack descriptor.
+const THREADS = 3, RUNTIME_FAULT = 0x42420001;
 type Location = { rva: number; size: number };
+
+/** For shared hosts like python.exe, a PID and a basename are not an identity.
+ * The full path is compared in memory and never returned in a summary. */
+export interface MinidumpProcess {
+  executablePaths: readonly string[];
+  startedAtMs: number;
+  runtimeSnapshot?: true;
+}
+
+function windowsImage(path: string): string {
+  return path.replaceAll("/", "\\").toLowerCase()
+    .replace(/^\\\\\?\\unc\\/, "\\\\").replace(/^\\\\\?\\/, "");
+}
 
 function check(valid: boolean): void {
   if (!valid) throw new Error("Invalid minidump metadata");
@@ -33,7 +50,7 @@ function check(valid: boolean): void {
 
 // All offsets refer to the open file. Never load a dump, stack, thread context,
 // exception text, PDB path, or general annotation dictionary into memory.
-function parse(fd: number, fileSize: number): MinidumpInfo {
+function parse(fd: number, fileSize: number, expected?: MinidumpProcess): MinidumpInfo {
   let bytesLeft = 384 * 1024;
   let readsLeft = 256;
   function read(rva: number, size: number): Buffer {
@@ -127,7 +144,8 @@ function parse(fd: number, fileSize: number): MinidumpInfo {
   for (let i = 0; i < entries.length; i += 12) {
     const type = entries.readUInt32LE(i);
     const loc = location(entries, i + 4);
-    if (![MODULES, EXCEPTION, MISC, THREAD_NAMES_STREAM, CRASHPAD].includes(type)) continue;
+    if (![MODULES, EXCEPTION, MISC, THREAD_NAMES_STREAM, CRASHPAD].includes(type) &&
+        !(expected?.runtimeSnapshot && (type === RUNTIME_FAULT || type === THREADS))) continue;
     check(!streams.has(type) && loc.size > 0);
     streams.set(type, loc);
   }
@@ -138,10 +156,44 @@ function parse(fd: number, fileSize: number): MinidumpInfo {
     moduleOffset: null, moduleTimestamp: null, debugId: null, fastFailCode: null, processType: null,
   };
   const misc = streams.get(MISC);
+  if (expected) {
+    check(!!misc && streams.has(MODULES));
+    if (expected.runtimeSnapshot) {
+      const fault = streams.get(RUNTIME_FAULT), threads = streams.get(THREADS);
+      if (!fault || !threads) throw new Error("Missing Runtime snapshot streams");
+      check(fault.size === 12 && !streams.has(EXCEPTION) && fileSize <= 32 * 1024 * 1024);
+      // Only filtered thread stacks. Do not collect a full-memory image.
+      // DbgHelp can also mark AVX register context on supported CPUs.
+      const withAvxContext = 0x200000n;
+      check((header.readBigUInt64LE(24) & ~withAvxContext) === 0x21008n);
+      const fields = prefix(fault, 12);
+      const causes = ["rust-panic", "service-controller", "worker-dispatcher"] as const;
+      const cause = causes[fields.readUInt32LE(8) - 1];
+      if (fields.readUInt32LE() !== 1 || !cause) throw new Error("Invalid Runtime snapshot version or cause");
+      result.threadId = fields.readUInt32LE(4);
+      result.runtimeFault = cause;
+      const entries = table(threads, 48, 2048);
+      let found = false;
+      for (let i = 0; i < entries.length; i += 48) {
+        if (entries.readUInt32LE(i) !== result.threadId) continue;
+        found = location(entries, i + 32).size > 0 && location(entries, i + 40).size > 0;
+        break;
+      }
+      check(!!result.threadId && found);
+    } else {
+      check(streams.has(EXCEPTION));
+    }
+  }
   if (misc) {
-    const data = prefix(misc, 12);
-    check(data.readUInt32LE() >= 12 && data.readUInt32LE() <= misc.size);
+    const data = prefix(misc, expected ? 24 : 12);
+    check(data.readUInt32LE() >= data.length && data.readUInt32LE() <= misc.size);
     if (data.readUInt32LE(4) & 1) result.pid = data.readUInt32LE(8) || null;
+    if (expected) {
+      // MINIDUMP_MISC1_PROCESS_TIMES makes ProcessCreateTime valid (time_t).
+      // The supervisor starts its monotonic timer just before launching the job.
+      check(!!result.pid && !!(data.readUInt32LE(4) & 2) &&
+        Math.abs(data.readUInt32LE(12) * 1000 - expected.startedAtMs) <= 5000);
+    }
   }
   let address: bigint | null = null;
   const exception = streams.get(EXCEPTION);
@@ -170,6 +222,10 @@ function parse(fd: number, fileSize: number): MinidumpInfo {
   const modules = streams.get(MODULES);
   if (modules) {
     const images = table(modules, 108, 2048);
+    if (expected) {
+      const image = images.length ? wideString(images.readUInt32LE(20)) : null;
+      check(!!image && expected.executablePaths.some(file => windowsImage(file) === windowsImage(image)));
+    }
     if (images.length) result.executable = imageName(images);
     for (let i = 0; i < images.length && address !== null; i += 108) {
       const offset = address - images.readBigUInt64LE(i);
@@ -187,7 +243,7 @@ function parse(fd: number, fileSize: number): MinidumpInfo {
   return result;
 }
 
-export function readMinidump(file: string): MinidumpInfo | null {
+export function readMinidump(file: string, expected?: MinidumpProcess): MinidumpInfo | null {
   try {
     const before = fs.lstatSync(file, { bigint: true });
     if (!before.isFile() || before.size < 32 || before.size > MAX_FILE_BYTES) return null;
@@ -197,7 +253,8 @@ export function readMinidump(file: string): MinidumpInfo | null {
       const current = fs.fstatSync(fd, { bigint: true });
       if (!current.isFile() || before.dev !== current.dev || before.ino !== current.ino
         || before.size !== current.size) return null;
-      return parse(fd, Number(current.size));
+      if (expected && current.nlink !== 1n) return null;
+      return parse(fd, Number(current.size), expected);
     } finally {
       fs.closeSync(fd);
     }

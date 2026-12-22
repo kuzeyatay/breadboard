@@ -11,7 +11,7 @@ import {
   vlmOcrServerIsLocal,
   vlmOcrServerPort,
 } from '../src/lib/vlm-ocr/config.ts';
-import { buildVlmOcrServerArgs, probeVlmOcrServer, vlmOcrWeightsSource } from '../src/lib/vlm-ocr/server.ts';
+import { buildVlmOcrServerArgs, ensureVlmOcrServer, probeVlmOcrServer, vlmOcrWeightsSource } from '../src/lib/vlm-ocr/server.ts';
 import { runVlmOcrPage, streamDeltaText } from '../src/lib/vlm-ocr/client.ts';
 import { VlmOcrRequestError } from '../src/lib/vlm-ocr/errors.ts';
 import {
@@ -77,6 +77,13 @@ test('env overrides are parsed and out-of-range values fall back', () => {
   assert.equal(config.concurrency, 3);
 });
 
+test('timeouts outside the Node timer range fall back to the configured defaults', () => {
+  const config = loadVlmOcrConfig({ VLM_OCR_REQUEST_TIMEOUT_MS: '2147483648', VLM_OCR_STARTUP_TIMEOUT_MS: '999999999999' });
+  const defaults = loadVlmOcrConfig({});
+  assert.equal(config.requestTimeoutMs, defaults.requestTimeoutMs);
+  assert.equal(config.startupTimeoutMs, defaults.startupTimeoutMs);
+});
+
 test('a remote base URL is recognized as not startable from here', () => {
   const local = loadVlmOcrConfig({});
   assert.equal(vlmOcrServerIsLocal(local), true);
@@ -89,6 +96,7 @@ test('a remote base URL is recognized as not startable from here', () => {
 
 test('llama-server is launched with the model and its vision projector', () => {
   const args = buildVlmOcrServerArgs(loadVlmOcrConfig({}));
+  assert.ok(!args.includes('--sleep-idle-seconds'));
   assert.deepEqual(args, [
     '--host', '127.0.0.1',
     '--port', '8077',
@@ -114,6 +122,7 @@ test('explicit GGUF paths replace the Hugging Face download', () => {
   assert.ok(!args.includes('-hf'));
   assert.equal(args[args.indexOf('--model') + 1], '/models/hyocr.gguf');
   assert.equal(args[args.indexOf('--mmproj') + 1], '/models/mmproj-hyocr.gguf');
+  assert.equal(args[args.indexOf('--sleep-idle-seconds') + 1], '300');
   assert.equal(args[args.indexOf('--n-gpu-layers') + 1], '99');
   assert.equal(args[args.indexOf('--parallel') + 1], '3');
   assert.match(vlmOcrWeightsSource(config), /hyocr\.gguf \+ .*mmproj/);
@@ -209,6 +218,72 @@ test('a completed OCR page returns even when the server keeps its connection ope
   const result = await runVlmOcrPage({ config, dataUrl: 'data:,fixture', prompt: 'read' });
   assert.deepEqual(result, { text: 'page', earlyStopped: false });
   assert.equal(cancelled, true);
+});
+
+test('unreadable or interrupted page streams retry the same page without saving partial text', async t => {
+  const events = [
+    'data: {"choices":[{"delta":{"content":"partial page"}}]}\n\n',
+    'data: {"error":{"message":"internal worker data"}}\n\ndata: [DONE]\n\n',
+    'data: {"choices":[invalid\n\ndata: [DONE]\n\n',
+    'data: {"choices":[{"delta":{"content":"whole page"},"finish_reason":"stop"}]}\n\n',
+  ];
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(events.shift(),
+    { headers: { 'content-type': 'text/event-stream; charset=utf-8' } }));
+  const result = await parsePagesWithVlm({
+    config: { ...loadVlmOcrConfig({}), model: 'ocr' },
+    pages: [fakePage(1)], ensureServer: noopEnsure,
+  });
+  assert.equal(fetch.mock.callCount(), 4);
+  assert.equal(result.failedPages, 0);
+  assert.match(result.markdown, /whole page/);
+  assert.doesNotMatch(result.markdown, /partial page|internal worker data/);
+});
+
+test('a stream that reaches the token limit preserves the text and reports truncation', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(
+    'data: {"choices":[{"delta":{"content":"first words"},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n',
+    { headers: { 'content-type': 'text/event-stream' } }));
+  const result = await parsePagesWithVlm({
+    config: { ...loadVlmOcrConfig({}), model: 'ocr' },
+    pages: [fakePage(1)], ensureServer: noopEnsure,
+  });
+  assert.equal(result.truncatedPages, 1);
+  assert.match(result.markdown, /first words/);
+  assert.match(result.warnings.join(' '), /token limit/);
+});
+
+test('cancelled uploads stop OCR discovery, even while the models response is hanging', async t => {
+  const timer = setTimeout(() => {}, 4000);
+  t.after(() => clearTimeout(timer));
+  const controller = new AbortController();
+  const config = { ...loadVlmOcrConfig({}), startupTimeoutMs: 200 };
+  let closed = false;
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    start() { setTimeout(() => controller.abort(), 20); },
+    cancel() { closed = true; },
+  })));
+  const args = { config, pages: [fakePage(1)], signal: controller.signal };
+  const time = performance.now();
+  await assert.rejects(parsePagesWithVlm(args), { name: 'AbortError' });
+  assert.ok(performance.now() - time < 1000);
+  assert.equal(closed, true);
+  await assert.rejects(parsePagesWithVlm(args), { name: 'AbortError' });
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('a managed server that never becomes ready cannot extend the overall startup deadline', async t => {
+  const timer = setTimeout(() => {}, 4000);
+  t.after(() => clearTimeout(timer));
+  const config = { ...loadVlmOcrConfig({}), startupTimeoutMs: 90 };
+  let closed = false;
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    cancel() { closed = true; },
+  })));
+  const time = performance.now();
+  await assert.rejects(ensureVlmOcrServer(config, undefined, { VLM_OCR_RUNTIME_MANAGED: '1' }),
+    { name: 'VlmOcrUnavailableError' });
+  assert.equal(closed, true);
+  assert.ok(performance.now() - time < 800);
 });
 
 test('a previously cancelled page sends no request even with an explicit model', async (t) => {

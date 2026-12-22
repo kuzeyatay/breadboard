@@ -1,14 +1,27 @@
+/// Best-effort native diagnostics. The desktop can close stderr before the
+/// last service or worker has shut down. A disconnected log must not panic
+/// while a process owner is settling an exit or holding a store lock.
+#[macro_export]
+macro_rules! runtime_log {
+    ($($arg:tt)*) => {{
+        use ::std::io::Write as _;
+        let _ = ::std::writeln!(::std::io::stderr().lock(), $($arg)*);
+    }};
+}
+
 mod admission;
 mod admission_governor;
 mod auth;
 mod completion_proof;
 mod control_views;
+mod garden_vectors;
 mod generation_guard;
 mod input_uploads;
 mod managed_setup_guard;
 mod paths;
 mod process_owner;
 mod registry;
+pub mod runtime_fault;
 mod schedule_store;
 mod service_environment;
 mod service_leases;
@@ -36,6 +49,7 @@ pub use completion_proof::{
     CompletionProofError, WorkerCompletionProof, MAX_DURABLE_WORKER_RESULT_BYTES,
 };
 pub use control_views::{runtime_job_events_response, runtime_job_response};
+pub use garden_vectors::write_garden_vectors;
 pub use generation_guard::{
     CurrentGenerationMembership, GenerationGuardError, PriorGenerationDrained,
     RuntimeGenerationGuard, RuntimeGenerationScope,
@@ -56,7 +70,7 @@ pub use process_owner::{
     ProcessStopOutcome, ProcessSupervisorFailure, ProcessSystemCommitGuardEvidence,
     ProcessSystemCommitGuardTerminationReason, ProcessTreeAccounting, ProcessTreeExit,
     ProcessTreeResidency, RunningProcessOwner, ServiceLaunchRequest, WorkerLaunchRequest,
-    WorkerProtocolFault, MAX_PROCESS_OWNER_GRACEFUL_SHUTDOWN,
+    WorkerProtocolFault, MAX_BUFFERED_PROCESS_OWNER_EVENTS, MAX_PROCESS_OWNER_GRACEFUL_SHUTDOWN,
     MAX_PROCESS_OWNER_PROTOCOL_LINE_BYTES, MIN_PROCESS_OWNER_GRACEFUL_SHUTDOWN,
     RESOURCE_EXHAUSTED_PROCESS_EXIT_CODE,
 };
@@ -86,7 +100,7 @@ pub use service_store::{
     DurableServiceRestartSchedule, DurableServiceRestartStatus, DurableServiceSnapshot,
     DurableServiceStartResult, DurableServiceStoreError, DurableWorkerServiceAcquireResult,
     RetainedServiceAuthorityPhase, RetainedServiceReadinessProgress, RetainedServiceStopProgress,
-    ServiceIntentAckDisposition,
+    ServiceIntentAckDisposition, SERVICE_RESOURCE_RECHECK_MS,
 };
 pub use state_machine::{can_transition, validate_transition, StateTransitionError};
 pub use store::{

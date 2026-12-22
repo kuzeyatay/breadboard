@@ -28,10 +28,31 @@ async function fixture(t, agent, hold = "http") {
       fs.writeFileSync(path.join(root, "waiting"), name);
       interval = setInterval(() => { if (ready()) { clearInterval(interval); next(); } }, 20);
     }
-    http.createServer((req, res) => atGate("http", () => {
+    const server = http.createServer((req, res) => atGate("http", () => {
+      const once = path.join(root, "fail-once");
+      if (fs.existsSync(once)) {
+        fs.unlinkSync(once);
+        res.writeHead(503).end();
+        return;
+      }
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify({success:true, status:"ok", version:"1", ready:true, id:"fixture", canExecuteProjectCode:true, items:[{id:"fixture"}]}));
-    })).listen(Number(port), "127.0.0.1", () => {
+    }));
+    if (${JSON.stringify(hold)} === "disconnect") {
+      const command = path.join(root, "drop-" + process.pid);
+      // Keep the process alive even when its listener disappears.
+      setInterval(() => {
+        if (!fs.existsSync(command)) return;
+        const reopen = fs.readFileSync(command, "utf8") === "reopen";
+        fs.unlinkSync(command);
+        server.close(() => {
+          fs.writeFileSync(path.join(root, "offline-" + process.pid), "");
+          if (reopen) setTimeout(() => server.listen(Number(port), "127.0.0.1"), 100);
+        });
+        server.closeAllConnections();
+      }, 20);
+    }
+    server.listen(Number(port), "127.0.0.1", () => {
       if (stage === "engine" || stage === "server") atGate(stage, () => {
         console.log((stage === "engine" ? "opencode" : "openwork") + " server listening on http://127.0.0.1:" + port);
       });
@@ -152,6 +173,74 @@ for (const [agent, stage] of [
     assert.ok(children.every(c => c.exitCode !== null || c.signalCode !== null));
   });
 }
+
+async function dropListener(root, child, reopen = false) {
+  fs.writeFileSync(path.join(root, "drop-" + child.pid), reopen ? "reopen" : "stay");
+  const marker = path.join(root, "offline-" + child.pid);
+  const deadline = Date.now() + 5_000;
+  while (!fs.existsSync(marker)) {
+    assert.ok(Date.now() < deadline, "listener did not close");
+    await delay(10);
+  }
+  fs.unlinkSync(marker);
+  assert.equal(child.exitCode, null);
+  assert.equal(child.signalCode, null);
+}
+
+for (const agent of ["classroom", "gods-eye", "openscience", "wardrobe", "money-printer", "openwork"]) {
+  test(`${agent} replaces a live process that lost its listener, once`, { timeout: 20_000 }, async t => {
+    const {service, options, children, root} = await fixture(t, agent, "disconnect");
+    const start = () => service.ensureService(options);
+    const first = await start();
+    const original = [...children];
+    await dropListener(root, original[0]);
+    const [fresh, joined] = await Promise.all([start(), start()]);
+    assert.equal(children.length, 2 * original.length);
+    assert.ok(original.every(c => c.exitCode !== null || c.signalCode !== null));
+    assert.notEqual(fresh.startedAt, first.startedAt);
+    assert.equal(joined.startedAt, fresh.startedAt);
+    assert.equal(service.currentService().startedAt, fresh.startedAt);
+  });
+}
+
+for (const agent of ["classroom", "money-printer", "openwork"]) {
+  test(`${agent} keeps a service across a transient probe failure`, { timeout: 20_000 }, async t => {
+    const {service, options, children, root} = await fixture(t, agent, "disconnect");
+    const first = await service.ensureService(options);
+    const count = children.length;
+    if (agent === "classroom") await dropListener(root, children[0], true);
+    else fs.writeFileSync(path.join(root, "fail-once"), "");
+    assert.equal((await service.ensureService(options)).startedAt, first.startedAt);
+    assert.equal(children.length, count);
+  });
+}
+
+test("Stop cancels a Classroom link reopen while the listener is being rechecked", { timeout: 20_000 }, async t => {
+  const {service, options, children, root} = await fixture(t, "classroom", "disconnect");
+  await service.ensureService(options);
+  await dropListener(root, children[0]);
+  const pending = service.reopenService();
+  assert.ok(pending);
+  const rejected = assert.rejects(pending, { name: "AbortError" });
+  await delay(50);
+  await Promise.all([service.stopService(), rejected]);
+  assert.equal(children.length, 1);
+  assert.equal(service.currentService(), null);
+  const replacement = await service.reopenService();
+  assert.equal(replacement.model, options.model);
+  assert.equal(children.length, 2);
+});
+
+test("Wardrobe replaces a worker that lost its image bridge", { timeout: 20_000 }, async t => {
+  const {service, options, children} = await fixture(t, "wardrobe", "disconnect");
+  await service.ensureService(options);
+  const bridge = globalThis.__breadboardWardrobeBridge;
+  bridge.close();
+  await service.ensureService(options);
+  assert.equal(children.length, 2);
+  assert.notEqual(globalThis.__breadboardWardrobeBridge.apiKey, bridge.apiKey);
+  assert.equal(globalThis.__breadboardWardrobeBridge.server.listening, true);
+});
 
 for (const agent of ["classroom", "money-printer", "wardrobe", "openwork"]) {
   test(`${agent} rechecks distinct settings submitted during startup`, {timeout:20_000}, async t => {

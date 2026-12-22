@@ -12,9 +12,10 @@ import { orientationDialogues, orientationExcerpts, nestedDialogues } from './or
 import { transfer } from './transfer.mjs';
 import { dialogueFixture } from './dialogue-fixture.mjs';
 import { technicalDialogues } from './technical-dialogues.mjs';
+import { teachingThreads, teachingTurn } from './teaching-threads.mjs';
 
 const selections = { ...mechanismExcerpts, ...orientationExcerpts };
-const cases = {
+const ordinary = {
   ...orientationDialogues,
   ...technicalDialogues,
   ...mechanisms,
@@ -169,8 +170,11 @@ const cases = {
 
 const { values: flags, positionals } = parseArgs({
   allowPositionals: true,
-  options: Object.fromEntries(['url', 'model', 'effort', 'payload', 'voice', 'out', 'resume'].map(k => [k, { type: 'string' }])),
+  options: { ...Object.fromEntries(['url', 'model', 'effort', 'payload', 'voice', 'out', 'resume'].map(k => [k, { type: 'string' }])),
+    teaching: { type: 'boolean' } },
 });
+const cases = flags.teaching ? Object.fromEntries(Object.entries(teachingThreads)
+  .map(([id, { turns }]) => [id, turns.map(t => t.question)])) : ordinary;
 const ids = positionals.length ? positionals : Object.keys(cases);
 if (ids.some(id => !Object.hasOwn(cases, id))) throw new Error('Unknown conversation');
 const calls = ids.reduce((n, id) => n + cases[id].length, 0);
@@ -182,15 +186,17 @@ if (!/^http:\/\/127\.0\.0\.1:\d+\/v1$/.test(flags.url) || !flags.out || !flags.m
   throw new Error('Supply a local ChatMock /v1 URL, --model, --effort and --out');
 }
 if (!!flags.payload !== !!flags.voice) throw new Error('Provide both fixture files or neither');
+if (flags.teaching && flags.payload) throw new Error('Teaching threads use only the isolated fixture');
+const tutor = flags.teaching ? await import('./tutor-replay.mjs') : null;
 const json = file => JSON.parse(readFileSync(file, 'utf8'));
 const saved = flags.resume ? json(flags.resume) : null;
-if (saved && (saved.model !== flags.model || saved.effort !== flags.effort || !positionals.length)) {
+if (saved && (saved.model !== flags.model || saved.effort !== flags.effort || !positionals.length || Boolean(saved.teaching) !== Boolean(tutor))) {
   throw new Error('Resume only named synthetic cases with the original model and effort');
 }
 for (const id of ids) {
   const prior = saved?.transcripts?.[id];
   if (saved && (!Array.isArray(prior) || prior.some((r, i) =>
-    r.question !== cases[id][i] || !r.answer?.trim() || r.kind !== replyKind(r.question, cases[id].slice(0, i))))) {
+    r.question !== cases[id][i] || !r.answer?.trim() || r.kind !== replyKind(r.question, cases[id].slice(0, i), Boolean(tutor))))) {
     throw new Error('Cannot resume changed conversation ' + id);
   }
 }
@@ -200,7 +206,7 @@ const { system, compact } = flags.payload
 const core = readFileSync(new URL('../../../hermes-config/system/chat-core.md', import.meta.url), 'utf8').trim();
 if (!system.includes(core) || !compact) throw new Error('Rebuild the synthetic payload and writing fixture first');
 const tools = [{ type: 'function', function: { name: 'noop', description: 'Disabled.', parameters: { type: 'object', properties: {} } } }];
-const report = { model: flags.model, effort: flags.effort, transcripts: {} };
+const report = { model: flags.model, effort: flags.effort, ...(tutor && { teaching: true }), transcripts: {} };
 writeFileSync(flags.out, JSON.stringify(report), { flag: 'wx' });
 // A transient gateway error should not discard an entire conversation. Retry
 // just the current turn, preserving the preceding answers and tool restrictions.
@@ -235,6 +241,18 @@ async function run(id) {
       continue;
     }
     const previous = transcript.map(turn => turn.question);
+    if (tutor) {
+      const messages = tutor.tutorMessages({system, compact}, teachingTurn(id, transcript));
+      const start = performance.now();
+      const result = await tutor.complete(flags.url, flags.model, flags.effort, messages);
+      const answer = stripEmDashes(result.choices?.[0]?.message?.content ?? '').trim();
+      if (!answer || result.choices[0].finish_reason === 'length') throw new Error('Incomplete answer for ' + id);
+      transcript.push({ question, answer, kind: replyKind(question, previous, true), model: result.model,
+        elapsedMs: Math.round(performance.now()-start), usage: result.usage });
+      writeFileSync(flags.out, JSON.stringify(report, null, 2));
+      console.log(id, transcript.length, result.model, answer.split(/\s+/).length);
+      continue;
+    }
     const turn = chatFixture(system, question, undefined, previous);
     const nested = nestedDialogues.has(id) && transcript.length > 0;
     if (nested) {
@@ -268,6 +286,6 @@ async function run(id) {
 }
 const pending = [...ids];
 async function worker() { while (pending.length) await run(pending.shift()); }
-const workers = await Promise.allSettled([worker(), worker(), worker()]);
+const workers = await Promise.allSettled(tutor ? [worker(), worker()] : [worker(), worker(), worker()]);
 const errors = workers.filter(r => r.status === 'rejected').map(r => r.reason);
 if (errors.length) throw new AggregateError(errors, 'Incomplete dialogue run');

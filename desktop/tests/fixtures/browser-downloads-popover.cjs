@@ -9,6 +9,7 @@ const { BrowserDownloads } = require("../../dist/main/browser-downloads.js");
 const { IPC_CHANNELS, isTabsCommand, isBrowserDownloadCommand } = require("../../dist/shared/ipc-contract.js");
 const [dir] = process.argv.slice(2);
 app.setPath("userData", path.join(dir, "profile"));
+app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
 app.on("window-all-closed", () => {});
 const until = async (probe, label) => {
   console.log("Checking:", label);
@@ -112,11 +113,13 @@ app.whenReady().then(async () => {
   const window = new BrowserWindow({ show: false, width: 1000, height: 750, webPreferences: { preload, contextIsolation: true, sandbox: true } });
   manager.attach(window);
   const reads = new Map();
+  const views = new Set();
   ipcMain.handle(IPC_CHANNELS.getTabsState, event => manager.stateFor(event.sender));
   ipcMain.handle(IPC_CHANNELS.tabsCommand, (event, command) => isTabsCommand(command) && manager.handleCommand(event.sender, command));
-  ipcMain.handle(IPC_CHANNELS.getBrowserDownloads, event => {
+  ipcMain.handle(IPC_CHANNELS.getBrowserDownloads, (event, view) => {
     reads.set(event.sender.id, (reads.get(event.sender.id) || 0) + 1);
-    return downloads.snapshot();
+    views.add(view);
+    return downloads.snapshot(view);
   });
   ipcMain.handle(IPC_CHANNELS.browserDownloadCommand, (_event, command) => isBrowserDownloadCommand(command) && downloads.command(command));
   await window.loadURL(origin + "/dashboard");
@@ -128,6 +131,7 @@ app.whenReady().then(async () => {
   await until(() => !manager.stateFor(chrome).navigationPending && pageView.getBounds().x < window.getContentSize()[0] / 2, "browser reveal complete");
   const pageBounds = pageView.getBounds();
   await until(() => (reads.get(chrome.id) || 0) >= 2, "download baseline");
+  assert.ok(views.has("toolbar"));
   chrome.debugger.attach("1.3");
   await chrome.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   const toolbar = () => chrome.executeJavaScript("document.querySelector('[aria-label^=Downloads]')?.outerHTML || ''");
@@ -144,6 +148,7 @@ app.whenReady().then(async () => {
   let popup = await until(popupContents, "automatically open popup");
   const body = () => popup.executeJavaScript("document.body.innerText");
   await until(async () => (await body()).includes("Reference library.zip"), "progress row");
+  assert.ok(views.has("popover"));
   await until(() => manager.viewChildren(window).find(view => view.webContents?.id === popup.id)?.getBounds().y > 0, "popup measured and revealed");
   assert.deepEqual(pageView.getBounds(), pageBounds, "popover does not resize the website");
   assert.equal(manager.viewChildren(window).at(-1).webContents.id, popup.id, "popover is above the website");
@@ -203,6 +208,7 @@ app.whenReady().then(async () => {
     !c.isDestroyed() && c.getURL().startsWith(origin + "/browser/extensions-popover"));
   const extensionToolbar = () => chrome.executeJavaScript("document.querySelector('[aria-label=Extensions]').getAttribute('aria-expanded')");
   const openExtensions = async () => {
+    await until(async () => await extensionToolbar() === "false", "toolbar ready to open extensions");
     await new Promise(resolve => setTimeout(resolve, 250));
     await chrome.executeJavaScript("document.querySelector('[aria-label=Extensions]').click()");
     popup = await until(() => { const found = extensionContents(); return found && !found.isLoading() ? found : null; }, "extensions renderer");

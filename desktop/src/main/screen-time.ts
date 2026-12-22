@@ -209,8 +209,14 @@ export class ScreenTimeTracker {
   async close(): Promise<void> {
     this.closing = true;
     if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
     this.stopHelper();
     await this.polling;
     await this.queue;
+  }
+
+  resumeAfterFailedQuit(): void {
+    this.closing = false;
+    this.start();
   }
 }

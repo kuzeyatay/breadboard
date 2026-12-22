@@ -15,11 +15,11 @@ export function isVideoDays(value: unknown): value is VideoDays {
   return VIDEO_WINDOWS.some(days => value === days);
 }
 
-function directory(name: string) {
+export function directory(name: string) {
   if (!fs.lstatSync(name).isDirectory()) throw new Error("Invalid Recall directory");
 }
 
-function regular(name: string) {
+export function regular(name: string) {
   const stat = fs.lstatSync(name, { throwIfNoEntry: false });
   if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error("Unexpected Recall file");
   return stat;
@@ -52,7 +52,7 @@ export function saveVideoDays(root: string, owner: number, days: VideoDays) {
   catch (error) { fs.unlinkSync(tmp); throw error; }
 }
 
-function checkedPaths(root: string) {
+export function checkedPaths(root: string) {
   directory(root);
   const data = path.join(root, "data");
   directory(data);

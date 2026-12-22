@@ -99,6 +99,16 @@ test("hot dashboard uses the physical source tree while mutable data stays indep
   assert.match(validator, /dashboard Hot install probe must prove only Node, its Hot launcher, and Next/u);
 });
 
+test("cold-start estimates cover the observed recorder and messaging startup peaks", () => {
+  for (const [id, estimate, cap] of [["recall", 2560, 4096], ["telegram-gateway", 384, 1024]]) {
+    const service = manifest.services.find(entry => entry.id === id);
+    for (const { resourceLimits } of service.launchProfiles) {
+      assert.equal(resourceLimits.estimatedColdStartCommitMb, estimate);
+      assert.equal(resourceLimits.hardCommitLimitMb, cap);
+    }
+  }
+});
+
 test("every launch estimate leaves headroom below its hard commit limit", () => {
   for (const worker of workerManifest.workers) {
     assert.ok(

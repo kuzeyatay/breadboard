@@ -4,6 +4,10 @@ import test from "node:test";
 import ts from "typescript";
 
 import { indexCourseCorrections, isClarificationAnswerMessage } from "../src/lib/steered-response.ts";
+import { supersededDelegationAssistantIndices, continuedReplyParts, mergeReplyParts } from "../src/lib/hermes/super-agent-activity.ts";
+
+// What the selectors fold one question's retries with (one reply, one Thinking).
+const replyFolding = { supersededDelegationAssistantIndices, continuedReplyParts, mergeReplyParts, foldedReplyTail: new WeakMap() };
 
 // Execute the actual row selectors without mounting the runtime or starting a
 // research run. Testing the marker alone misses guards in the calling UI.
@@ -57,10 +61,12 @@ for (const marker of [
       supersededDelegationAssistants: new Set(),
       runInFlight: true,
       lastAssistantIndex: 1,
+      ...replyFolding,
     })();
     assert.deepEqual(rows.map((row) => row.index), [0, 1, 3]);
     const gardenMessages = selector("../src/app/garden/garden-assistant.tsx", "visibleGardenChatMessages", {
       isClarificationAnswerMessage,
+      ...replyFolding,
     })(messages);
     assert.deepEqual(gardenMessages, [messages[0], messages[1], messages[3]]);
     assert.deepEqual(messages, original, "the answer must remain available to the runtime");

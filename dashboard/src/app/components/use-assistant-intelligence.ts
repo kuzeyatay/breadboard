@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { DEFAULT_MODEL, GLOBAL_MODEL_SENTINEL, normalizeAssistantModelId } from "@/lib/ai-models";
+import { DECISIONS_MODEL, DEFAULT_MODEL, GLOBAL_MODEL_SENTINEL, normalizeAssistantModelId } from "@/lib/ai-models";
 import { ASSISTANT_REASONING_EFFORTS, DEFAULT_ASSISTANT_REASONING_EFFORT, type AssistantReasoningEffort } from "@/lib/assistant-reasoning";
 import { clampIntelligenceMode, toIntelligenceModes } from "@/lib/intelligence-modes";
 import { loadAssistantModelCatalog } from "@/lib/assistant-model-catalog-client";
@@ -76,6 +76,13 @@ export function applySavedAssistantIntelligence(data: AssistantPreferencesPayloa
   }
   const chatStartup = data.chatStartup;
   if (chatStartup && normalizeAssistantModelId(chatStartup.model) && isEffort(chatStartup.reasoningEffort)) {
+    // A new launch opens every chat on the profile defaults. The origin's
+    // storage usually survives a restart, so the previous launch's pick has to
+    // be let go here or it would outrank them indefinitely.
+    const previousLaunch = parseRecord(readStorage(CHAT_STARTUP_STORAGE_KEY)).launch;
+    if (typeof chatStartup.launch === "string" && previousLaunch !== chatStartup.launch) {
+      writeStorage(ASSISTANT_CURRENT_SELECTION_STORAGE_KEY, null);
+    }
     writeStorage(CHAT_STARTUP_STORAGE_KEY, JSON.stringify(chatStartup));
   }
   writeStorage(ASSISTANT_MODEL_STORAGE_KEY, model);
@@ -95,6 +102,8 @@ export interface ModelFailoverNotice {
 }
 
 export interface AssistantIntelligenceScope {
+  /** Guest page chats cannot use the signed-in Decisions endpoint. */
+  supportsDecisions?: boolean;
   /** A surface or Learn draft. No scope means an independent component instance. */
   scope?: string;
   /** Omit for a standalone control; null is an unstarted chat. */
@@ -173,10 +182,13 @@ export function useAssistantIntelligence(options: AssistantIntelligenceScope = {
   // A private pick stays in its window. Regular chat surfaces always use
   // the shared picker, including chats with overrides saved by older builds.
   const scopedIsCurrent = !sharesSelection || (!persist && pickedAt(override) > 0 && pickedAt(override) >= pickedAt(shared));
-  const model = (scopedIsCurrent ? normalizeAssistantModelId(override.model) : null)
-    ?? normalizeAssistantModelId(shared.model)
-    ?? normalizeAssistantModelId(chatStartup.model)
-    ?? normalizeAssistantModelId(defaultModel) ?? DEFAULT_MODEL;
+  // Editors, room bots and background services use raw provider completions.
+  const supportsDecisions = options.supportsDecisions !== false && options.scope && options.scope !== "markdown_artifact" &&
+    options.scope !== "organization" && !options.scope.startsWith("learn:");
+  const available = (id: unknown) =>
+    id === DECISIONS_MODEL && !supportsDecisions ? null : normalizeAssistantModelId(id);
+  const model = (scopedIsCurrent ? available(override.model) : null)
+    ?? available(shared.model) ?? available(chatStartup.model) ?? available(defaultModel) ?? DEFAULT_MODEL;
   const sharedEffort = isEffort(shared.reasoningEffort) ? shared.reasoningEffort : null;
   const chosenEffort = (scopedIsCurrent && isEffort(override.reasoningEffort)) ? override.reasoningEffort
     : sharedEffort ?? (isEffort(chatStartup.reasoningEffort) ? chatStartup.reasoningEffort

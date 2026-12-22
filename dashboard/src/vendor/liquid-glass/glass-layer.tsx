@@ -1290,8 +1290,11 @@ export function GlassLayer({
     target.addEventListener('pointercancel', onUp)
     target.addEventListener('pointerenter', onEnter)
     target.addEventListener('pointerleave', onLeave)
-    const io = new IntersectionObserver(([entry]) => {
-      view.visible = entry.isIntersecting
+    // BREADBOARD PATCH: one observer per host. A busy renderer can deliver
+    // hide and reveal together. The first entry can leave a visible lens
+    // frozen on an old wallpaper until the next visibility transition.
+    const io = new IntersectionObserver(entries => {
+      view.visible = entries.at(-1)?.isIntersecting === true
       dirty()
     })
     io.observe(host)

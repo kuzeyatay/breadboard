@@ -62,6 +62,7 @@ const MAX_BREADTH = 10;
 const MAX_DEPTH = 5;
 const VERSION = '1.1.0';
 const STATE_SCHEMA_VERSION = 1;
+const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
 // Runtime V2 uses a 68-character job ID. Creation and durable recovery must
 // accept the same bounded identity, without replacing a caller-supplied ID.
 const RUN_ID = /^[A-Za-z0-9_-]{1,128}$/u;
@@ -114,6 +115,7 @@ export interface Run {
 
 const runs = new Map<string, Run>();
 const controllers = new Map<string, AbortController>();
+let stopping = false;
 
 type PersistedRun = Omit<Run, 'userContext'> & {
   schemaVersion: typeof STATE_SCHEMA_VERSION;
@@ -152,8 +154,12 @@ export class DurableRunStore {
       schemaVersion: STATE_SCHEMA_VERSION,
       ...safeRun,
     };
+    const contents = JSON.stringify(snapshot);
+    if (Buffer.byteLength(contents) > MAX_SNAPSHOT_BYTES) {
+      throw new Error('run_snapshot_too_large');
+    }
     try {
-      fs.writeFileSync(temporary, JSON.stringify(snapshot), {
+      fs.writeFileSync(temporary, contents, {
         encoding: 'utf8',
         flag: 'wx',
         mode: 0o600,
@@ -169,8 +175,11 @@ export class DurableRunStore {
   }
 
   load(): unknown[] {
+    return [...this.snapshots()];
+  }
+
+  *snapshots(): Generator<unknown> {
     this.ensureDirectory();
-    const snapshots: unknown[] = [];
     for (const entry of fs.readdirSync(this.directory, {
       withFileTypes: true,
     })) {
@@ -180,20 +189,30 @@ export class DurableRunStore {
         !isRunId(entry.name.slice(0, -5))
       )
         continue;
+      let snapshot: unknown;
       try {
-        snapshots.push(
-          JSON.parse(
-            fs.readFileSync(path.join(this.directory, entry.name), 'utf8'),
-          ),
-        );
-      } catch (error: unknown) {
-        log(
-          `[deep-research] ignoring unreadable run snapshot ${entry.name}`,
-          error,
-        );
+        const file = path.join(this.directory, entry.name);
+        const stat = fs.lstatSync(file);
+        if (!stat.isFile() || stat.size > MAX_SNAPSHOT_BYTES) continue;
+        const fd = fs.openSync(file, 'r');
+        try {
+          const current = fs.fstatSync(fd);
+          if (!current.isFile() || current.size !== stat.size ||
+              current.dev !== stat.dev || current.ino !== stat.ino) continue;
+          const body = Buffer.allocUnsafe(current.size);
+          if (fs.readSync(fd, body, 0, body.length, 0) !== body.length) continue;
+          snapshot = JSON.parse(body.toString('utf8'));
+        } finally {
+          fs.closeSync(fd);
+        }
+      } catch {
+        // JSON errors can contain private text from the saved report.
+        log(`[deep-research] ignoring unreadable run snapshot ${entry.name}`);
+        continue;
       }
+      // A stale copy must never overwrite a different run during recovery.
+      if (isRecord(snapshot) && snapshot.runId === entry.name.slice(0, -5)) yield snapshot;
     }
-    return snapshots;
   }
 
   remove(runId: string): void {
@@ -236,12 +255,18 @@ function records<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value.filter(isRecord) as T[]) : [];
 }
 
+function integer(value: unknown): number {
+  if (typeof value !== 'number' && typeof value !== 'string') return NaN;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : NaN;
+}
+
 function restoredUsage(value: unknown): LanguageModelUsage {
   const usage = isRecord(value) ? value : {};
   return {
-    promptTokens: Number(usage.promptTokens) || 0,
-    completionTokens: Number(usage.completionTokens) || 0,
-    totalTokens: Number(usage.totalTokens) || 0,
+    promptTokens: integer(usage.promptTokens) || 0,
+    completionTokens: integer(usage.completionTokens) || 0,
+    totalTokens: integer(usage.totalTokens) || 0,
   };
 }
 
@@ -252,13 +277,12 @@ export function restoreRunSnapshot(value: unknown): Run | null {
   if (!isRunId(value.runId)) {
     return null;
   }
-  const ownerUserId = Number(value.ownerUserId);
+  const ownerUserId = integer(value.ownerUserId);
   if (!Number.isInteger(ownerUserId) || ownerUserId <= 0) return null;
-  if (typeof value.query !== 'string' || !value.query) return null;
+  if (typeof value.query !== 'string' || !value.query || value.query.length > MAX_QUERY_LENGTH) return null;
   if (
-    !['running', 'completed', 'failed', 'aborted'].includes(
-      String(value.status),
-    )
+    typeof value.status !== 'string' ||
+    !['running', 'completed', 'failed', 'aborted'].includes(value.status)
   ) {
     return null;
   }
@@ -268,8 +292,7 @@ export function restoreRunSnapshot(value: unknown): Run | null {
     .filter(
       (event): event is Record<string, unknown> =>
         isRecord(event) &&
-        Number.isInteger(Number(event.sequenceNumber)) &&
-        Number(event.sequenceNumber) > 0 &&
+        integer(event.sequenceNumber) > 0 &&
         typeof event.type === 'string' &&
         typeof event.at === 'string' &&
         isRecord(event.payload),
@@ -283,11 +306,12 @@ export function restoreRunSnapshot(value: unknown): Run | null {
     .sort((a, b) => a.sequenceNumber - b.sequenceNumber)
     .slice(-maxEventsPerRun);
   const lastEventSequence = events.at(-1)?.sequenceNumber ?? 0;
-  const sequence = Math.max(lastEventSequence, Number(value.sequence) || 0);
+  const sequence = Math.max(lastEventSequence, integer(value.sequence) || 0);
+  if (sequence >= Number.MAX_SAFE_INTEGER) return null;
   const failure = isRecord(value.failure)
     ? {
-        code: String(value.failure.code || 'engine_error'),
-        message: String(value.failure.message || 'Research failed.'),
+        code: typeof value.failure.code === 'string' ? value.failure.code : 'engine_error',
+        message: typeof value.failure.message === 'string' ? value.failure.message : 'Research failed.',
       }
     : undefined;
 
@@ -298,10 +322,10 @@ export function restoreRunSnapshot(value: unknown): Run | null {
     // Requester context is deliberately never written to disk. Recovered work
     // is terminal, so it is neither needed nor silently replayed.
     userContext: '',
-    breadth: Number(value.breadth) || 1,
-    depth: Number(value.depth) || 1,
+    breadth: integer(value.breadth) || 1,
+    depth: integer(value.depth) || 1,
     output: value.output === 'answer' ? 'answer' : 'report',
-    status: String(value.status) as RunStatus,
+    status: value.status as RunStatus,
     createdAt:
       typeof value.createdAt === 'string'
         ? value.createdAt
@@ -351,11 +375,13 @@ function removePersistedRun(runId: string): void {
 
 export function initializeRunState(): void {
   if (stateInitialized) return;
-  stateInitialized = true;
   try {
-    for (const snapshot of runStore.load()) {
+    persistenceHealthy = true;
+    // Load one snapshot at a time. A transient failure opening the directory
+    // can be retried on the next request without replaying an active run.
+    for (const snapshot of runStore.snapshots()) {
       const run = restoreRunSnapshot(snapshot);
-      if (!run) continue;
+      if (!run || runs.has(run.runId)) continue;
       if (run.status === 'running') {
         run.aborted = true;
         run.failure = {
@@ -378,6 +404,7 @@ export function initializeRunState(): void {
       runs.set(run.runId, run);
     }
     pruneRuns();
+    stateInitialized = true;
   } catch (error: unknown) {
     persistenceHealthy = false;
     log('[deep-research] could not restore durable run state', error);
@@ -458,7 +485,8 @@ function fail(res: Response, status: number, error: string) {
 
 app.use(cors({ origin: false }));
 app.use(express.json({ limit: '256kb' }));
-app.use((_req: Request, _res: Response, next: NextFunction) => {
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  if (stopping) return fail(res, 503, 'service_stopping');
   initializeRunState();
   next();
 });
@@ -489,16 +517,18 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   const provided = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   const expected = secret;
   if (!expected) return fail(res, 503, 'service_not_configured');
+  const actualBytes = Buffer.from(provided);
+  const expectedBytes = Buffer.from(expected);
   const ok =
-    provided.length === expected.length &&
-    crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
+    actualBytes.length === expectedBytes.length &&
+    crypto.timingSafeEqual(actualBytes, expectedBytes);
   if (!ok) return fail(res, 401, 'unauthorized');
   return next();
 });
 
 function requireOwnedRun(req: Request, res: Response): Run | null {
   const run = runs.get(String(req.params.runId));
-  const userId = Number(req.query.userId ?? req.body?.userId);
+  const userId = integer(req.query.userId ?? req.body?.userId);
   if (!run || !Number.isFinite(userId) || run.ownerUserId !== userId) {
     fail(res, 404, 'run_not_found');
     return null;
@@ -506,10 +536,11 @@ function requireOwnedRun(req: Request, res: Response): Run | null {
   return run;
 }
 
-app.post('/runs', async (req: Request, res: Response) => {
+app.post('/runs', (req: Request, res: Response) => {
+  if (!stateInitialized) return fail(res, 503, 'run_state_unavailable');
   pruneRuns();
 
-  const ownerUserId = Number(req.body?.ownerUserId);
+  const ownerUserId = integer(req.body?.ownerUserId);
   const query =
     typeof req.body?.query === 'string' ? req.body.query.trim() : '';
   // Bounded separately from the question, and silently: an over-long context is
@@ -518,8 +549,8 @@ app.post('/runs', async (req: Request, res: Response) => {
     typeof req.body?.userContext === 'string'
       ? req.body.userContext.trim().slice(0, MAX_USER_CONTEXT_LENGTH)
       : '';
-  const breadth = Number(req.body?.breadth ?? DefaultResearchBreadth);
-  const depth = Number(req.body?.depth ?? DefaultResearchDepth);
+  const breadth = integer(req.body?.breadth ?? DefaultResearchBreadth);
+  const depth = integer(req.body?.depth ?? DefaultResearchDepth);
   const output: Output = req.body?.output === 'answer' ? 'answer' : 'report';
 
   if (!Number.isInteger(ownerUserId) || ownerUserId <= 0) {
@@ -788,12 +819,53 @@ export function startServer() {
   });
 }
 
+function supervise(server: ReturnType<typeof startServer>) {
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    process.stdin.off('data', readControl);
+    process.stdin.pause();
+    process.stdin.unref?.();
+    // Close admission immediately. An incomplete request cannot initiate a
+    // run or keep this server alive past Runtime's shutdown deadline.
+    const deadline = setTimeout(() => server.closeAllConnections(), 1_500);
+    deadline.unref();
+    server.close(() => clearTimeout(deadline));
+    for (const [runId, controller] of controllers) {
+      const run = runs.get(runId);
+      if (!run || run.status !== 'running') continue;
+      run.aborted = true;
+      controller.abort(new DOMException('Research service stopping.', 'AbortError'));
+      finish(run, 'aborted');
+    }
+  };
+  let bytes = 0;
+  const readControl = (chunk: Buffer) => {
+    // The managed pipe has only one command. As in the other services, a
+    // bad frame also shuts down, without collecting unbounded input.
+    bytes += Buffer.byteLength(chunk);
+    if (bytes > 1024 || chunk.includes('\n')) stop();
+  };
+  server.on('error', (error: NodeJS.ErrnoException) => {
+    process.exitCode = 1;
+    console.error('[deep-research] HTTP server failed', error.code);
+    stop();
+  });
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+  if (process.env.BREADBOARD_RUNTIME_V2_ACTIVE === '1' && !process.stdin.isTTY) {
+    process.stdin.on('error', stop);
+    process.stdin.on('data', readControl);
+    process.stdin.unref?.();
+  }
+}
+
 const invokedPath = process.argv[1]
   ? pathToFileURL(path.resolve(process.argv[1])).href
   : '';
 if (import.meta.url === invokedPath) {
   try {
-    startServer();
+    supervise(startServer());
   } catch (error: unknown) {
     console.error(
       `[deep-research] ${error instanceof Error ? error.message : String(error)}`,

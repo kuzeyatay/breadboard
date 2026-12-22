@@ -894,7 +894,11 @@ test('Learn persistence uses a job-scoped atomic usage table', () => {
   assert.doesNotMatch(persistence, /messages|headers|apiKey|authorization/);
   assert.match(source, /tokenUsage: learnTokenUsageForJob\(row\.id\)/);
   assert.match(projection, /function learnTokenUsageForWorkflow/);
-  assert.match(projection, /SELECT garden_id, job_id FROM learn_maps WHERE id = \?/);
+  // Usage sums every attempt in the workflow, not one map's planning job.
+  assert.match(
+    projection,
+    /function learnTokenUsageForWorkflow\(job: LearnJob\)[\s\S]{0,120}learnWorkflowAttempts\(job\)[\s\S]{0,200}learnTokenUsageForJob\(jobId\)/,
+  );
   assert.match(projection, /tokenUsage: learnTokenUsageForWorkflow\(visibleJob\)/);
   assert.doesNotMatch(
     source.match(/function recordLearnTokenUsageEvent[\s\S]*?\n\}/)?.[0] ?? '',
@@ -930,11 +934,16 @@ test('Learn panel renders live job usage without Council activity', () => {
   assert.match(source, /Waiting for usage/);
   assert.match(
     source,
-    /const learnPanelModel = active \? \(job\?\.model \?\? model\) : model/,
+    /const learnPanelModel = active \? \(job\?\.model \?\? learnModel\) : learnModel/,
   );
   assert.match(
     source,
-    /\{learnPanelModel \? \([\s\S]*?<span className="text-gray-600">Model:<\/span>[\s\S]*?<span[\s\S]*?className="font-mono tabular-nums text-gray-200"[\s\S]*?formatAssistantModelName\(learnPanelModel\)/,
+    /\{learnPanelModel \? \([\s\S]*?<span className="text-gray-600">Model:<\/span>[\s\S]*?<LearnModelPicker[\s\S]*?value=\{learnPanelModel\}/,
+  );
+  // The picker draws the name itself, in the same mono figures.
+  assert.match(
+    source,
+    /font-mono tabular-nums text-gray-200[^"]*"\s*>\s*<span className="min-w-0 truncate">\{formatAssistantModelName\(value\)\}/,
   );
   assert.ok(
     usagePanelSource.indexOf("{learnPanelModel ? (") >

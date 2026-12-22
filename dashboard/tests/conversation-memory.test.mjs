@@ -4,9 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import test, { after, beforeEach } from "node:test";
 import Database from "better-sqlite3";
+import { seedLegacySchema } from "./helpers/legacy-chat-schema.mjs";
 
 const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-conversations-"));
 process.env.BREADBOARD_DATA_DIR = dataRoot;
+process.env.BREADBOARD_LEARN_SOURCE_ROOT = path.resolve(import.meta.dirname, "../src");
+await import("../scripts/learn-worker-import-hook.mjs");
 
 const { default: db } = await import("../src/lib/db.ts");
 const schema = await import("../src/lib/conversations/schema.ts");
@@ -20,7 +23,12 @@ const messaging = await import("../src/lib/hermes/messaging-service.ts");
 const { getTelegramStore } = await import("../src/lib/telegram/instance.ts");
 const { getWhatsAppStore } = await import("../src/lib/whatsapp/instance.ts");
 
-after(() => {
+after(async () => {
+  // Session-start hooks run on setImmediate after the transaction commits.
+  // Resolve their real imports before closing the disposable database.
+  await new Promise(resolve => setImmediate(resolve));
+  await Promise.all([import("../src/lib/hooks/lifecycle.ts"), import("../src/lib/hooks/chat-completed.ts")]);
+  await new Promise(resolve => setImmediate(resolve));
   db.close();
   fs.rmSync(dataRoot, { recursive: true, force: true });
 });
@@ -1189,31 +1197,66 @@ test("legacy backfill preserves canonical bindings carried by rewritten compatib
   legacy.close();
 });
 
-function seedLegacySchema(database) {
-  database.exec(`
-    CREATE TABLE users(id INTEGER PRIMARY KEY, username TEXT, email TEXT, password_hash TEXT);
-    CREATE TABLE clusters(id INTEGER PRIMARY KEY, user_id INTEGER, name TEXT, slug TEXT, visibility TEXT, chat_accessible INTEGER);
-    CREATE TABLE chat_sessions(id INTEGER PRIMARY KEY, cluster_id INTEGER, user_id INTEGER, title TEXT, created_at TEXT, updated_at TEXT);
-    CREATE TABLE chat_messages(
-      id INTEGER PRIMARY KEY, session_id INTEGER, role TEXT, content TEXT, sources TEXT,
-      token_usage TEXT, order_index INTEGER, created_at TEXT, tool_calls TEXT,
-      permission_decisions TEXT, runtime_error TEXT, runtime_status TEXT, proposal TEXT
-    );
-    CREATE TABLE hermes_runtime_sessions(
-      id INTEGER PRIMARY KEY, surface TEXT, user_id INTEGER, chat_session_id INTEGER,
-      hermes_session_id TEXT, agent_name TEXT, cluster_id INTEGER, garden_id TEXT,
-      page_slug TEXT, workspace_key TEXT, active_directory TEXT, filesystem_mode TEXT,
-      capability_mode TEXT, capability_decision_id INTEGER, runtime_metadata TEXT,
-      last_runtime_status TEXT, created_at TEXT, updated_at TEXT
-    );
-    CREATE TABLE hermes_messages(
-      id INTEGER PRIMARY KEY, runtime_session_id INTEGER, role TEXT, content TEXT,
-      sources TEXT, token_usage TEXT, tool_calls TEXT, permission_decisions TEXT,
-      runtime_error TEXT, runtime_status TEXT, proposal TEXT, order_index INTEGER, created_at TEXT
-    );
-  `);
-}
 
+test("reopening skips linked bodies but repairs new, misbound and missing state in the same pass", t => {
+  const legacy = new Database(":memory:");
+  t.after(() => legacy.close());
+  seedLegacySchema(legacy);
+  legacy.exec(`
+    INSERT INTO users VALUES (1, 'alice', 'alice@example.test', 'x');
+    INSERT INTO clusters VALUES (10, 1, 'A', 'a', 'private', 0);
+    INSERT INTO chat_sessions VALUES (20, 10, 1, 'A', '2025-01-01', '2025-01-02');
+    INSERT INTO chat_sessions VALUES (21, 10, 1, 'B', '2025-01-01', '2025-01-02');
+    INSERT INTO chat_messages(id, session_id, role, content, order_index, created_at)
+    VALUES (30, 20, 'user', 'first', 0, '2025-01-01'), (31, 20, 'assistant', 'second', 1, '2025-01-02'),
+           (32, 21, 'user', 'other chat', 0, '2025-01-01');
+  `);
+  schema.ensureConversationSchema(legacy);
+  const original = legacy.prepare("SELECT id, canonical_message_id FROM chat_messages ORDER BY id").all();
+  legacy.exec(`
+    DELETE FROM chat_messages WHERE id IN (31, 32);
+    DELETE FROM conversation_memory_state;
+    UPDATE conversations SET next_order_index = 0;
+  `);
+  const insert = legacy.prepare(`INSERT INTO chat_messages
+    (id, session_id, role, content, order_index, created_at, canonical_message_id)
+    VALUES (?, 20, 'user', ?, ?, '2025-01-03', ?)`);
+  insert.run(33, "wrong role", 2, original[1].canonical_message_id);
+  insert.run(34, "wrong conversation", 3, original[2].canonical_message_id);
+  insert.run(35, "new", 4, null);
+  schema.ensureConversationSchema(legacy);
+  const rows = legacy.prepare(`
+    SELECT c.content, c.order_index FROM chat_messages m
+    JOIN chat_sessions s ON s.id = m.session_id
+    JOIN conversation_messages c ON c.id = m.canonical_message_id
+      AND c.conversation_id = s.conversation_id AND c.role = m.role
+    ORDER BY m.id
+  `).all();
+  assert.deepEqual(rows.map(row => [row.content, row.order_index]),
+    [["first", 0], ["wrong role", 2], ["wrong conversation", 3], ["new", 4]]);
+  assert.deepEqual(legacy.prepare(`SELECT next_order_index FROM conversations c
+    JOIN conversation_memory_state s ON s.conversation_id = c.id
+    ORDER BY legacy_chat_session_id`).pluck().all(), [5, 1]);
+  const before = legacy.prepare("SELECT total_changes()").pluck().get();
+  const prepared = legacy.prepare;
+  const batches = [];
+  legacy.prepare = function (sql) {
+    const statement = prepared.call(this, sql);
+    if (/FROM chat_messages\b/i.test(sql) && /\bcontent\b/i.test(sql)) {
+      const read = statement.all.bind(statement);
+      statement.all = (...args) => {
+        const messages = read(...args);
+        batches.push(messages.length);
+        return messages;
+      };
+    }
+    return statement;
+  };
+  schema.ensureConversationSchema(legacy);
+  assert.deepEqual(batches, [0, 0]);
+  assert.equal(legacy.prepare("SELECT total_changes()").pluck().get(), before);
+  assert.deepEqual(legacy.pragma("foreign_key_check"), []);
+});
 
 test("mentioning a question's keywords never resolves it, including objections without punctuation", () => {
   const chat = conversation(1, "Explanation continuity");

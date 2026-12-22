@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { sameRuntimePath as samePath, runtimeProcessPath } from "./runtime-v2-paths.mjs";
 import { managedVenvRoot, managedModelCacheEnvironment } from "./runtime-v2-bulk-paths.mjs";
+import { watchServiceStop } from "./runtime-v2-service-stop.mjs";
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -316,8 +317,12 @@ const stop = () => {
 };
 process.once("SIGINT", stop);
 process.once("SIGTERM", stop);
+watchServiceStop(stop);
 child.once("error", (error) => fail(`the managed Python child could not start: ${error.message}`));
 child.once("exit", (code, signal) => {
+  if (stopping && child.killed && (signal === "SIGTERM" || (process.platform === "win32" && code === 1))) {
+    process.exit(0);
+  }
   if (signal) process.kill(process.pid, signal);
   else process.exit(code ?? 1);
 });

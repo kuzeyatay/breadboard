@@ -247,8 +247,9 @@ test("the Learn route and workspace choose additive planning for new material", 
     executorSource,
     /confirmedLearningMapPlannedAsUpdate\(\s*request\.gardenId,\s*status\.confirmedLearningMapId,?\s*\)/,
   );
+  // The additive planning prompt now lives in the system-prompt registry.
   assert.match(
-    learnSource,
+    readFileSync(new URL("../src/lib/system-prompts/feature-defaults.ts", import.meta.url), "utf8"),
     /Insert each new unit at the pedagogically best position among the existing units; do not merely append/,
   );
   assert.match(

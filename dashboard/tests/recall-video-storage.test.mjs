@@ -5,6 +5,7 @@ import path from "node:path";
 import os from "node:os";
 import Database from "better-sqlite3";
 import { expireVideos, inspectVideoStorage, saveVideoDays, videoDays } from "../src/lib/recall/video-storage.ts";
+import { expireHistory, historyDays, saveHistoryDays } from "../src/lib/recall/history-retention.ts";
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "recall-media-"));
@@ -47,6 +48,63 @@ test("video retention is explicitly owner-scoped, bounded and disabled by defaul
   saveVideoDays(root, 1, 0);
   assert.equal((await expireVideos(root, 1)).files, 0);
   assert.ok(fs.existsSync(old));
+});
+
+test("history is bounded to 30 days by default and only its owner can change it", t => {
+  const { root } = fixture(t);
+  assert.equal(historyDays(root, 1), 30);
+  for (const days of [-1, 1, 6, '7', null, 1.5, 365]) assert.throws(() => saveHistoryDays(root, 1, days));
+  saveHistoryDays(root, 1, 7);
+  assert.equal(historyDays(root, 1), 7);
+  assert.throws(() => historyDays(root, 2));
+  assert.throws(() => saveHistoryDays(root, 2, 0));
+  saveHistoryDays(root, 1, 0);
+  assert.equal(historyDays(root, 1), 0);
+});
+
+// The recorder compares its stored text against RFC 3339 bounds, inclusive.
+function recorder(db) {
+  const calls = [];
+  const rfc3339 = date => date.toISOString().replace(/\.\d{3}Z$/, "+00:00");
+  return {
+    calls,
+    async deleteHistory(start, end) {
+      calls.push([start, end]);
+      db.prepare("DELETE FROM frames WHERE timestamp BETWEEN ? AND ?").run(rfc3339(start), rfc3339(end));
+    },
+  };
+}
+
+test("history expiry removes old moments oldest first in bounded slices and keeps recent ones", async t => {
+  const { db, root } = fixture(t);
+  const stored = hoursAgo => new Date(Date.now() - hoursAgo * 3_600_000).toISOString().replace("Z", "000000+00:00");
+  const insert = db.prepare("INSERT INTO frames(timestamp,full_text) VALUES(?,'moment')");
+  for (const hours of [40 * 24, 40 * 24 - 0.1, 20 * 24, 8 * 24 + 1, 6 * 24, 1]) insert.run(stored(hours));
+  // Text in another date format still expires with the slice that passes it.
+  insert.run(new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 19).replace("T", " "));
+  insert.run("unknown");
+  saveHistoryDays(root, 1, 0);
+  const off = recorder(db);
+  assert.deepEqual(await expireHistory(root, 1, off, { pauseMs: 0 }), { slices: 0, done: true });
+  saveHistoryDays(root, 1, 7);
+  const partial = recorder(db);
+  assert.deepEqual(await expireHistory(root, 1, partial, { maxSlices: 1, pauseMs: 0 }), { slices: 1, done: false });
+  assert.equal(partial.calls[0][0].getTime(), 0);
+  assert.equal(db.prepare("SELECT count(*) FROM frames").pluck().get(), 6);
+  const rest = recorder(db);
+  assert.deepEqual(await expireHistory(root, 1, rest, { pauseMs: 0 }), { slices: 3, done: true });
+  const cutoff = Date.now() - 7 * 86_400_000;
+  assert.ok(rest.calls.every(([, end]) => end.getTime() <= cutoff));
+  assert.deepEqual(db.prepare("SELECT timestamp FROM frames ORDER BY id").pluck().all().map(t => t === "unknown" ? t : "kept"),
+    ["kept", "kept", "unknown"]);
+  assert.equal(db.prepare("SELECT content FROM memories").pluck().get(), "remember this");
+});
+
+test("history expiry stops when the recorder removes nothing", async t => {
+  const { db, root } = fixture(t);
+  db.prepare("INSERT INTO frames(timestamp) VALUES(?)").run(new Date(Date.now() - 40 * 86_400_000).toISOString());
+  saveHistoryDays(root, 1, 7);
+  await assert.rejects(expireHistory(root, 1, { async deleteHistory() {} }, { pauseMs: 0 }), /did not shrink/);
 });
 
 test("preview and expiry preserve all search records and skip ambiguous, mixed, recent and non-video files", async t => {
@@ -105,7 +163,7 @@ test("a saved policy runs only for the managed owner on startup and stopping cle
   const { root, add } = fixture(t);
   const old = add(1, [12]);
   const { resetRecallConfigCache } = await import("../src/lib/recall/config.ts");
-  const { scheduleVideoMaintenance, videoOwner } = await import("../src/lib/recall/video-maintenance.ts");
+  const { scheduleRecallMaintenance, videoOwner } = await import("../src/lib/recall/video-maintenance.ts");
   const env = {
     RECALL_ENABLED: "1", RECALL_HOME: root, RECALL_DATA_DIR: path.join(root, "data"),
     RECALL_RUNTIME_MANAGED: "1", BREADBOARD_SUPERVISOR_CONTROL_URL: "http://127.0.0.1:45678/",
@@ -133,11 +191,15 @@ test("a saved policy runs only for the managed owner on startup and stopping cle
     serviceState: "healthy", ownedByRequester: init.headers["x-breadboard-user-id"] === "7", logTail: [],
   }));
   await assert.rejects(videoOwner(8), { code: "engine_auth_failed" });
-  scheduleVideoMaintenance(7);
+  // History is bounded by default, so maintenance runs before any choice.
+  scheduleRecallMaintenance(7);
+  assert.equal(queue.size, 1);
+  saveHistoryDays(root, 7, 0);
+  scheduleRecallMaintenance(7, true);
   assert.equal(queue.size, 0);
   saveVideoDays(root, 7, 7);
-  scheduleVideoMaintenance(7);
-  scheduleVideoMaintenance(7);
+  scheduleRecallMaintenance(7);
+  scheduleRecallMaintenance(7);
   assert.equal(queue.size, 1);
   const [[timer, first]] = queue;
   queue.delete(timer);
@@ -146,7 +208,7 @@ test("a saved policy runs only for the managed owner on startup and stopping cle
   assert.ok(!fs.existsSync(old));
   assert.equal([...queue.values()][0].delay, 3_600_000);
   saveVideoDays(root, 7, 0);
-  scheduleVideoMaintenance(7, true);
+  scheduleRecallMaintenance(7, true);
   assert.equal(queue.size, 0);
   process.env.RECALL_DATA_DIR = path.join(root, "different");
   resetRecallConfigCache();

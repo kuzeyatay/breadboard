@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { ArrowLeft, Clapperboard, Download, MoreHorizontal, X, Pencil, Save, RotateCcw } from "lucide-react";
+import { ChevronLeft, Clapperboard, Download, MoreHorizontal, X, Pencil, Save, RotateCcw } from "lucide-react";
 import ChatMarkdown from "@/app/components/chat-markdown";
 import { gardenFileApi, gardenFileExtension, gardenFileSize, type GardenFileEntry, type GardenFileVersion } from "@/lib/garden-files/types";
 import type { ModelAttachmentFormat } from "@/lib/model-attachments";
@@ -320,7 +320,7 @@ export default function GardenFileViewer({ file, onChanged, onClose, onDirtyChan
 
   return <section ref={surface} className={styles.viewer} data-garden-file-viewer aria-label={file.name} aria-busy={loading || busy}>
     <header className={styles.toolbar}>
-      <button onClick={onClose} title="Back to garden" aria-label="Back to garden"><ArrowLeft size={17} /></button>
+      <button onClick={onClose} title="Back to garden" aria-label="Back to garden"><ChevronLeft size={17} /></button>
       <div className={styles.title}><strong title={file.path}>{file.name}</strong><span>{file.folder ? `${file.folder} · ` : ""}{gardenFileSize(file.size)}{file.visibility === "private" ? " · Private" : " · Shared with garden"}</span></div>
       {file.canEdit && !studio && (office || (mode && mode !== "pdf")) && <button onClick={() => void toggleEdit()} disabled={busy || loading} className={styles.labeled}>{editing ? <X size={15} /> : <Pencil size={15} />}{editing ? "Done" : "Edit"}</button>}
       {studio === "video" && <button type="button" className={styles.labeled} aria-pressed={editing} onClick={() => setEditing(open => !open)}><Clapperboard size={15} />{editing ? "Back to video" : "Edit video"}</button>}

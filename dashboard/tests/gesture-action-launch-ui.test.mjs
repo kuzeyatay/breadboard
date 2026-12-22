@@ -40,7 +40,7 @@ test('desktop gestures open and focus a new speech tab, wait for its dock, and n
       assert.equal(await source.evaluate(()=>window.prepares),0);
       const open = await source.evaluate(()=>window.tabCommands.find(c=>c.type==='open'));
       assert.equal(open.background,false);
-      assert.match(open.url,/\/dashboard\?gestureRun=/);
+      assert.match(open.url,/\/terminal\?gestureRun=/);
       assert.equal(await destination.locator('[data-clap-indicator],.clap-notice').count(),0);
       if (kind === 'voice') await destination.getByRole('dialog',{name:/voice/i}).waitFor();
       await destination.reload();await destination.waitForFunction(()=>window.clapSnapshot?.().loaded);
@@ -104,7 +104,7 @@ test('handoffs reject stale, other-account, malformed and already-consumed reque
       const consume=patch=>{
         const token=crypto.randomUUID();
         localStorage.setItem('breadboard:gesture-launch:'+token,JSON.stringify({userId:'1',at:Date.now(),control:'clap',eventId:'test',action:{kind:'voice'},...patch}));
-        history.replaceState({},'', '/dashboard?gestureRun='+token);
+        history.replaceState({},'', '/terminal?gestureRun='+token);
         return window.takeGestureLaunch('1');
       };
       return [consume({at:Date.now()-180000}),consume({userId:'2'}),consume({action:{kind:'shell'}}),consume({}),window.takeGestureLaunch('1')];

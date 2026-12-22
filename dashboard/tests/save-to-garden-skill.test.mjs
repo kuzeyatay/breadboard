@@ -41,7 +41,7 @@ test("Save to Garden captures a response and an explicit Garden folder", () => {
   assert.match(adapter, /folder: tool\.schema\.string\(\)/);
   assert.match(adapter, /folder: args\.folder/);
   assert.match(gardenTools, /folder: proposalFolder\(args\.folder\)/);
-  assert.match(gardenTools, /content: String\(args\.content/);
+  assert.match(gardenTools, /const content = String\(args\.content/);
 });
 
 test("selecting the skill saves the note instead of queueing a review", () => {
@@ -132,9 +132,12 @@ test("the conversation that proposes a note can also review it", () => {
 });
 
 test("applying a note proposal performs the canonical Garden write before closing it", () => {
-  const proposalRoute = source(
-    "src/app/api/gardens/[gardenId]/proposals/[proposalId]/route.ts",
+  assert.match(
+    source("src/app/api/gardens/[gardenId]/proposals/[proposalId]/route.ts"),
+    /decideGardenProposal/,
   );
+  // The route delegates the decision to the shared service.
+  const proposalRoute = source("src/lib/hermes/proposal-decisions.ts");
   const documentRoute = source("src/app/api/documents/route.ts");
   const documentService = source("src/lib/garden-documents.ts");
   const gardenChat = source("src/app/components/hermes/garden-agent-chat.tsx");

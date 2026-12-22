@@ -22,7 +22,7 @@ const { writeStoredFileBlob } = await import("../src/lib/conversations/stored-fi
 const { writeAudioBlob } = await import("../src/lib/conversations/audio-blob-store.ts");
 const { writeVideoBlob } = await import("../src/lib/conversations/video-blob-store.ts");
 const { setBrowserTerminalContext } = await import("../src/lib/hermes/browser-terminal-context.ts");
-const { resolveGardenBrowserSource } = await import("../src/lib/hermes/garden-browser-source.ts");
+const { withGardenBrowserSource } = await import("../src/lib/hermes/garden-browser-source.ts");
 db.exec(`
   INSERT INTO users (id, username, email, password_hash) VALUES (1, 'owner', 'owner@test', 'unused'), (2, 'other', 'other@test', 'unused');
   INSERT INTO clusters (id, user_id, name, slug) VALUES (1, 1, 'Physics', 'physics'), (2, 2, 'Other', 'other');
@@ -272,7 +272,7 @@ test("browser imports carry original bytes and parser choices through the Garden
       assert.equal(received, before, "invalid options must not download");
     }
     const before = received;
-    await assert.rejects(resolveGardenBrowserSource({ ...context, userId: 2 }, args.url), /linked signed-in/);
+    await assert.rejects(withGardenBrowserSource({ ...context, userId: 2 }, args.url, assert.fail), /linked signed-in/);
     const foreign = await executeGardenTool({ rawToken: issueCapabilityToken({ ...scope, allowedGardenIds: [2], activeGardenId: 2 }), tool: "garden_import_source", args });
     assert.equal(foreign.ok, false);
     assert.equal(received, before);
@@ -290,6 +290,54 @@ test("browser imports carry original bytes and parser choices through the Garden
     bridge.closeAllConnections();
     await new Promise(resolve => bridge.close(resolve));
   }
+});
+
+test("large browser videos use the media upload limit and require a complete transfer", async t => {
+  const { context } = conversation([[]]);
+  const access = { port: 43210, token: "c".repeat(64) };
+  const previousLimit = process.env.BREADBOARD_INGEST_MAX_UPLOAD_MB;
+  process.env.BREADBOARD_INGEST_MAX_UPLOAD_MB = "16";
+  setBrowserTerminalContext(context.runtimeSessionId, access);
+  t.after(() => {
+    setBrowserTerminalContext(context.runtimeSessionId);
+    if (previousLimit === undefined) delete process.env.BREADBOARD_INGEST_MAX_UPLOAD_MB;
+    else process.env.BREADBOARD_INGEST_MAX_UPLOAD_MB = previousLimit;
+  });
+  const args = { useBrowserSession: true, url: "https://canvas.example/files/123/download" };
+  const name = "3-Phase practicum introduction.m4v";
+  const transferId = "e".repeat(32);
+  const chunk = Buffer.alloc(1024 * 1024, 17);
+  const size = 65 * chunk.length;
+  const receipt = Buffer.alloc(40);
+  receipt.write(transferId);
+  receipt.writeBigUInt64BE(BigInt(size), 32);
+  let interrupted = false;
+  t.mock.method(globalThis, "fetch", async () => {
+    let remaining = interrupted ? 1 : 65;
+    return new Response(new ReadableStream({
+      pull(controller) {
+        if (remaining-- > 0) return controller.enqueue(chunk);
+        controller.enqueue(receipt);
+        controller.close();
+      },
+    }), { headers: {
+      "x-breadboard-filename": encodeURIComponent(name), "x-breadboard-transfer-id": transferId,
+    } });
+  });
+  const mediaFile = t.mock.fn(async (actual, file) => {
+    assert.equal(actual, context);
+    assert.equal(file.name, name);
+    assert.equal(file.size, size);
+    assert.deepEqual(Buffer.from(await file.slice(-chunk.length).arrayBuffer()), chunk);
+    return { jobId: "job-video", processing: true };
+  });
+  const invoke = () => importGardenSource(context, args, { mediaFile, document: assert.fail });
+  const result = await invoke();
+  assert.equal(result.kind, "video");
+  assert.equal(result.jobId, "job-video");
+  interrupted = true;
+  await assert.rejects(invoke(), /interrupted before completion/);
+  assert.equal(mediaFile.mock.callCount(), 1);
 });
 
 test("public PDF and attachment imports preserve explicitly selected AnyDoc and VLM flags", async () => {

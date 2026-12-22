@@ -23,6 +23,58 @@ function fixture(initial = null) {
   return { open, control, disk: () => disk };
 }
 
+test("one focus reads once per ordinary collection, with edits still locked separately", async () => {
+  for (const count of [1, 10, 50]) {
+    const f = fixture(["old"]);
+    const original = f.control.read;
+    let reads = 0;
+    f.control.read = async () => { reads++; return original(); };
+    const panes = Array.from({ length: count }, () => f.open());
+    const focus = new Event("focus");
+    const other = f.open({}, { key: "another owner" });
+    const privatePane = f.open({}, { desktop: false, control: null });
+    await Promise.all([...panes.map(pane => pane.refreshPanes(focus)), other.refreshPanes(focus), privatePane.refresh()]);
+    assert.equal(reads, 2);
+    for (const pane of panes) assert.deepEqual(pane.getSnapshot().items, ["old"]);
+    assert.deepEqual(privatePane.getSnapshot().items, []);
+    await Promise.all([panes[0].remember("one"), panes.at(-1).remember("two")]);
+    assert.equal(reads, 4);
+    await Promise.all(panes.map(pane => pane.refreshPanes()));
+    assert.equal(reads, 5);
+    for (const pane of panes) assert.deepEqual(new Set(pane.getSnapshot().items), new Set(["old", "one", "two"]));
+  }
+});
+
+test("unchanged searches keep each pane snapshot while reorder, error and recovery still notify", async () => {
+  const f = fixture(["left", "right"]);
+  const panes = Array.from({ length: 50 }, () => f.open());
+  let updates = 0;
+  for (const pane of panes) pane.subscribe(() => updates++);
+  const refresh = async () => {
+    const event = new Event("focus");
+    await Promise.all(panes.map(pane => pane.refreshPanes(event)));
+  };
+  await refresh();
+  assert.equal(updates, 50);
+  const stable = panes.map(pane => pane.getSnapshot());
+  for (let i = 0; i < 10; i++) await refresh();
+  panes.forEach((pane, i) => assert.equal(pane.getSnapshot(), stable[i]));
+  assert.equal(updates, 50);
+  await f.control.write(["right", "left"]);
+  await refresh();
+  assert.equal(updates, 100);
+  const write = f.control.write;
+  f.control.write = async () => false;
+  assert.equal(await panes[0].clear(), false);
+  assert.equal(updates, 101);
+  assert(panes[0].getSnapshot().error);
+  f.control.write = write;
+  await refresh();
+  assert.equal(updates, 102);
+  assert.equal(panes[0].getSnapshot().error, null);
+  assert.deepEqual(panes[0].getSnapshot().items, ["right", "left"]);
+});
+
 test("legacy history migrates and a fresh origin restores recent searches", async () => {
   const f = fixture();
   const first = f.open({ history: JSON.stringify(["coffee", "https://example.com/", "https://www.google.com/search?q=garden+design", "coffee"]) });

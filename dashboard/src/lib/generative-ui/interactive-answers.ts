@@ -42,7 +42,7 @@ import {
   shownWhen,
   USEFULNESS_CLASSES,
   USEFULNESS_RUBRIC,
-  viewRuledOut,
+  deferCompanion,
   viewUselessness,
   type CompanionDecision,
   type Usefulness,
@@ -62,6 +62,7 @@ import {
 import { gardenFigures } from "./garden-figure-index.ts";
 import { firstParagraphAnchor } from "./openui-placement.ts";
 import { extractJson, extractPlacement, extractProgram, interactiveGate, paragraphAnchor, programTitle, questionGate, validateOpenUiProgram } from "./openui-program.ts";
+import { hasChatPlot } from "../chat-plot.ts";
 import {
   normalizeGenerativeUiResources,
   type GenerativeUiResource,
@@ -171,6 +172,7 @@ type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 async function complete(input: {
   model: string;
   messages: ChatMessage[];
+  signal?: AbortSignal;
   timeoutMs: number;
   onDelta?: (text: string) => void;
   /** Background calls should not inherit the gateway's full thinking budget. */
@@ -190,7 +192,7 @@ async function complete(input: {
         stream: Boolean(input.onDelta),
         ...(input.reasoningEffort ? { reasoning_effort: input.reasoningEffort } : {}),
       }),
-      signal: controller.signal,
+      signal: input.signal ? AbortSignal.any([input.signal, controller.signal]) : controller.signal,
     });
     let response = await send();
     // The provider's gateway now and then answers 502/503/504 for a single
@@ -380,13 +382,14 @@ function conversationContext(conversationId: number, beforeOrder: number): { que
   return { question, transcript };
 }
 
-async function route(model: string, question: string, transcript: string, answer?: string): Promise<CompanionDecision> {
+async function route(model: string, question: string, transcript: string, answer?: string, signal?: AbortSignal): Promise<CompanionDecision> {
   // A one-word decision needs no thinking budget: low effort halves the wait.
   // One retry, because a router that times out while the main agent holds the
   // model would otherwise drop the companion (recorded as router_failed).
   const ask = () => complete({
     model,
     timeoutMs: ROUTER_TIMEOUT_MS,
+    signal,
     reasoningEffort: "low",
     messages: [
       { role: "system", content: ROUTER_PROMPT },
@@ -404,6 +407,7 @@ async function route(model: string, question: string, transcript: string, answer
   try {
     raw = await ask();
   } catch {
+    signal?.throwIfAborted();
     raw = await ask();
   }
   return parseDecision(raw);
@@ -416,6 +420,7 @@ async function route(model: string, question: string, transcript: string, answer
  */
 export async function decideCompanion(input: {
   model: string;
+  signal?: AbortSignal;
   question: string;
   transcript: string;
   answer?: string;
@@ -424,7 +429,7 @@ export async function decideCompanion(input: {
   /** Whether the chat has Garden documents in scope to look for figures in. */
   gardens?: boolean;
 }): Promise<CompanionDecision> {
-  const routed = await route(input.model, input.question, input.transcript, input.answer);
+  const routed = await route(input.model, input.question, input.transcript, input.answer, input.signal);
   return settleDecision(routed, { question: input.question, answer: input.answer, recentView: input.recentView, recentPhotos: input.recentPhotos, gardens: input.gardens, opening: !input.transcript.trim() });
 }
 
@@ -924,6 +929,7 @@ export async function generateView(input: {
 
 async function generateGadget(input: {
   model: string;
+  signal: AbortSignal;
   brief: string;
 }): Promise<unknown | null> {
   const [{ gadgetHostApiReference }, { gadgetBindingCatalog }, { validateGadgetPackage }] = await Promise.all([
@@ -936,7 +942,8 @@ async function generateGadget(input: {
     { role: "user", content: input.brief },
   ];
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const raw = await complete({ model: input.model, timeoutMs: GENERATION_TIMEOUT_MS, messages });
+    input.signal.throwIfAborted();
+    const raw = await complete({ model: input.model, timeoutMs: GENERATION_TIMEOUT_MS, messages, signal: input.signal });
     let errors: string[];
     try {
       const candidate = extractJson(raw);
@@ -956,7 +963,7 @@ async function generateGadget(input: {
 
 const delay = (ms: number) => new Promise<void>((resolve) => { const timer = setTimeout(resolve, ms); timer.unref?.(); });
 
-async function runForMessage(conversationId: number, clientMessageId: string, waitMs: number): Promise<{
+async function runForMessage(conversationId: number, clientMessageId: string, waitMs: number, signal: AbortSignal): Promise<{
   runId: string;
   runtimeSessionId: number;
 } | null> {
@@ -964,6 +971,7 @@ async function runForMessage(conversationId: number, clientMessageId: string, wa
   // dispatched; the run is what owns the artifact, so wait for it briefly.
   const deadline = Date.now() + waitMs;
   for (;;) {
+    if (signal.aborted) return null;
     const row = db.prepare(`
       SELECT r.id AS run_id, s.id AS session_id
       FROM hermes_runs r JOIN hermes_runtime_sessions s ON s.id = r.runtime_session_id
@@ -979,11 +987,12 @@ async function runForMessage(conversationId: number, clientMessageId: string, wa
 
 async function publishGeneratedGadget(input: {
   conversation: ConversationRow;
+  signal: AbortSignal;
   messageId: number;
   clientMessageId: string;
   pkg: unknown;
 }): Promise<string | null> {
-  const run = await runForMessage(input.conversation.id, input.clientMessageId, 120_000);
+  const run = await runForMessage(input.conversation.id, input.clientMessageId, 120_000, input.signal);
   if (!run) return null;
   const [{ getRuntimeSessionById, runtimeExternalSessionId }, { publishGadget }, { renderArtifact }] = await Promise.all([
     import("../hermes/runtime-store.ts"),
@@ -992,7 +1001,7 @@ async function publishGeneratedGadget(input: {
   ]);
   const session = getRuntimeSessionById(run.runtimeSessionId);
   const hermesSessionId = session ? runtimeExternalSessionId(session) : null;
-  if (!session || !hermesSessionId) return null;
+  if (!session || !hermesSessionId || input.signal.aborted) return null;
   const { artifact } = publishGadget({
     userId: input.conversation.user_id,
     runtimeSessionId: session.id,
@@ -1032,6 +1041,7 @@ export async function ensureGadgetRendered(artifactId: string): Promise<void> {
 }
 
 interface Job {
+  stop: AbortController;
   messageId?: number;
   done?: Promise<void>;
   answered: boolean;
@@ -1059,7 +1069,21 @@ function newJob(answered: boolean): Job {
   let resolveAnswer = () => {};
   const answer = new Promise<void>((resolve) => { resolveAnswer = resolve; });
   if (answered) resolveAnswer();
-  return { answered, resolveAnswer, answer };
+  return { answered, resolveAnswer, answer, stop: new AbortController() };
+}
+
+async function waitForAnswer(job: Job): Promise<boolean> {
+  if (job.answered) return true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), 15 * 60_000);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([job.answer.then(() => true), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function messageRow(conversationId: number, clientMessageId: string) {
@@ -1081,11 +1105,22 @@ function inheritCompanion(
   clientMessageId: string,
   message: { id: number; order_index: number },
 ): Omit<InteractiveProgress, "updatedAt"> | null {
+  // Only attempts at the same request: stop at the person's own message. A
+  // recovery after a widget-less failure otherwise walked past it and showed
+  // the previous question's widget under the new one (2026-12-16, a motor
+  // neuron tracker under "list every nerve ending").
+  const request = db.prepare(`
+    SELECT MAX(order_index) AS order_index FROM conversation_message_reads
+    WHERE conversation_id = ? AND role = 'user' AND order_index < ?
+      AND COALESCE(json_extract(CASE WHEN json_valid(metadata) THEN metadata END, '$.internalAgentContinuation'), 0) <> 1
+      AND COALESCE(json_extract(CASE WHEN json_valid(metadata) THEN metadata END, '$.goalContinuation'), 0) <> 1
+      AND json_type(CASE WHEN json_valid(metadata) THEN metadata END, '$.chatCoordination') IS NULL
+  `).get(conversationId, message.order_index) as { order_index: number | null } | undefined;
   const earlier = db.prepare(`
     SELECT metadata FROM conversation_message_reads
-    WHERE conversation_id = ? AND role = 'assistant' AND order_index < ?
+    WHERE conversation_id = ? AND role = 'assistant' AND order_index < ? AND order_index > ?
     ORDER BY order_index DESC LIMIT 8
-  `).all(conversationId, message.order_index) as Array<{ metadata: string | null }>;
+  `).all(conversationId, message.order_index, request?.order_index ?? -1) as Array<{ metadata: string | null }>;
   for (const row of earlier) {
     let metadata: Record<string, unknown> = {};
     try { metadata = row.metadata ? JSON.parse(row.metadata) : {}; } catch { continue; }
@@ -1157,6 +1192,7 @@ export function builderFor(value: ViewValue | undefined, asked: boolean, fallbac
 }
 
 async function runJob(conversationId: number, clientMessageId: string, job: Job): Promise<void> {
+  const { signal } = job.stop;
   const key = progressKey(conversationId, clientMessageId);
   const conversation = db.prepare(`
     SELECT id, public_id, user_id, surface, default_garden_id, hook_id FROM conversations WHERE id = ?
@@ -1172,6 +1208,7 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
     timings[name] = Math.round((Date.now() - answerReadyAt) / 100) / 10;
   };
   const finish = (status: InteractiveStatus, extra: Partial<InteractiveProgress> = {}) => {
+    if (signal.aborted) return;
     setProgress(key, { status, ...extra });
     if (!first) return;
     try {
@@ -1192,22 +1229,22 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
   // portrait of a named person once in three, where the main model chose the
   // view or the photo all nine times (2026-12-01).
   const decide = (answer?: string) => decideCompanion({
-    model: checkModel, question, transcript, answer, recentView: recent.view, recentPhotos: recent.photos,
+    model: checkModel, signal, question, transcript, answer, recentView: recent.view, recentPhotos: recent.photos,
     // Figure subjects are only worth keeping when there are documents to find them in.
     gardens: Boolean(process.env.QUARTZ_CONTENT_PATH) && gardensInScope(conversation, `${question}\n${answer ?? ""}`).length > 0,
   });
-
-  // Reading a Garden's figures takes a while the first time, so it starts now,
-  // while the answer is still being written, and is ready when it is needed.
-  const searchContext = `${question}\n${transcript}`;
-  void gardenSearchFor(conversation, searchContext)?.().catch(() => []);
 
   let decision: CompanionDecision;
   // Whether the router has read the answer yet (it names photos from it).
   let sawAnswer = job.answered;
   // A turn whose question rules a view out can still earn photos, which need
   // the answer's names anyway: it is routed once, after the answer.
-  const early = job.answered ? null : viewRuledOut(question, !transcript.trim());
+  const early = job.answered ? null : deferCompanion(question, !transcript.trim());
+  // A ready picture in the text needs neither a model call nor a scan of
+  // the Garden. Warm the figure index only for speculative work.
+  if (!early && !job.answered) {
+    void gardenSearchFor(conversation, `${question}\n${transcript}`)?.().catch(() => []);
+  }
   if (early) {
     decision = { kind: "none", reason: early };
   } else {
@@ -1220,15 +1257,23 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
   // Not `!job.answered`: an answer saved while the question-only look was still
   // in flight has not been read by the router either, and skipping the second
   // look then dropped the companion of every quickly answered turn.
+  if (signal.aborted) return;
   if (decision.kind === "none" && !sawAnswer) {
     // A vague question ("what is this? I don't get it") often turns out to be
     // visual once the answer exists, so look once more when it does. The
     // status leaves "routing" so the main agent's turn is not held up for it.
     setProgress(key, { status: "waiting" });
-    const answered = await Promise.race([job.answer.then(() => true), delay(15 * 60_000).then(() => false)]);
+    const answered = await waitForAnswer(job);
+    if (signal.aborted) return;
     const message = answered ? messageRow(conversationId, clientMessageId) : undefined;
-    if (!message || message.status !== "complete" || !interactiveGate(question, message.content).ok) {
-      return finish("none", { reason: decision.reason ?? "not_helpful" });
+    if (!message || message.status !== "complete") {
+      return finish("none", { reason: answered ? "answer_failed" : "answer_never_finished" });
+    }
+    const gate = interactiveGate(question, message.content);
+    if (!gate.ok) return finish("none", { reason: gate.reason ?? "not_helpful" });
+    if (agentVisualFor(message.id)) return finish("none", { reason: "agent_visual" });
+    if (normalizeGenerativeUiResources(readMetadata(message.id).uiResources).length) {
+      return finish("none", { reason: "answer_has_cards" });
     }
     try {
       decision = await decide(message.content);
@@ -1247,12 +1292,14 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
     setProgress(key, { status: "generating", kind: "gadget" });
     try {
       const answer = job.answered ? messageRow(conversationId, clientMessageId)?.content ?? "" : "";
-      const pkg = await withGenerationSlot(() => generateGadget({ model, brief: briefFor(transcript, question, answer, []) }));
-      const artifactId = pkg ? await publishGeneratedGadget({ conversation, messageId: first.id, clientMessageId, pkg }) : null;
+      const pkg = await withGenerationSlot(() => generateGadget({ model, signal, brief: briefFor(transcript, question, answer, []) }));
+      const artifactId = pkg && !signal.aborted ? await publishGeneratedGadget({ conversation, signal, messageId: first.id, clientMessageId, pkg }) : null;
       if (artifactId) return finish("ready", { kind: "gadget", artifactId });
     } catch (error) {
+      if (signal.aborted) return;
       console.error("[interactive-answers] gadget failed", error);
     }
+    if (signal.aborted) return;
     decision = { kind: "view", value: "explore", does: "use the tool the user asked for" };
   }
 
@@ -1262,7 +1309,8 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
   // Once generation starts, the chat shows progress for every kind.
   const announce = kind === "view" && asksToSee(question);
   if (!job.answered) setProgress(key, announce ? { status: "waiting", kind } : { status: "waiting" });
-  const answered = await Promise.race([job.answer.then(() => true), delay(15 * 60_000).then(() => false)]);
+  const answered = await waitForAnswer(job);
+  if (signal.aborted) return;
   if (!answered) return finish("none", { reason: "answer_never_finished" });
   answerReadyAt = Date.now();
   const message = messageRow(conversationId, clientMessageId);
@@ -1270,6 +1318,7 @@ async function runJob(conversationId: number, clientMessageId: string, job: Job)
   // The agent already drew this answer's picture with its own in-chat
   // visualizer: a second view under it would only repeat it.
   if (agentVisualFor(message.id)) return finish("none", { reason: "agent_visual" });
+  if (hasChatPlot(message.content)) return finish("none", { reason: "inline_plot" });
   // The answer already carries its own cards (products, a playlist, search
   // results): they are its companion. A photo strip of the same products
   // under three product cards was one more thing to scroll past.
@@ -1543,6 +1592,7 @@ function start(conversationId: number, clientMessageId: string, messageId?: numb
   setProgress(key, { status: "routing" });
   job.done = runJob(conversationId, clientMessageId, job)
     .catch((error) => {
+      if (job.stop.signal.aborted) return;
       console.error("[interactive-answers] job failed", error);
       const failed = { status: "failed", reason: "job_failed" } as const;
       setProgress(key, failed);
@@ -1550,6 +1600,22 @@ function start(conversationId: number, clientMessageId: string, messageId?: numb
     })
     .finally(() => { if (jobs.get(key) === job) jobs.delete(key); });
   return job.done;
+}
+
+/** A failed or stopped turn must not occupy a waiting slot until timeout.
+ * Keep already published companions available to a retry. */
+export function stopInteractiveAnswer(input: { conversationId: number; clientMessageId: string }): void {
+  const key = progressKey(input.conversationId, input.clientMessageId);
+  const job = jobs.get(key);
+  if (!job || job.answered || !db.open || state.progress.get(key)?.status === "ready") return;
+  const message = messageRow(input.conversationId, input.clientMessageId);
+  if (!message || (message.status !== "failed" && message.status !== "aborted")) return;
+  job.stop.abort();
+  job.resolveAnswer();
+  jobs.delete(key);
+  const status = { status: "none", reason: "answer_failed" } as const;
+  setProgress(key, status);
+  patchMetadata(message.id, { interactiveAnswer: status });
 }
 
 /**
@@ -1566,6 +1632,8 @@ export function beginInteractiveAnswer(input: { conversationId: number; clientMe
   if (!eligibleConversation(input.conversationId)) return skip("not_eligible");
   const message = messageRow(input.conversationId, input.clientMessageId);
   if (!message) return;
+  // The asynchronous reservation import can land after Stop or the final save.
+  if (message.status === "aborted" || message.status === "failed") return skip("answer_failed");
   // A retry or hand-back repeats a question that already has its companion;
   // building another would put a second tracker under the same request.
   let metadata: Record<string, unknown> = {};
@@ -1574,6 +1642,7 @@ export function beginInteractiveAnswer(input: { conversationId: number; clientMe
     if (inheritCompanion(input.conversationId, input.clientMessageId, message)) return;
     return skip("continuation");
   }
+  if (message.status === "complete") return; // scheduleInteractiveAnswer owns the saved answer.
   const { question } = conversationContext(input.conversationId, message.order_index);
   const gate = questionGate(question);
   if (!gate.ok) return skip(gate.reason ?? "gate");
@@ -1643,13 +1712,18 @@ export async function scheduleInteractiveAnswer(input: { conversationId: number;
   try { metadata = message.metadata ? JSON.parse(message.metadata) : {}; } catch { /* treat as empty */ }
   const stored = metadata.interactiveAnswer as { scheduling?: boolean } | undefined;
   if (stored && !stored.scheduling) return;
-  const skip = () => {
-    if (stored?.scheduling) patchMetadata(message.id, { interactiveAnswer: { status: "none" } });
+  const skip = (reason: string) => {
+    const status = { status: "none", reason } as const;
+    setProgress(key, status);
+    if (stored?.scheduling) patchMetadata(message.id, { interactiveAnswer: status });
   };
   if (input.clientMessageId.startsWith("goal:") || !eligibleConversation(input.conversationId) ||
-      metadata.goalContinuation || metadata.internalAgentContinuation || metadata.deliveryChannel ||
-      normalizeGenerativeUiResources(metadata.uiResources).length) return skip();
+      metadata.goalContinuation || metadata.internalAgentContinuation || metadata.deliveryChannel) return skip("not_eligible");
+  if (normalizeGenerativeUiResources(metadata.uiResources).length) return skip("answer_has_cards");
+  if (agentVisualFor(message.id)) return skip("agent_visual");
   const { question } = conversationContext(input.conversationId, message.order_index);
-  if (!interactiveGate(question, message.content).ok || jobs.size >= MAX_JOBS) return skip();
+  const gate = interactiveGate(question, message.content);
+  if (!gate.ok) return skip(gate.reason ?? "gate");
+  if (jobs.size >= MAX_JOBS) return skip("busy");
   return start(input.conversationId, input.clientMessageId, message.id);
 }

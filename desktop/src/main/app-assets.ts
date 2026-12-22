@@ -4,6 +4,7 @@ import { artifactPreviewUrl, readArtifactPreview } from "./artifact-preview-tran
 import { forwardVoiceRequest, voiceRequestUrl } from "./voice-transport";
 import { appStreamUrl, forwardAppStream } from "./app-stream-transport";
 import { BoundedWorkQueue } from "./bounded-work-queue";
+import { readBoundedBody } from "./bounded-body";
 
 const SCHEME = "breadboard-assets";
 const PREFIX = "/_next/static/";
@@ -12,7 +13,7 @@ const PUBLIC_IMAGES = new Set(["/logo.png", "/breadboard-favicon-20260426.ico", 
 const PDFJS_ASSET = /^\/api\/pdfjs\/(?:pdf(?:\.worker)?\.mjs|pdf_viewer\.(?:mjs|css)|images\/[\w-]+\.(?:svg|gif))$/;
 const MAX_ASSET_BYTES = 16 * 1024 * 1024;
 const MAX_CACHE_BYTES = 32 * 1024 * 1024;
-type Asset = { status: number; headers: [string, string][]; bytes: ArrayBuffer };
+type Asset = { status: number; headers: [string, string][]; body: Blob };
 class AssetTooLarge extends Error {}
 
 /** Register before app readiness. Public build assets keep normal CORS/CSP. */
@@ -54,31 +55,23 @@ export function createAppAssetLoader(fetchAsset: typeof fetch = fetch) {
       // are the same public Next assets authenticated pages already include.
       const response = await fetchAsset(url, { redirect: "error",
         headers: { "Accept-Encoding": "identity" }, signal: AbortSignal.timeout(15_000) });
-      const reader = response.body?.getReader();
-      const chunks: Uint8Array[] = []; let size = 0;
-      try {
-        if (reader) for (;;) {
-          const chunk = await reader.read();
-          if (chunk.done) break;
-          size += chunk.value.byteLength;
-          if (size > MAX_ASSET_BYTES) { await reader.cancel(); throw new AssetTooLarge("App asset is too large"); }
-          chunks.push(chunk.value);
-        }
-      } finally { reader?.releaseLock(); }
+      const data = response.body ? await readBoundedBody(response.body, MAX_ASSET_BYTES) : { parts: [], size: 0 };
+      if (data === null) throw new AssetTooLarge("App asset is too large");
+      const { size } = data;
       const headers = new Headers(response.headers);
       // fetch decodes compressed bodies. Do not describe the decoded bytes as
       // still compressed or copy server cookie headers into the asset origin.
       for (const name of ["content-encoding", "content-length", "transfer-encoding", "set-cookie"]) headers.delete(name);
       headers.set("Access-Control-Allow-Origin", "*");
-      const data = new Uint8Array(size); let offset = 0;
-      for (const chunk of chunks) { data.set(chunk, offset); offset += chunk.byteLength; }
       const entries: [string, string][] = [];
       headers.forEach((value, name) => entries.push([name, value]));
-      const asset: Asset = { status: response.status, headers: entries, bytes: data.buffer };
+      // Blob takes an immutable snapshot once. Each tab gets an independent
+      // reader without allocating another full-size buffer on a cache hit.
+      const asset: Asset = { status: response.status, headers: entries, body: new Blob(data.parts) };
       if (response.ok && /\bimmutable\b/i.test(headers.get("cache-control") ?? "")) {
         while (bytes + size > MAX_CACHE_BYTES && cache.size) {
           const oldest = cache.keys().next().value!;
-          bytes -= cache.get(oldest)!.bytes.byteLength; cache.delete(oldest);
+          bytes -= cache.get(oldest)!.body.size; cache.delete(oldest);
         }
         cache.set(url, asset); bytes += size;
       }
@@ -159,7 +152,7 @@ export function installAppAssetTransport(target: Session, dashboardUrl: () => st
       }
       const result = await load(url.href);
       const noBody = request.method === "HEAD" || [204, 205, 304].includes(result.status);
-      return new Response(noBody ? null : result.bytes, { status: result.status, headers: result.headers });
+      return new Response(noBody ? null : result.body, { status: result.status, headers: result.headers });
     } catch {
       if (new URL(request.url).hostname === "voice") {
         const origin = dashboardUrl();

@@ -13,20 +13,22 @@ function bridge() {
 // browserHistoryControl returns a fresh wrapper each call. The actual preload
 // bridge is stable for this document. Never cache searches or panel state here.
 const stores = new WeakMap<object, ReturnType<typeof createStore>>();
+const suggestionStores = new WeakMap<object, ReturnType<typeof createStore>>();
 
-export function browserHistoryStore() {
+export function browserHistoryStore(scope?: "suggestions") {
   const owner = bridge();
   if (!owner) return disconnected;
-  const existing = stores.get(owner);
+  const cache = scope === "suggestions" ? suggestionStores : stores;
+  const existing = cache.get(owner);
   if (existing) return existing;
   const control = browserHistoryControl();
   if (!control) return disconnected;
-  const store = createStore(owner, control);
-  stores.set(owner, store);
+  const store = createStore(owner, control, scope);
+  cache.set(owner, store);
   return store;
 }
 
-function createStore(owner: object, control: NonNullable<ReturnType<typeof browserHistoryControl>>) {
+function createStore(owner: object, control: NonNullable<ReturnType<typeof browserHistoryControl>>, scope?: "suggestions") {
   const target = window;
   const listeners = new Set<() => void>();
   let snapshot = initial;
@@ -35,6 +37,8 @@ function createStore(owner: object, control: NonNullable<ReturnType<typeof brows
   let notifications = 0;
   let request = 0;
   let reading = false;
+  let inFlight = 0;
+  let queued = 0;
 
   function publish(next: Snapshot) {
     // Focus often delivers an unchanged IPC clone. Keep the existing array
@@ -48,20 +52,32 @@ function createStore(owner: object, control: NonNullable<ReturnType<typeof brows
     for (const listener of listeners) listener();
   }
 
-  // Supersede an in-flight reply immediately, including a stalled read. Fold
-  // changes from the same turn into one follow-up request.
+  // Allow one replacement for a stalled reply. An IPC response is decoded
+  // even when we discard it, so coalesce later events across turns too.
   async function refresh() {
     if (!listeners.size) return;
     const ticket = ++request;
     if (reading) await Promise.resolve();
     if (ticket !== request) return;
     if (bridge() !== owner) { publish(unavailable); return; }
+    if (inFlight >= 2) {
+      queued = ticket;
+      return;
+    }
+    queued = 0;
+    inFlight++;
     reading = true;
     let next: Snapshot;
     try {
-      next = { ...await control.read(), ready: true };
+      next = { ...await control.read(scope), ready: true };
     } catch {
       next = { ...snapshot, ready: true, error: "Couldn’t load browser history. Try again." };
+    } finally {
+      inFlight--;
+      if (queued === request) {
+        queued = 0;
+        void refresh();
+      }
     }
     if (ticket !== request) return;
     reading = false;
@@ -85,6 +101,7 @@ function createStore(owner: object, control: NonNullable<ReturnType<typeof brows
         if (!listeners.delete(listener) || listeners.size) return;
         generation++;
         request++;
+        queued = 0;
         snapshot = initial;
         reading = false;
         target.removeEventListener("focus", refresh);

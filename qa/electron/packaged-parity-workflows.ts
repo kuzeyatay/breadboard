@@ -351,8 +351,8 @@ function surfaceKind(plan: PackagedParityPlan): PreparedTurn["kind"] {
 }
 
 async function dashboardPage(page: Page): Promise<void> {
-  if (new URL(page.url()).pathname !== "/dashboard") {
-    await page.goto(new URL("/dashboard", page.url()).toString(), {
+  if (new URL(page.url()).pathname !== "/terminal") {
+    await page.goto(new URL("/terminal", page.url()).toString(), {
       waitUntil: "domcontentloaded",
       timeout: ACTION_TIMEOUT_MS,
     });

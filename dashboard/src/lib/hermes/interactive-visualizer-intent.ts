@@ -1,13 +1,14 @@
 import type { HermesSurface } from "./config.ts";
 import { interactiveVisualizerAvailable } from "./interactive-visualizer-config.ts";
-import { requestProse } from "./request-language.ts";
+import { requestKeywords } from "./request-language.ts";
+import { companionExclusion, currentQuestion, visualDirections } from "./answer-scope.ts";
 
+// Movement and controls can be the subject of a question. Only require
+// an artifact when the requested output itself moves or can be operated.
 const EXPLICIT_VISUALIZER =
-  /\b(?:interactive\s+(?:visuali[sz](?:ation|er)|diagram|model|simulation)|visuali[sz]e|2d\s+(?:model|diagram)|3d\s+(?:model|diagram)|three(?:\.js)?\s+(?:model|scene))\b/i;
+  /^(?:animate|visuali[sz]e)\b|\b(?:interactive\s+(?:[23]d\s+)?(?:visuali[sz](?:ation|er)|diagram|graph|plot|display|animation|model|simulation)|visuali[sz]er|[23]d\s+(?:model|diagram)|three(?:\.js)?\s+(?:model|scene)|animation|sliders?)\b/i;
 const MANIPULATION =
-  /\b(?:rotate|zoom|scrub|play|pause|reset|step through|slider|control|change|adjust|compare|explore|animate|animation|orbit|drag)\b/i;
-const DYNAMIC_EXPLANATION =
-  /\b(?:show|demonstrate|explain|model|diagram)\b[\s\S]{0,100}\b(?:how|motion|changes?|works?|behaves?|over time|relationship|structure)\b/i;
+  /\b(?:lets? (?:me|us)|as (?:i|we)|(?:where|that|which) (?:i|we) (?:can|could)|(?:i|we) (?:should be able to|(?:want|need) to be able to)|ability to|controls? to) (?:rotate|zoom|play|pause|reset|step through|control|change|adjust|vary|drag|move)\b|\b(?:with|using|via) (?:\w+ ){0,3}(?:slider|interactive)\b/i;
 const SOURCE_CODE_REQUEST =
   /\b(?:source code|code sample|write (?:the )?(?:html|javascript|typescript|react)|react component|implementation code)\b/i;
 const STATIC_IMAGE_REQUEST =
@@ -19,23 +20,34 @@ const BASIC_CALCULATION =
 const REQUEST_PREFIX =
   /^(?:(?:please\s+)?(?:can|could|would|will)\s+you\s+|(?:i\s+(?:want|need|would like)\s+(?:you\s+to\s+)?)|please\s+)?/i;
 const CREATION_REQUEST =
-  /^(?:please\s+)?(?:create|build|make|generate|draw|render|design|visuali[sz]e|simulate|animate|demonstrate|show|give|explain)\b/i;
+  /^(?:please\s+)?(?:create|build|make|generate|draw|plot|graph|render|design|visuali[sz]e|simulate|animate|demonstrate|show|give|explain)\b/i;
 const BARE_VISUALIZER_REQUEST =
-  /^(?:an?\s+)?(?:interactive\s+(?:visuali[sz](?:ation|er)|diagram|model|simulation)|[23]d\s+(?:model|diagram))\s+(?:of|for|showing|:)\s*/i;
+  /^(?:an?\s+)?(?:interactive\s+(?:visuali[sz](?:ation|er)|diagram|graph|plot|animation|model|simulation)|sliders?|[23]d\s+(?:model|diagram))\s+(?:of|for|that|showing|:)\s*/i;
 const TOOL_DISCOVERY =
   /\b(?:open[ -]source|alternatives?|libraries|frameworks|software|recommendations?)\b/i;
 
 function hasVisualizationCreationIntent(text: string): boolean {
-  return text.split(/(?:[.!?;]\s+|\n+)/).some((sentence) => {
-    const request = sentence.trim().replace(REQUEST_PREFIX, "");
-    if (BARE_VISUALIZER_REQUEST.test(request)) return true;
-    if (!CREATION_REQUEST.test(request)) return false;
-    if (/^(?:show|give|explain)\b/i.test(request) && TOOL_DISCOVERY.test(request)) return false;
-    if (/^explain\b/i.test(request)) {
-      return MANIPULATION.test(text) && DYNAMIC_EXPLANATION.test(request);
+  const prompt = visualDirections(text);
+  if (!prompt || companionExclusion(text)) return false;
+  return prompt.split(/(?:[.!?;]\s+|\n+)/).some((sentence) => {
+    let request = sentence.trim().replace(/^(?:(?:and|also|then|now)[, ]+)+/i, "").replace(REQUEST_PREFIX, "");
+    // Two instructions in the same sentence. Keep "how do I ... and
+    // build ...?" and "so I can ... and build ..." as the reader's actions.
+    if (/^(?:recommend|select|choose|suggest|list|rank|order)\b/i.test(request) &&
+        !/\b(?:i|we|how to|where|which|that)\b/i.test(request)) {
+      request = request.split(/\band\s+(?:then )?(?=(?:build|create|make|draw|render)\b)/i).at(-1)!;
     }
-    return EXPLICIT_VISUALIZER.test(request) ||
-      (MANIPULATION.test(text) && DYNAMIC_EXPLANATION.test(request));
+    if (BARE_VISUALIZER_REQUEST.test(request)) return true;
+    if (/(?:^|[,;] |\b(?:then|and|also) )let (?:me|us) (?:change|adjust|vary|drag|move|control|rotate|zoom)\b/i.test(request)
+        && EXPLICIT_VISUALIZER.test(request)) return true;
+    if (!CREATION_REQUEST.test(request) || /^show (?:me )?(?:where|how (?:i|we) (?:can|could))\b/i.test(request)) return false;
+    if (/^(?:show|give|explain)\b/i.test(request) && TOOL_DISCOVERY.test(request)) return false;
+    if (/^(?:explain|show|give)\b/i.test(request) && /\b(?:i (?:sent|shared|uploaded)|(?:this|the) existing|how (?:\w+ ){0,5}differs?|interactive (?:animation|diagram|model) works)\b/i.test(request)) return false;
+    if (/^explain\b/i.test(request) && !/\b(?:let (?:me|us)|as (?:i|we)|(?:via|with|using|through) (?:an? )?(?:interactive|animations?|sliders?))\b/i.test(prompt)) return false;
+    const subject = request.split(/\b(?:of|about|from|how|where|on)\b/i)[0];
+    if (EXPLICIT_VISUALIZER.test(subject) || /\b(?:diagram|plot|graph|model|simulation) with adjustable\b/i.test(subject)) return true;
+    if (/\bdiagram of\b/i.test(request)) return false;
+    return MANIPULATION.test(prompt);
   });
 }
 const RETRY_REQUEST =
@@ -81,7 +93,7 @@ export function shouldAutoSelectInteractiveVisualizer(input: {
     input.env,
   )) return false;
   // Pasted code, quotes and documents are material, not the request.
-  const text = requestProse(input.text).trim();
+  const text = requestKeywords(currentQuestion(input.text)).trim();
   if (!text || text.startsWith("/")) return false;
   if (SOURCE_CODE_REQUEST.test(text) || BASIC_CALCULATION.test(text)) return false;
   if (STATIC_IMAGE_REQUEST.test(text) && !MANIPULATION.test(text)) return false;

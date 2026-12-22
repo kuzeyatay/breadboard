@@ -403,7 +403,7 @@ export interface RuntimeProcessOptions {
   readonly onLog?: (source: "stdout" | "stderr", line: string) => void;
   readonly onUnexpectedExit?: (exit: RuntimeExitInfo) => void;
   /** Includes startup deaths. Unlike the retry hook, never initiates recovery. */
-  readonly onCrash?: (pid: number, phase: RuntimeProcessState, exit: RuntimeExitInfo) => void;
+  readonly onCrash?: (pid: number, phase: RuntimeProcessState, exit: RuntimeExitInfo, startedAtMs: number) => void;
   readonly onFailureEvidence?: (category: string) => void;
 }
 
@@ -541,7 +541,7 @@ export class RuntimeProcess {
   #statusSnapshot: RuntimeStatusSnapshot | null = null;
   #shutdownPromise: Promise<void> | null = null;
   #stopPromise: Promise<RuntimeStopResult> | null = null;
-  #terminationExpected = false;
+  #terminationExpected: "acknowledged" | "forced" | null = null;
 
   constructor(
     options: RuntimeProcessOptions,
@@ -637,6 +637,7 @@ export class RuntimeProcess {
     const deadline = performance.now() + this.#timeouts.startup;
 
     try {
+      const startedAtMs = Date.now();
       const child = this.#dependencies.spawnRuntime(this.#executable, [], {
         cwd: this.#binDir,
         env: selectRuntimeEnvironment(this.#dependencies.hostEnvironment),
@@ -656,7 +657,7 @@ export class RuntimeProcess {
         throw new RuntimeProcessError("SPAWN_FAILED", "Runtime V2 could not launch its executable.");
       }
       this.#child = child;
-      this.#observeExit(child);
+      this.#observeExit(child, startedAtMs);
       const childPid = requirePositivePid(child.pid, "spawned runtime PID");
       this.#runtimePid = childPid;
       readyReader = readOneBoundedLine(child.stdout, MAX_RUNTIME_PROTOCOL_LINE_BYTES);
@@ -869,7 +870,7 @@ export class RuntimeProcess {
       );
     }
     requireExactKeys(value, ["ok"], "shutdown acknowledgement");
-    this.#terminationExpected = true;
+    this.#terminationExpected ??= "acknowledged";
   }
 
   async #stopOnce(): Promise<RuntimeStopResult> {
@@ -1002,7 +1003,7 @@ export class RuntimeProcess {
     }
   }
 
-  #observeExit(child: RuntimeChildProcess): void {
+  #observeExit(child: RuntimeChildProcess, startedAtMs: number): void {
     this.#spawnErrorPromise = new Promise<never>((_resolve, reject) => {
       child.on("error", () =>
         reject(
@@ -1023,14 +1024,16 @@ export class RuntimeProcess {
         settled = true;
         const previousState = this.#state;
         const expected =
-          this.#terminationExpected ||
+          this.#terminationExpected !== null ||
           (previousState === "stopping" && isCleanExit(exit));
         this.#exitSettled = true;
         this.#clearControlAuthority();
         this.#state = expected && previousState !== "failed" ? "stopped" : "failed";
         resolve(exit);
-        if (!expected && child.pid && !isCleanExit(exit)) {
-          try { this.#onCrash?.(child.pid, previousState, exit); }
+        // An acknowledgement prevents restart, but a panic during the drain
+        // still needs its own report. Exclude our deliberate kill fallback.
+        if (this.#terminationExpected !== "forced" && child.pid && !isCleanExit(exit)) {
+          try { this.#onCrash?.(child.pid, previousState, exit, startedAtMs); }
           catch { /* Optional evidence cannot interrupt recovery. */ }
         }
         if (
@@ -1072,7 +1075,7 @@ export class RuntimeProcess {
   #forceTerminate(): void {
     const child = this.#child;
     if (!child || this.#exitSettled) return;
-    this.#terminationExpected = true;
+    this.#terminationExpected = "forced";
     this.#closePrivateStdin();
     if (!this.#exitSettled) {
       try {
@@ -1109,18 +1112,34 @@ export class RuntimeProcess {
       return;
     }
 
+    // stderr can split an error anywhere, including before readiness or after
+    // the OS exit notification. Keep this bounded scanner separate from the
+    // logger. An oversized line is discarded through the next real newline.
+    const probe = source === "stderr" && this.#onFailureEvidence ? Buffer.alloc(1024) : undefined;
+    let used = 0;
+    let overflow = false;
+    const finishProbe = () => {
+      if (!probe) return;
+      const failure = !overflow && used && runtimeFailureEvidence(probe.toString("utf8", 0, used).replace(/\r$/, ""));
+      probe.fill(0, 0, used);
+      used = 0;
+      overflow = false;
+      if (failure) {
+        try { this.#onFailureEvidence?.(failure); } catch { /* Optional evidence. */ }
+      }
+    };
     let pending = "";
     const accept = (chunk: Buffer): void => {
-      // The OS exit notification can beat the last stderr chunk. Recognize
-      // only fixed failure categories, even before readiness or after exit.
-      // No raw startup or post-exit text crosses the logging boundary.
-      if (source === "stderr" && this.#onFailureEvidence) {
-        const tail = chunk.subarray(-4096).toString("utf8");
-        for (const line of tail.split(/\r?\n/)) {
-          const failure = runtimeFailureEvidence(line);
-          if (failure) {
-            try { this.#onFailureEvidence(failure); } catch { /* Optional evidence. */ }
-          }
+      if (probe) {
+        let start = 0;
+        while (start < chunk.length) {
+          const newline = chunk.indexOf(10, start);
+          const end = newline < 0 ? chunk.length : newline;
+          if (used + end - start > probe.length) overflow = true;
+          if (!overflow) used += chunk.copy(probe, used, start, end);
+          if (newline < 0) break;
+          finishProbe();
+          start = end + 1;
         }
       }
       // Do not retain a partial pre-ready line and emit it after the control
@@ -1153,9 +1172,11 @@ export class RuntimeProcess {
       accept(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8")),
     );
     stream.on("end", () => {
+      finishProbe();
       if (pending.length > 0) this.#emitLog(source, pending);
       pending = "";
     });
+    if (probe) stream.once("close", finishProbe);
     stream.resume();
   }
 

@@ -58,6 +58,7 @@ function usableEvent(item: RecommendationEvidence): boolean {
 }
 
 function usefulSource(item: RecommendationEvidence): boolean {
+  if (item.connectionAction) return true;
   if (!item.title.trim() || /^(?:new tab|new chat|home|calendar|plan|breadboard|meeting|task)$/i.test(item.title.trim())) return false;
   if (item.source === 'task') return taskNeedsHelp(item);
   if (item.source === 'calendar') return item.calendar?.kind === 'gap' || usableEvent(item);
@@ -74,6 +75,9 @@ function usefulSource(item: RecommendationEvidence): boolean {
 export function usefulRecommendation(card: Recommendation, evidence: readonly RecommendationEvidence[], context: RecommendationContext = {}): boolean {
   const sources = card.sourceIds.map(id => evidence.find(item => item.id === id)).filter((item): item is RecommendationEvidence => Boolean(item));
   if (context.surface === 'web-search' && !usefulWebSearch(card, sources, evidence)) return false;
+  const prepared = sources.find(item=>item.connectionAction);
+  if (prepared && (context.surface || context.gardenSlug || context.pageTitle || context.documentConversationId || sources.length !== 1 ||
+    prepared.connectionAction!.prompt !== card.prompt || !safeCardText(prepared.summary))) return false;
   // These prompt forms start the scheduler or hook composer when submitted.
   // A suggestion should never turn incidental activity into a new automation.
   if (parseExplicitScheduleRequest(card.prompt) || parseExplicitHookRequest(card.prompt)) return false;
@@ -114,11 +118,12 @@ export function recommendationSubjects(card: Recommendation, known: ReadonlyMap<
   return card.sourceIds.flatMap(id => {
     const item = known.get(id);
     return [id, ...(item ? [`title:${item.title.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()}`] : []),
-      ...(item?.calendar?.kind === 'overlap' ? item.relatedIds ?? [] : [])];
+      ...(item?.calendar?.kind === 'overlap' || item?.connectionAction ? item.relatedIds ?? [] : [])];
   });
 }
 
 export function recommendationPriority(item: RecommendationEvidence, context: RecommendationContext = {}): number {
+  if (item.connectionAction) return item.connectionAction.priority;
   if (item.lesson && item.learnedPriority !== undefined) return item.learnedPriority;
   let score = { calendar: 40, task: 55, gmail: 65, outlook: 65, recall: 60, 'screen-time': 5, garden: 30, chat: 35,
     memory: 50, schedule: 48, hook: 46, connection: 25 }[item.source];
@@ -230,6 +235,7 @@ export function recommendationCandidates(item: RecommendationEvidence, evidence:
   const title = clean(item.title);
   const make = (prompt: string, related?: string) => ({ prompt, sourceIds: [item.id, ...(related ? [related] : [])] });
   if (context.surface === 'web-search') return [];
+  if (item.connectionAction) return [make(item.connectionAction.prompt)];
   if (item.lesson && item.suggestedPrompt) return [make(item.suggestedPrompt)];
   // Times establish a conflict even when neither title looks like an event
   // category. The subject only determines what help to offer.

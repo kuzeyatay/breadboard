@@ -7,6 +7,7 @@ import { atomicWriteFile } from "./runtime-config";
 export const BROWSER_HISTORY_FILE = "browser-history.json";
 type Visit = { title: string; visitedAt: number; days: string[] };
 type StoredEntry = BrowserHistoryEntry & { visitsByUser?: Record<string, Visit> };
+export type BrowserHistoryChange = { type: "visit"; url: string } | { type: "remove"; url: string } | { type: "clear" };
 
 function pageUrl(input: string): string | null {
   try {
@@ -23,7 +24,7 @@ export class BrowserHistory {
   private legacyOwner: string | null = null;
   private legacyChecked = false;
 
-  constructor(private readonly configDir?: string, private readonly changed = () => {},
+  constructor(private readonly configDir?: string, private readonly changed: (change?: BrowserHistoryChange) => void = () => {},
     private readonly owner: () => string | null = () => null) {}
 
   private load(): StoredEntry[] {
@@ -45,16 +46,31 @@ export class BrowserHistory {
     return entries;
   }
 
-  snapshot(): BrowserHistorySnapshot {
+  snapshot(scope?: "suggestions"): BrowserHistorySnapshot {
     try {
-      const items = this.load();
+      const entries = this.load();
+      // webActivityCompletion only considers the first 500 visits. Apply
+      // that window before Electron serializes the result into a shared heap.
+      const items = scope === "suggestions" ? entries.slice(0, 500) : entries;
       return { items: items.map(({ url, title, visitedAt }) => ({ url, title, visitedAt })), error: this.error };
     } catch {
       return { items: [], error: "Couldn’t read browser history. Your saved file has been preserved." };
     }
   }
 
-  private update(edit: (items: StoredEntry[]) => StoredEntry[]): boolean {
+  /** Expose only visits from this account, even for URLs shared by two accounts. */
+  personalEntries(): Array<BrowserHistoryEntry & { activeDays: number }> {
+    const owner = this.owner();
+    if (!owner) return [];
+    try {
+      return this.load().flatMap(item => {
+        const visit = item.visitsByUser?.[owner];
+        return visit ? [{ url: item.url, title: visit.title, visitedAt: visit.visitedAt, activeDays: visit.days.length }] : [];
+      }).sort((a, b) => b.visitedAt - a.visitedAt);
+    } catch { return []; }
+  }
+
+  private update(edit: (items: StoredEntry[]) => StoredEntry[], change?: BrowserHistoryChange): boolean {
     try {
       const entries = edit(this.load());
       if (this.configDir) {
@@ -62,7 +78,7 @@ export class BrowserHistory {
       }
       this.entries = entries;
       this.error = null;
-      this.changed();
+      this.changed(change);
       return true;
     } catch {
       this.error = "Couldn’t save browser history. Try again.";
@@ -86,7 +102,7 @@ export class BrowserHistory {
         visitsByUser[owner] = { title: clean, visitedAt, days: [...new Set([day, ...(oldVisit?.days ?? [])])].slice(0, 8) };
       }
       return [{ url, title: clean, visitedAt, visitsByUser }, ...items.filter(entry => entry.url !== url)];
-    });
+    }, { type: "visit", url });
   }
 
   private title(input: string, title: string, owner: string | null): void {
@@ -129,8 +145,11 @@ export class BrowserHistory {
   }
 
   command(command: BrowserHistoryCommand): boolean {
-    if (command.type === "remove") return this.update(items => items.filter(entry => entry.url !== command.url));
-    if (command.type === "clear") return this.update(() => []);
+    if (command.type === "remove") {
+      const visible = !this.owner() || this.personalEntries().some(entry => entry.url === command.url);
+      return this.update(items => items.filter(entry => entry.url !== command.url), visible ? command : undefined);
+    }
+    if (command.type === "clear") return this.update(() => [], { type: "clear" });
     return command.type === "import-personal" && this.restorePersonalHistory();
   }
 

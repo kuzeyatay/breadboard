@@ -5,7 +5,7 @@ import { OFFICE_KINDS } from "./office/types.ts";
 
 export interface PathItem { label: string; href: string }
 
-export const TERMINAL: PathItem = { label: "Terminal", href: "/new-tab" };
+export const TERMINAL: PathItem = { label: "Terminal", href: "/terminal" };
 export const GARDENS: PathItem = { label: "Gardens", href: "/garden" };
 export const SPACES: PathItem = { label: "Spaces", href: "/spaces" };
 export const spaceCategories = [

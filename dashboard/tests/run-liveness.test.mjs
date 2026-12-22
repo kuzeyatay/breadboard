@@ -123,3 +123,16 @@ test("recovery prefers resuming the pump so a finished answer is not lost", () =
   assert.match(recovery, /finishRuntimeRun\(run\.id, "error"\)/);
   assert.match(recovery, /error: "runtime_run_abandoned"/);
 });
+
+test("a run whose owning process exited is taken over after a short grace, not the full window", async () => {
+  const { OWNER_EXITED_GRACE_MS } = await import("../src/lib/hermes/run-liveness.ts");
+  const exited = () => false, running = () => true;
+  const run = (msAgo, pid) => ({ started_at: at(600_000), heartbeat_at: at(msAgo), heartbeat_pid: pid });
+  const other = process.pid + 1;
+  assert.equal(isRuntimeRunAbandoned(run(OWNER_EXITED_GRACE_MS + 1, other), NOW, exited), true);
+  assert.equal(isRuntimeRunAbandoned(run(OWNER_EXITED_GRACE_MS - 1, other), NOW, exited), false, "a beat written a moment ago is honoured");
+  assert.equal(isRuntimeRunAbandoned(run(60_000, other), NOW, running), false, "a live owner keeps the full window");
+  assert.equal(isRuntimeRunAbandoned(run(60_000, process.pid), NOW, exited), false, "this process never declares itself gone");
+  assert.equal(isRuntimeRunAbandoned(run(60_000, null), NOW, exited), false, "unstamped runs keep the full window");
+  assert.equal(isRuntimeRunAbandoned(run(ABANDONED_RUN_AFTER_MS + 1, other), NOW, running), true);
+});

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import net from "node:net";
@@ -17,6 +17,50 @@ fs.writeFileSync(manifestPath, JSON.stringify({ staticRoutes: [{ page: "/api/ear
   dynamicRoutes: [{ page: "/api/culprit/[id]", regex: "^/api/culprit/([^/]+)$" }] }));
 
 const watchdogUrl = new URL("../scripts/runtime-v2-dashboard-watchdog.mjs", import.meta.url).href;
+
+function recoveryFixture(source) {
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { armDashboardRecovery } from ${JSON.stringify(watchdogUrl)};
+    ${source}
+  `], {
+    encoding: "utf8", windowsHide: true, timeout: 10_000,
+    env: { ...process.env, BREADBOARD_DATA_DIR: data, NODE_OPTIONS: "" },
+  });
+  assert.ifError(child.error);
+  return child;
+}
+
+test("the recovery timer disarms when its dashboard channel closes", () => {
+  const child = recoveryFixture(`
+    const timer = armDashboardRecovery(60_000);
+    if (!timer?.pid) throw new Error("No recovery timer");
+    timer.ref();
+    timer.once("exit", code => { process.exitCode = code === 0 ? 0 : 1; });
+    timer.disconnect();
+  `);
+  assert.equal(child.status, 0, child.stderr);
+});
+
+test("the recovery timer still stops its own stalled dashboard", () => {
+  const child = recoveryFixture(`
+    const timer = armDashboardRecovery(150);
+    if (!timer?.pid) process.exit(0);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5_000);
+    process.exit(0);
+  `);
+  assert.equal(child.stderr, "");
+  assert.ok(child.status !== 0 || child.signal);
+});
+
+test("a missing recovery executable cannot throw an unhandled child error", () => {
+  const child = recoveryFixture(`
+    process.execPath = ${JSON.stringify(path.join(data, "unavailable-node.exe"))};
+    armDashboardRecovery(60_000);
+    await new Promise(resolve => setTimeout(resolve, 300));
+  `);
+  assert.equal(child.status, 0, child.stderr);
+  assert.match(fs.readFileSync(path.join(data, "logs", "dashboard-watchdog.log"), "utf8"), /Recovery timer unavailable/);
+});
 
 test("managed stop drains active responses while retiring idle and incomplete connections", { timeout: 12_000 }, async (t) => {
   const child = spawn(process.execPath, [fileURLToPath(new URL("./fixtures/dashboard-managed-http.mjs", import.meta.url))], {

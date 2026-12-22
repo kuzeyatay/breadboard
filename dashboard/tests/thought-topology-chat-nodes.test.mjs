@@ -205,6 +205,36 @@ test("same-length edits and replaced vectors invalidate only the affected chat",
   assert.equal(revision(), before + 3);
 });
 
+test("the viewer map only rescans changed chats and preserves ordering, visibility and citations", () => {
+  const first = chat(userId, "A", [["user", "first"], ["assistant", link("notes/chain-rule")]]);
+  const second = chat(userId, "B", [["user", "next"], ["assistant", link("notes/gradients")]]);
+  const render = (sourceRevision = "old") => withViewerChats(
+    { ...topology("concept-lexical"), sourceRevision }, viewer(userId),
+  );
+  const get = (map, item) => map.nodes.find(n => n.id === "chat:" + item.id);
+  const initial = render();
+  const original = get(initial, first);
+  assert.ok(original);
+  db.prepare("UPDATE conversation_messages SET content=? WHERE conversation_id=? AND role='assistant'")
+    .run(link("notes/series"), second.conversationId);
+  db.prepare("UPDATE chat_sessions SET title='Renamed' WHERE id=?").run(second.id);
+  db.prepare("UPDATE chat_sessions SET updated_at='2070-01-01' WHERE id=?").run(first.id);
+  const changed = render();
+  assert.equal(get(changed, first), original);
+  assert.equal(get(changed, second).title, "Renamed");
+  assert.equal(changed.nodes.find(n => n.kind === "chat"), original);
+  assert.deepEqual(changed.edges.filter(e => e.source === "chat:" + second.id).map(e => e.target), ["page:series"]);
+  const rebuilt = render("rebuilt");
+  assert.notEqual(get(rebuilt, first), original);
+  assert.deepEqual(rebuilt.nodes, changed.nodes);
+  assert.deepEqual(rebuilt.edges, changed.edges);
+  db.prepare("UPDATE conversations SET temporary=1 WHERE id=?").run(first.conversationId);
+  const hidden = render("rebuilt");
+  assert.equal(get(hidden, first), undefined);
+  assert.ok(hidden.edges.every(e => e.source !== original.id));
+  assert.equal(hidden.folders.at(-1).nodeCount, hidden.nodes.filter(n => n.kind === "chat").length);
+});
+
 test("a chat's summary names it and gathers questions until it says something", () => {
   const turn = (question) => ({ question });
   assert.equal(chatNodes.chatSummary({ title: "Derivatives", turns: [turn("why did we use the derivative"), turn("is this important for em1?"), turn("third")] }),

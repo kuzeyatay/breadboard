@@ -37,7 +37,7 @@ test("Learn panel reports one failure message without redundant status or stage 
     /Learn is running\. \$\{Math\.round\(progress\)\}% complete\./,
   );
   assert.doesNotMatch(workspaceSource, /Learn failed before completion\./);
-  assert.match(workspaceSource, /const showFailedState = status === "failed" && !startingLearnAction/);
+  assert.match(workspaceSource, /const showFailedState =\s*status === "failed" && !startingLearnAction/);
   assert.match(workspaceSource, /showFailedState && job\?\.error/);
   assert.match(
     workspaceSource,
@@ -115,7 +115,7 @@ test("completed Learn panel omits redundant status copy and internal identifiers
 test("an active Learn run shows one action instead of wrapping disabled actions", () => {
   assert.match(workspaceSource, /\{hasLearnData && !active && \(/);
   assert.match(workspaceSource, /\{showPrimaryAction && !active && \(/);
-  assert.match(workspaceSource, /\{active && \([\s\S]*?Cancelling\./);
+  assert.match(workspaceSource, /\{active && (?:!publicationRecoveryActive && )?\([\s\S]*?Cancelling\./);
 });
 
 test("model call labels are plain text without a badge or status dot", () => {
@@ -132,7 +132,7 @@ test("model call labels are plain text without a badge or status dot", () => {
   // in the chat bar is reflected without waiting for another run.
   assert.match(
     workspaceSource,
-    /const learnPanelModel = active \? \(job\?\.model \?\? model\) : model;/,
+    /const learnPanelModel = active \? \(job\?\.model \?\? learnModel\) : learnModel;/,
   );
   assert.doesNotMatch(
     modelCallIndicatorSource,
@@ -150,7 +150,7 @@ test("Learn panel has one model selector, inline in the Tokens row, that locks t
   );
   assert.match(
     workspaceSource,
-    /<span className="text-gray-600">Model:<\/span>[\s\S]*?<LearnModelPicker[\s\S]*?value=\{learnPanelModel\}[\s\S]*?groups=\{learnPanelModelGroups\}[\s\S]*?onOpen=\{loadModels\}[\s\S]*?onChange=\{setModel\}[\s\S]*?disabled=\{learnDocumentSelectionLocked\}/,
+    /<span className="text-gray-600">Model:<\/span>[\s\S]*?<LearnModelPicker[\s\S]*?value=\{learnPanelModel\}[\s\S]*?groups=\{learnPanelModelGroups\}[\s\S]*?onOpen=\{loadModels\}[\s\S]*?onChange=\{setLearnModel\}[\s\S]*?disabled=\{learnDocumentSelectionLocked\}/,
   );
   // Reads as plain text with a chevron: no button chrome around the name, but
   // the open menu is a themed, viewport-aware popover rather than a native OS

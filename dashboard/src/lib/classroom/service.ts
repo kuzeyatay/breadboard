@@ -16,7 +16,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import { once } from "node:events";
 import net from "node:net";
-import { ServiceLifecycle, waitForServiceReady, type ServiceStartup } from "../service-lifecycle.ts";
+import { canReuseService, ServiceLifecycle, waitForServiceReady, type ServiceStartup } from "../service-lifecycle.ts";
 import path from "node:path";
 import { chatmockApiKeyValue } from "../agent-browser/provider.ts";
 import { health } from "./client.ts";
@@ -253,8 +253,11 @@ async function start(options: StartOptions, startup: ServiceStartup): Promise<Cl
 export async function ensureService(options: StartOptions): Promise<ClassroomService> {
   return lifecycle.ensure(JSON.stringify([options.upstreamUrl, options.model]), async startup => {
     const existing = runtimeGlobal.__breadboardClassroomService;
-    if (existing && sameShape(existing, options)) return currentService() as ClassroomService;
     if (existing) {
+      const usable = sameShape(existing, options) &&
+        await canReuseService(existing.child, startup.signal, existing.baseUrl);
+      startup.signal.throwIfAborted();
+      if (usable && runtimeGlobal.__breadboardClassroomService === existing) return currentService() as ClassroomService;
       runtimeGlobal.__breadboardClassroomService = null;
       await lifecycle.retire([existing.child]);
       startup.signal.throwIfAborted();
@@ -269,8 +272,7 @@ export async function ensureService(options: StartOptions): Promise<ClassroomSer
  * the link route reports rather than guessing a model.
  */
 export function reopenService(): Promise<ClassroomService> | null {
-  const service = currentService();
-  if (service) return Promise.resolve(service);
-  const options = rememberedOptions();
+  const service = runtimeGlobal.__breadboardClassroomService;
+  const options = service ? { upstreamUrl: service.upstreamUrl, model: service.model } : rememberedOptions();
   return options ? ensureService(options) : null;
 }

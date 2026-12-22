@@ -69,6 +69,11 @@ const EVALUATIVE_TERMS =
 const STATED_CRITERION =
   /\b(?:for (?:a|an) (?:beginner|student|startup|small team|large team|hobbyist|professional)|in terms of|measured (?:by|in)|based on|by (?:cost|price|speed|latency|revenue|accuracy|throughput|margin|risk)\b|per (?:dollar|euro|hour|user|unit|month|year)\b|over (?:the )?(?:next )?\d+\s*(?:months?|years?)|on a budget of|with (?:a|an) budget|optimi[sz]ing for|prioriti[sz]ing)/i;
 
+// A learner can give the basis for a choice as a goal and level rather
+// than naming a numeric metric. A bare "which book is best?" still needs one.
+const LEARNING_GOAL =
+  /\b(?:my (?:goal|aim) is to (?:learn|understand|study|prepare)|(?:to|for) (?:learn(?:ing)?|study(?:ing)?|prepar(?:e|ing) for) [^?.!\n]{2,100}\b(?:as (?:a|an)|from (?:scratch|the basics)|before |for (?:a|an|my|the) )|(?:as|for) (?:a|an) (?:[\w-]+ ){0,5}(?:student|novice|beginner|undergraduate|newcomer))\b/i;
+
 /** A single fact about a single thing. */
 const SIMPLE_LOOKUP =
   /^\s*(?:who|what|when|where|which|how much|how many|how old|is|are|was|were|does|did|can)\b[^?]{0,120}\?*\s*$/i;
@@ -218,7 +223,7 @@ export function computeFactors(text: string, fieldCount: number): ResearchFactor
     // "which is fastest in terms of p99 latency" leaves nothing to disambiguate
     // — so the two terms cancel rather than sum.
     criterionAmbiguity: clamp(
-      EVALUATIVE_TERMS.test(text) && !STATED_CRITERION.test(text)
+      EVALUATIVE_TERMS.test(text) && !STATED_CRITERION.test(text) && !LEARNING_GOAL.test(text)
         ? 0.5 + (COMPARATIVE_TERMS.test(text) ? 0.3 : 0)
         : 0,
     ),

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { SwarmStore } from "../src/lib/swarm/store.ts";
+import { findOwnedConversation, findOwnedGardenConversation } from "../src/lib/conversations/owned-lookup.ts";
 import { DEFAULT_SWARM_LIMITS } from "../src/lib/swarm/policy.ts";
 
 const authority = (conversationId = 1) => ({ userId: 1, conversationId, conversationPublicId: `conv_${conversationId}`, runtimeSessionId: conversationId,
@@ -28,6 +29,60 @@ function fixture(options = {}) {
     close() { db.close(); fs.rmSync(directory, { recursive: true, force: true }); } };
 }
 const attach = (store, lease, claimed) => store.attach(lease, claimed.attempt.id, { ...claimed.task.executor, runId: `job-${claimed.task.key}` });
+
+test("idle team reads reuse the schema, notice external changes and never cache a result", () => {
+  const f = fixture();
+  const other = new Database(f.file);
+  try {
+    let ddl = 0;
+    const exec = f.db.exec.bind(f.db);
+    f.db.exec = sql => { if (sql.includes("CREATE TABLE IF NOT EXISTS swarm_runs")) ddl++; return exec(sql); };
+    for (let i = 0; i < 10; i++) assert.equal(new SwarmStore(f.db).latestRunId(1, 1), undefined);
+    assert.equal(ddl, 0);
+    const { id } = f.create();
+    assert.equal(new SwarmStore(f.db).latestRunId(1, 1), id);
+    assert.equal(f.store.latestRunId(2, 1), undefined);
+    assert.equal(f.store.latestRunId(1, 2), undefined);
+    other.exec("DROP INDEX swarm_events_run");
+    new SwarmStore(f.db);
+    assert.equal(ddl, 1);
+    assert(other.prepare("SELECT 1 FROM sqlite_master WHERE name='swarm_events_run'").get());
+    new SwarmStore(f.db);
+    assert.equal(ddl, 1);
+  } finally { other.close(); f.close(); }
+});
+
+test("a rolled-back store setup leaves no initialized schema behind", () => {
+  const db = new Database(":memory:");
+  try {
+    db.exec("CREATE TABLE conversations(id INTEGER PRIMARY KEY); BEGIN");
+    new SwarmStore(db);
+    db.exec("ROLLBACK");
+    assert.equal(new SwarmStore(db).latestRunId(1, 1), undefined);
+  } finally { db.close(); }
+});
+
+test("shared lookup statements check the current conversation and legacy chat owners on every read", () => {
+  const db = new Database(":memory:");
+  try {
+    db.exec(`
+      CREATE TABLE conversations(id INTEGER PRIMARY KEY, public_id TEXT, user_id INTEGER, surface TEXT);
+      CREATE TABLE chat_sessions(id INTEGER PRIMARY KEY, conversation_id INTEGER, user_id INTEGER);
+      INSERT INTO conversations VALUES (1,'conv_a',1,'garden_chat'),(2,'conv_b',1,'dashboard_terminal');
+      INSERT INTO chat_sessions VALUES (10,1,1),(11,1,2),(12,2,1);
+    `);
+    assert.equal(findOwnedConversation(db, "conv_a", 1)?.id, 1);
+    assert.equal(findOwnedConversation(db, "conv_a", 2), undefined);
+    assert.equal(findOwnedGardenConversation(db, 10, 1)?.id, 1);
+    assert.equal(findOwnedGardenConversation(db, 11, 1), undefined);
+    assert.equal(findOwnedGardenConversation(db, 11, 2), undefined);
+    assert.equal(findOwnedGardenConversation(db, 12, 1), undefined);
+    db.exec("UPDATE conversations SET user_id = 2 WHERE id = 1");
+    assert.equal(findOwnedConversation(db, "conv_a", 1), undefined);
+    assert.equal(findOwnedGardenConversation(db, 10, 1), undefined);
+    assert.equal(findOwnedGardenConversation(db, 11, 2)?.id, 1);
+  } finally { db.close(); }
+});
 const evidence = (store, lease, claimed, kind = "observation") => store.evidence(lease, claimed.attempt.id,
   [{ title: "Source inspected", summary: "The source contains the requested finding.", kind, reference: `https://example.test/${claimed.task.key}` }]);
 function complete(store, lease, claimed, tokens = 50) {

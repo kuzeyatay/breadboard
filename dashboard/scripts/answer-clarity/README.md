@@ -1,6 +1,12 @@
 # How to check whether Bread explained something well
 
+The [latest validation](validation-review.md) includes the blind comparisons, fresh questions, local history audit, latency and tool equivalence results.
+
 Read the opening as someone who just asked the question. Could they follow it before reading the rest? Then read the last sentence. If it only repeats the answer, cut it. A useful explanation lets the reader handle the next small variation of the problem.
+
+The [teaching and recall review](teaching-review.md) follows questions from a highlight through a worked example and into an essay. It covers a 200-question paired review, a separate 40-question check, multi-turn checks, source reading costs, regressions and how to repeat the measurements.
+
+The [runtime review](runtime-review.md) checks which evidence reaches the model, how often a shorter reply still answers the question, and whether the accelerated Garden search returns the same results. It includes commands for running the comparisons on synthetic data.
 
 The [big picture and continuity review](orientation-review.md) covers changing counts, unfamiliar notation and long Ask Here conversations. It includes the replay commands and the limits of the checks.
 

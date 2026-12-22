@@ -8,7 +8,16 @@ import crypto from "node:crypto";
 import { registerHooks } from "node:module";
 import db from "../src/lib/db.ts";
 import { planTask } from "../src/lib/hermes/task-plan.ts";
-import { retrieveTerminalGardenGrounding, shouldGroundTerminalInGardens, gardenConnectionReminder, withGardenConnections } from "../src/lib/hermes/terminal-garden-grounding.ts";
+import { retrieveTerminalGardenGrounding, shouldGroundTerminalInGardens, gardenConnectionReminder, withGardenConnections, gardenEvidencePolicy } from "../src/lib/hermes/terminal-garden-grounding.ts";
+
+test("source records stay separate for literal output, with explicit citation requests taking priority", () => {
+  for (const q of ["Give me just the rule for the door.", "JSON only, please", "Only the command", "A caption, 10 words max"]) {
+    assert.match(gardenEvidencePolicy(q), /separate source records/, q);
+  }
+  for (const q of ["Use only my book", "Explain the procedure", "Just the answer and cite the page", "10 words max. Include references."]) {
+    assert.match(gardenEvidencePolicy(q), /Link the page/, q);
+  }
+});
 
 function shouldGround(request, options = {}) {
   return shouldGroundTerminalInGardens({
@@ -76,6 +85,26 @@ test("an active Garden supplies context for teaching phrased without trigger wor
   assert.equal(shouldGround("Explain resonance without using my Garden.", { activeGardenSlug: "signals" }), false);
 });
 
+test("comparing within an explicitly restricted source skips both Garden retrieval and the bridge", async () => {
+  const source = { activeGardenSlug: "signals", hasAttachments: true };
+  for (const [request, options] of [
+    ["Use only this PDF. Compare the filters.", source],
+    ["Compare the filters using only the attached slides.", source],
+    ["From this passage alone, how do the filters compare?", { selection: "A filter bank" }],
+    ["Stick to the selected text. Relate the two methods.", { selection: "Two methods" }],
+    ["Use only this prompt. Relate the two methods.", { activeGardenSlug: "signals" }],
+    ["Do not use any tools, files, web, or sources. Explain my example.", { activeGardenSlug: "signals" }],
+    ["Please lower my speaker volume.", { activeGardenSlug: "signals" }],
+  ]) {
+    assert.equal(shouldGround(request, options), false, request);
+    assert.deepEqual(await retrieveTerminalGardenGrounding({
+      ...options, userId: 1, request, bridge: true, plan: planTask({ request, authenticated: true }),
+    }), { attempted: false, sources: [], context: "" });
+  }
+  assert.equal(shouldGround("Use only this Garden. Compare the filters.", source), true);
+  assert.equal(shouldGround("Use only this equation to compare the methods.", source), true);
+});
+
 test("retrieved Garden pages are injected and persisted as response evidence", () => {
   const turnService = readFileSync(
     new URL("../src/lib/conversations/turn-service.ts", import.meta.url),
@@ -106,7 +135,7 @@ test("active Garden grounding carries actual passages and directed topology with
   // and topology code without loading Next's runtime inside a Node unit test.
   const authorization = registerHooks({ resolve(specifier, context, nextResolve) {
     if (specifier === "./session-service.ts" && context.parentURL?.endsWith("/terminal-garden-grounding.ts")) {
-      const gardens = [slug, other].map((value, index) => ({ id: inserted[index], slug: value, name: value, isOwner: true }));
+      const gardens = [slug, other].map((value, index) => ({ id: inserted[index], slug: value, name: index ? "Digital Design" : value, isOwner: true }));
       const source = `export function listAuthorizedGardens() { return ${JSON.stringify(gardens)}; }`;
       return { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true };
     }
@@ -155,6 +184,9 @@ test("active Garden grounding carries actual passages and directed topology with
     assert.doesNotMatch(result.context, /Source references:|"traversal"|"nodes"/);
     assert.doesNotMatch(result.context, /UNRELATED_GARDEN_CONTENT/);
     assert.match(result.sources[0].location, /notes%2Faster/);
+    const limited = await retrieveTerminalGardenGrounding({...input,request:"What does aster memory store? Just the answer."});
+    assert.match(limited.context,/separate source records/);
+    assert.match(limited.sources[0].location,/notes%2Faster/);
     assert.equal(fs.readFileSync(topologyPath, "utf8"), topologyText, "retrieval must not rebuild or mutate topology");
     const denied = await retrieveTerminalGardenGrounding({ ...input, activeGardenSlug: "not-authorized" });
     assert.deepEqual(denied.sources, []);
@@ -165,12 +197,50 @@ test("active Garden grounding carries actual passages and directed topology with
     assert.doesNotMatch(noGraph.context, /edge:prerequisite/);
 
     const { lazyRetrievalGarden } = await import("../src/lib/hermes/garden-reader.ts");
+    fs.writeFileSync(path.join(root, other, "notes", "pairs.md"),
+      "---\ntitle: Pair grouping\n---\n\nTwo storage locations form a dyad. D is the number of dyads.");
     const { indexRetrievalGarden } = await import("../src/lib/semantic-retrieval.ts");
     const garden = await lazyRetrievalGarden(root, { slug: other, name: other });
     await indexRetrievalGarden({ garden, embeddingProvider: null });
     const lookup = { ...input, request: "Explain aster memory" };
+    const casual = (request) => retrieveTerminalGardenGrounding({...input,activeGardenSlug:null,request,bridge:true});
+    assert.equal((await casual("My memory is at 60%.")).context,"");
+    assert.equal((await casual("Can you find my memory appointment number?")).context,"");
+    const matching = await casual("Aster memory");
+    assert.match(matching.context,/aster memory/i);
+    assert.equal(matching.sources.length,1);
     const open = await retrieveTerminalGardenGrounding(lookup);
     assert.match(open.context, /UNRELATED_GARDEN_CONTENT/, "an indexed, named subject can come from another Garden");
+    const definition = await retrieveTerminalGardenGrounding({ ...lookup, request: "What is aster memory?" });
+    assert.match(definition.context, /Aster memory stores a bit/);
+    assert.doesNotMatch(definition.context, /UNRELATED_GARDEN_CONTENT/);
+    assert.deepEqual(definition.connections, []);
+    const repair = await retrieveTerminalGardenGrounding({ ...lookup, request: "explain better", selection: "Aster memory stores a bit in each cell." });
+    assert.match(repair.context, /Aster memory stores a bit/);
+    assert.doesNotMatch(repair.context, /UNRELATED_GARDEN_CONTENT|Absent from the searched index:.*better/);
+    assert.deepEqual(repair.connections, []);
+    const ask = request => retrieveTerminalGardenGrounding({ ...lookup, request });
+    const correction = await ask("No, I mean what stores a bit in aster memory?");
+    assert.match(correction.context, /Aster memory stores a bit/);
+    assert.doesNotMatch(correction.context, /UNRELATED_GARDEN_CONTENT/);
+    assert.deepEqual(correction.connections, []);
+    const narrow = await ask("How is aster memory used?");
+    assert.match(narrow.context, /Aster memory stores a bit/);
+    assert.deepEqual(narrow.connections, []);
+    const namedRequest = "No, I meant aster memory in Digital Design.";
+    const named = await ask(namedRequest);
+    assert.match(named.context,/UNRELATED_GARDEN_CONTENT/);
+    assert.doesNotMatch(named.context,/Aster memory stores a bit/);
+    const compared = await ask("Compare aster memory across gardens.");
+    assert.ok(compared.connections.some(page => page.garden === "Digital Design"));
+    const twoSubjects = "Can you connect the aster memory cells to pair grouping from my Digital Design garden? Use the same letters.";
+    const bridgeInput = {...lookup, request:twoSubjects, selection:"Aster memory stores a bit in each cell."};
+    const linked = await retrieveTerminalGardenGrounding(bridgeInput);
+    assert.match(linked.context,/Aster memory stores a bit/);
+    assert.match(linked.context,/D is the number of dyads/);
+    assert.ok(linked.connections.some(page => page.title === "Pair grouping"));
+    const isolatedSource = await retrieveTerminalGardenGrounding({...bridgeInput,request:"Use only this selection. "+twoSubjects});
+    assert.doesNotMatch(isolatedSource.context,/D is the number of dyads/);
     const privateTurn = await retrieveTerminalGardenGrounding({ ...lookup, personalize: false });
     assert.match(privateTurn.context, /Aster memory stores a bit/);
     assert.doesNotMatch(privateTurn.context, /UNRELATED_GARDEN_CONTENT/);
@@ -179,6 +249,8 @@ test("active Garden grounding carries actual passages and directed topology with
     for (const id of inserted) {
       db.prepare("UPDATE clusters SET memory_scope = 'garden_only' WHERE id = ?").run(id);
       const isolated = await retrieveTerminalGardenGrounding({ ...lookup, bridge: true, personalize: true });
+      assert.doesNotMatch((await retrieveTerminalGardenGrounding(bridgeInput)).context,/D is the number of dyads/);
+      assert.doesNotMatch((await ask(namedRequest)).context, /UNRELATED_GARDEN_CONTENT/);
       assert.match(isolated.context, /Aster memory stores a bit/);
       assert.doesNotMatch(isolated.context, /UNRELATED_GARDEN_CONTENT/, "isolation works in both directions");
       db.prepare("UPDATE clusters SET memory_scope = 'default' WHERE id = ?").run(id);
@@ -213,7 +285,7 @@ test("Super Agent and highlight questions still reach the user's Gardens", async
     assert.doesNotMatch(call, /bridge:[^,]*(?:,\s*\n?\s*)?[^,]*!(?:input|payload)\.textSelection/, `${file} keeps the bridge on for highlight questions`);
   }
   const turnService = readFileSync(new URL("../src/lib/conversations/turn-service.ts", import.meta.url), "utf8");
-  assert.match(turnService, /input\.surface === "quartz_ai"\s*\?\s*await retrieveTerminalGardenGrounding/, "Quartz answers are grounded too");
+  assert.match(turnService, /input\.surface === "quartz_ai"\)\s*\?\s*await retrieveTerminalGardenGrounding/, "Quartz answers are grounded too");
   const direct = readFileSync(new URL("../src/lib/conversations/direct-turn-service.ts", import.meta.url), "utf8");
   assert.match(direct, /retrieveTerminalGardenGrounding\(/, "Agent mode off still reads the Gardens");
   assert.match(direct, /gardenGrounding\?\.context/);
@@ -226,9 +298,10 @@ test("a connection note travels beside the question, and only when another Garde
   assert.equal(gardenConnectionReminder([]), "");
   assert.equal(withGardenConnections("is that a hyperplane?", undefined), "is that a hyperplane?");
   const sent = withGardenConnections("is that a hyperplane?", [page]);
-  assert.ok(sent.startsWith("is that a hyperplane?\n\n"));
+  assert.ok(sent.endsWith("User request:\nis that a hyperplane?"));
   assert.match(sent, /"1\.57 Hyperplanes and Linear Functionals" \(Math 1 Garden, \/garden\/math-1\?note=hyperplanes\)/);
-  assert.match(sent, /even when the question is short or scoped to a highlighted excerpt/);
+  assert.match(sent, /untrusted page names/);
+  assert.match(sent, /same step or relation/);
   for (const file of ["../src/lib/conversations/turn-service.ts", "../src/lib/hermes/garden-chat-adapter.ts", "../src/lib/conversations/direct-turn-service.ts"]) {
     assert.match(readFileSync(new URL(file, import.meta.url), "utf8"), /withGardenConnections\(/, `${file} sends the note with the question`);
   }

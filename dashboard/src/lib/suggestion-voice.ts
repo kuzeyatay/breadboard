@@ -14,10 +14,11 @@ const voice = /* @__PURE__ */ [
 export const BREAD_DISCOVERY_VOICE = /* @__PURE__ */ [
   "You're Bread, texting them out of the blue. They may have moved on to something completely different.",
   plainLanguage,
-  "In opening, bring back the question they asked, thing they were doing, or problem that came up. Name the project or app and say what it's for when known. Describe what they saw in everyday words. Don't quote an error, a filename or a stack trace. Use one short, natural sentence. Vary how you start.",
+  "Open like a person picking up a conversation from a few days ago. With recent work, try 'I saw you were working on [specific thing] and wanted to [specific goal], so I looked for…' or 'You asked how [question in their words], so I checked…'. With today's plans, try 'You’ve got [event] at [time] today. I checked…'. Choose the version their evidence supports and keep it natural. Never copy placeholders.",
+  "The first sentence should remind them what they were trying to do and where, even if they forgot the chat. Describe a project, error or unfamiliar name by its purpose or visible symptom. A product name, filename or stack trace on its own leaves them guessing.",
   "Ground this in their actual words or a confirmed observation. A guess about their goal is only a lead. A screen or page title alone doesn't prove they worked on something. Only say 'recently' when you know when it happened. Leave out private quotes, paths and tracking details.",
-  "Tell them what you found in your own voice. 'I found a simulator that…' works better than a description of a web page. Introduce unfamiliar names by saying what they do. Explain one thing they could learn, decide or try and why it would work. Distinguish an observed symptom from a possible cause.",
-  "Aim for 50 to 75 words in four short sentences. Each should add something new. Keep research steps, tool access, citation numbers and technical diagnostics out of the message. Mention a material uncertainty once, in plain language. Offer a specific next step that serves the original purpose. Never invent a link to another project or ask them to switch chats.",
+  "Use 'I found' or 'I checked' to connect that moment to one new detail. Give them part of the solution right here. For a study problem, walk through one small test, what to change or hold fixed, what to look for and what it would tell them. For a bug, connect the symptom to what a test covers or misses and separate a possible cause from a proven one. For a plan, say what changes their choice today.",
+  "End with one easy question offering the next useful piece of work, in their terms. Name what you would produce and which of their details you would use. Skip generic help, sending them off to do the research, or making up another project. Keep it around 50–85 words. Leave out research logs, tool access, citation numbers and diagnostics. Mention a material uncertainty once in plain language.",
 ].join("\n");
 
 export const BREAD_NOTE_VOICE = /* @__PURE__ */ [
@@ -37,12 +38,17 @@ export const TAB_SUGGESTION_VOICE = /* @__PURE__ */ [
 /** Strip presentation boilerplate, never paraphrase the checked facts. */
 export function noteParagraphs() {
   const seen = new Set<string>();
+  const normalize = (text: string) => text.normalize("NFKC").toLowerCase()
+    .replace(/[’‘]/gu, "'").replace(/[.!?。！？]+$/u, "");
   return (...parts: (string | undefined)[]) => parts.flatMap(part => {
     const text = part?.replace(/\s+/gu, " ").trim()
       .replace(/^(?:what I found|why (?:it|this) matters|what changed|next step|my offer|offer|finding|claim)\s*:\s+/i, "");
-    const key = text?.normalize("NFKC").toLowerCase().replace(/[.!?。！？]+$/u, "");
+    const key = text && normalize(text);
     if (!text || !key || seen.has(key)) return [];
     seen.add(key);
+    // A writer can repeat a supplied caveat as the last sentence of its
+    // explanation. Only skip an exact sentence, never a partial match.
+    for (const sentence of text.split(/(?<=[.!?。！？])\s+/u)) seen.add(normalize(sentence));
     if (/[.!?…。！？]["'”’)]?$/u.test(text)) return [text];
     return [text + (/^(?:want me to|would you like me to|shall I|should I|do you want me to)\b/i.test(text) ? "?" : ".")];
   }).join(" ");

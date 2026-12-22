@@ -122,6 +122,31 @@ test("response action timestamps are based on when streaming completed", () => {
   assert.equal(chatResponseCompletedAt("not a timestamp", 1_000), undefined);
 });
 
+test("a long conversation shares at most four formatters without carrying labels between days or locales", () => {
+  const now = new Date(2026, 6, 27, 21, 0).getTime();
+  const messages = Array.from({ length: 240 }, (_, i) => ({
+    createdAt: new Date(now - (239 - i) * 3_600_000).toISOString(),
+  }));
+  messages.unshift({ createdAt: localIso(2025, 12, 31, 23, 45) });
+  for (const [locale, clock] of [["en-US", now], ["nl-NL", now + 86_400_000], ["ja-JP", now]]) {
+    const expected = messages.map(m => formatChatTimeSeparator(Date.parse(m.createdAt), clock, locale));
+    const Original = Intl.DateTimeFormat;
+    let constructions = 0;
+    try {
+      Intl.DateTimeFormat = new Proxy(Original, {
+        construct(target, args) {
+          constructions++;
+          return Reflect.construct(target, args);
+        },
+      });
+      assert.deepEqual(chatTimeSeparatorLabels(messages, clock, locale), expected);
+      assert.equal(constructions, 4);
+      assert.deepEqual(chatTimeSeparatorLabels([{}, { createdAt: "invalid" }], clock, locale), [null, null]);
+      assert.equal(constructions, 4, "no formatters for messages without valid timestamps");
+    } finally { Intl.DateTimeFormat = Original; }
+  }
+});
+
 test("all Breadboard chat transcripts render and persist message timestamps", () => {
   const sources = [
     "../src/app/components/hermes/agent-runtime-panel.tsx",
@@ -153,7 +178,8 @@ test("all Breadboard chat transcripts render and persist message timestamps", ()
   );
   assert.match(
     listRoute,
-    /tool_calls,\s+runtime_status,\s+runtime_error,\s+created_at/,
+    // Columns are now read from the legacy row joined to its canonical one.
+    /AS tool_calls,\s+legacy\.runtime_status, legacy\.runtime_error, legacy\.created_at/,
   );
   assert.match(listRoute, /createdAt: message\.created_at/);
   assert.match(updateRoute, /message\.createdAt \?\? prior\?\.created_at/);

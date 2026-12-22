@@ -219,30 +219,137 @@ function installPasswordManager() {
     }
   }, true);
 
-  let saved: Promise<Array<{ username: string; password: string }>> | null = null;
+  const loginField = (field: HTMLInputElement) => field.isConnected && !field.disabled && !field.readOnly &&
+    field.type === "password" && !/\b(?:new-password|one-time-code)\b/i.test(field.autocomplete) &&
+    scope(field).querySelectorAll('input[type="password"]').length === 1 && field.getClientRects().length > 0;
   const setValue = (input: HTMLInputElement, value: string) => {
     if (input.value === value) return;
-    input.focus();
     input.value = value;
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
   };
-  document.addEventListener("focusin", event => {
+  const fillSavedSignIn = (event: Event) => {
     const field = event.target;
-    if (!isPassword(field) && !isUsername(field)) return;
-    const password = isPassword(field) ? field : visiblePassword(scope(field as HTMLInputElement));
-    if (!password || password.value) return;
-    saved ??= ipcRenderer.invoke("breadboard:web-password:get").catch(() => []);
-    void saved.then(credentials => {
-      if (!credentials.length || password.value) return;
-      const username = usernameFor(password);
-      // ponytail: fills the typed-username match or the first sign-in; no chooser for several accounts.
-      const match = credentials.find(item => username?.value && item.username === username.value) ?? credentials[0]!;
+    if (!event.isTrusted || !navigator.userActivation.isActive || (!isPassword(field) && !isUsername(field))) return;
+    const password = isPassword(field) ? field : visiblePassword(scope(field));
+    if (!password || password.value || !loginField(password)) return;
+    const username = usernameFor(password);
+    if (field !== password && field !== username) return;
+    const typed = username?.value ?? "";
+    void ipcRenderer.invoke("breadboard:web-password:get", typed).then(match => {
+      if (!match || document.activeElement !== field || password.value || !loginField(password) ||
+          usernameFor(password) !== username || (username?.value ?? "") !== typed) return;
       if (username && !username.value && match.username) setValue(username, match.username);
+      // The form can change in response to a framework's username handler.
+      if (!loginField(password) || password.value || (username && username.value.trim() !== match.username)) return;
       setValue(password, match.password);
-      (field as HTMLInputElement).focus();
-    });
-  }, true);
+      if (username) {
+        const clear = () => {
+          if (username.value.trim() === match.username) return;
+          if (password.value === match.password) setValue(password, "");
+          username.removeEventListener("input", clear);
+        };
+        username.addEventListener("input", clear);
+        password.addEventListener("input", () => username.removeEventListener("input", clear), { once: true });
+      }
+    }).catch(() => { /* Private and agent-controlled tabs do not have a password manager. */ });
+  };
+  document.addEventListener("focusin", fillSavedSignIn, true);
+  // Two-step login pages often autofocus the password box before the person
+  // arrives. Clicking an already focused field produces no second focusin.
+  document.addEventListener("click", fillSavedSignIn, true);
+
+  type SignInStep = "username" | "password" | "otp";
+  type Submitter = HTMLButtonElement | HTMLInputElement;
+  const autocomplete = (input: HTMLInputElement, token: string) => input.autocomplete.toLowerCase().split(/\s+/).includes(token);
+  const visible = (el: HTMLElement) => el.getClientRects().length > 0 &&
+    getComputedStyle(el).visibility === "visible" && !el.closest("[inert], [hidden], [aria-hidden=true]");
+
+  const safeSubmitter = (form: HTMLFormElement): Submitter | undefined => {
+    const buttons = Array.from(form.elements).filter((el): el is Submitter =>
+      (el instanceof HTMLButtonElement || el instanceof HTMLInputElement) && el.type === "submit" &&
+      !el.matches(":disabled") && visible(el));
+    if (buttons.length !== 1) return;
+    const button = buttons[0]!;
+    if (button.hasAttribute("formaction") || button.hasAttribute("formmethod") || button.hasAttribute("formtarget") ||
+        button.formNoValidate || form.hasAttribute("novalidate") || form.getAttribute("method")?.toLowerCase() !== "post") return;
+    const target = form.getAttribute("target") || document.querySelector("base[target]")?.getAttribute("target") || "_self";
+    try {
+      const action = new URL(form.getAttribute("action")?.trim() || location.href, document.baseURI);
+      if (target.toLowerCase() !== "_self" || action.protocol !== "https:" || action.origin !== location.origin ||
+          action.username || action.password) return;
+    } catch { return; }
+    return button;
+  };
+
+  function installAssistedSignIn() {
+    // Only the protected sign-in tab has this IPC handler.
+    void ipcRenderer.invoke("breadboard:web-password:assist-enabled").then(enabled => {
+      if (!enabled) return;
+      const attempted = new Set<SignInStep>();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let pending = false;
+      const check = () => {
+        if (pending || location.protocol !== "https:" || !document.hasFocus()) return;
+        const inputs = Array.from(document.querySelectorAll("input")).filter(input =>
+          !input.readOnly && !input.matches(":disabled") && visible(input));
+        if (inputs.some(input => autocomplete(input, "new-password"))) return;
+        const passwords = inputs.filter(isPassword);
+        if (passwords.length > 1) return;
+        const otpFields = inputs.filter(input => autocomplete(input, "one-time-code"));
+        if (otpFields.length > 1 || (otpFields.length && passwords.length && otpFields[0] !== passwords[0])) return;
+
+        let step: SignInStep = "otp";
+        let field = otpFields[0];
+        let username: HTMLInputElement | null = null;
+        if (!field && passwords[0]) {
+          step = "password";
+          field = passwords[0];
+          if (!loginField(field)) return;
+          username = usernameFor(field);
+        } else if (!field) {
+          const usernames = inputs.filter(input => isUsername(input) && autocomplete(input, "username"));
+          if (usernames.length !== 1) return;
+          step = "username";
+          field = usernames[0];
+        }
+        const form = field?.form;
+        if (!field || field.value || !form || attempted.has(step)) return;
+        const button = safeSubmitter(form);
+        if (!button) return;
+        const initialUrl = location.href;
+        const typed = username?.value ?? "";
+        const current = () => location.href === initialUrl && field.isConnected &&
+          field.form === form && !field.readOnly && !field.matches(":disabled") && visible(field) &&
+          safeSubmitter(form) === button;
+        attempted.add(step);
+        pending = true;
+        void ipcRenderer.invoke("breadboard:web-password:assist", step, typed).then(result => {
+          if (!result || !current() || field.value || (username?.value ?? "") !== typed) return;
+          const value = step === "otp" ? result.code : step === "password" ? result.password : result.username;
+          if (typeof value !== "string" || !value) return;
+          if (username && !username.value) setValue(username, result.username);
+          if (!current() || field.value || (username && username.value.trim() !== result.username)) return;
+          setValue(field, value);
+          if (!current() || field.value !== value) {
+            if (field.value === value) setValue(field, "");
+            return;
+          }
+          HTMLFormElement.prototype.requestSubmit.call(form, button);
+        }).catch(() => undefined).finally(() => { pending = false; });
+      };
+      const schedule = () => {
+        if (timer !== undefined) return;
+        timer = setTimeout(() => { timer = undefined; check(); }, 250);
+      };
+      const observer = new MutationObserver(schedule);
+      observer.observe(document, { childList: true, subtree: true });
+      window.addEventListener("focus", schedule);
+      window.addEventListener("pagehide", () => { observer.disconnect(); clearTimeout(timer); }, { once: true });
+      schedule();
+    }).catch(() => { /* This is an ordinary browser or automation page. */ });
+  }
+  ipcRenderer.once("breadboard:web-password:assist-available", installAssistedSignIn);
 }
 installPasswordManager();
 

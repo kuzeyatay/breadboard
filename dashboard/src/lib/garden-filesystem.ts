@@ -23,6 +23,7 @@ import { normalizeGardenFolder } from "./garden-documents.ts";
 import { publishQuartzAfterMutation } from "./quartz-publish.ts";
 import { acquireGardenMutationLeaseWithIngestionRecovery } from "./garden-mutation-recovery.ts";
 import { assertGardenMutationWritePaths } from "./garden-mutation-lease-core.ts";
+import { waitForGardenWrite } from "./garden-write-wait.ts";
 import { isGardenUserPath } from "./garden-user-content.ts";
 import { gardenFiles } from "./garden-files/repository.ts";
 import { libraryFolderScope, changeMixedFolder, preserveFolderForTrash } from "./garden-files/mixed-folders.ts";
@@ -85,13 +86,13 @@ function acquireStructureMutationLease(
   operation: string,
   paths?: readonly string[],
 ) {
-  return acquireGardenMutationLeaseWithIngestionRecovery({
+  return waitForGardenWrite(() => acquireGardenMutationLeaseWithIngestionRecovery({
     contentPath,
     dataRoot: dashboardDataDir(),
     clusterSlug,
     operation,
     options: { paths },
-  });
+  }));
 }
 
 /** Title Quartz shows for a folder, derived from its last path segment. */
@@ -200,7 +201,7 @@ export async function createGardenFolder(input: {
   const folder = normalizeGardenFolder(input.folder);
   if (!folder) throw new GardenFilesystemError("folder is required", 400);
 
-  const lease = acquireStructureMutationLease(
+  const lease = await acquireStructureMutationLease(
     contentPath,
     input.clusterSlug,
     "create-folder",
@@ -249,7 +250,7 @@ export async function copyGardenFolder(input: {
   // the normal sibling-copy behavior.
   const parent = isGardenUserPath(sourceFolder) ? sourceFolder.split("/").slice(0, -1).join("/") : "";
   const copyBase = [parent, `${sourceFolder.split("/").pop()}-copy`].filter(Boolean).join("/");
-  const lease = acquireStructureMutationLease(contentPath, input.clusterSlug, "copy-folder", [copyBase]);
+  const lease = await acquireStructureMutationLease(contentPath, input.clusterSlug, "copy-folder", [copyBase]);
   let copied: { folder: string; newFolder: string; name: string };
   try {
     const folder = existingGardenFolder(clusterDir, input.folder);
@@ -313,7 +314,7 @@ export async function moveGardenDocument(input: {
   }
   const beforeMove = findDocument();
 
-  const lease = acquireStructureMutationLease(
+  const lease = await acquireStructureMutationLease(
     contentPath,
     input.clusterSlug,
     "move-document",
@@ -383,7 +384,7 @@ export async function renameGardenFolder(input: {
   const targetParent = input.toFolder === undefined ? oldFolder.split("/").slice(0, -1).join("/") : input.toFolder;
   const renamedFolder = [targetParent, normalizeGardenFolder(input.name)].filter(Boolean).join("/");
 
-  const lease = acquireStructureMutationLease(
+  const lease = await acquireStructureMutationLease(
     contentPath,
     input.clusterSlug,
     "rename-folder",
@@ -467,7 +468,7 @@ export async function deleteGardenFolder(input: {
   const clusterDir = gardenDirectory(input.clusterSlug, contentPath);
   const folder = existingGardenFolder(clusterDir, input.folder);
 
-  const lease = acquireStructureMutationLease(
+  const lease = await acquireStructureMutationLease(
     contentPath,
     input.clusterSlug,
     "delete-folder",

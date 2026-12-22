@@ -23,11 +23,6 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import {
-  generateArtifactImage,
-  isGeneratedImageSize,
-  type GeneratedImageSize,
-} from "../hermes/artifact-image-service.ts";
 
 export interface ImagesBridge {
   /** What the clone is handed as `OPENAI_API_BASE_URL`, ending in `/v1`. */
@@ -51,25 +46,28 @@ const bridgeGlobal = globalThis as typeof globalThis & {
 /** Bodies carry a full-resolution photo in each direction. */
 const MAX_BODY_BYTES = 40 * 1024 * 1024;
 
-function readBody(request: http.IncomingMessage): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    const collect = (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
-        request.removeListener("data", collect);
-        chunks.length = 0;
-        request.resume();
-        reject(Object.assign(new Error("The request body was too large."), { status: 413 }));
-        return;
-      }
-      chunks.push(chunk);
-    };
-    request.on("data", collect);
-    request.on("end", () => resolve(Buffer.concat(chunks)));
-    request.on("error", reject);
-  });
+async function readBody(request: http.IncomingMessage): Promise<Buffer> {
+  const tooLarge = () => Object.assign(new Error("The request body was too large."), { status: 413 });
+  const declared = request.headers["content-length"];
+  if (declared !== undefined && Number(declared) > MAX_BODY_BYTES) throw tooLarge();
+
+  let bytes = Buffer.alloc(0);
+  let size = 0;
+  // Do not retain a separate allocation per fragment. Leave the socket open
+  // on early return so the caller can still receive a useful 413.
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    const needed = size + chunk.byteLength;
+    if (needed > MAX_BODY_BYTES) throw tooLarge();
+    if (needed > bytes.length) {
+      const capacity = Math.min(MAX_BODY_BYTES, Math.max(4_096, bytes.length * 2, needed));
+      const next = Buffer.alloc(capacity);
+      bytes.copy(next, 0, 0, size);
+      bytes = next;
+    }
+    bytes.set(chunk, size);
+    size = needed;
+  }
+  return bytes.subarray(0, size);
 }
 
 function sendJson(response: http.ServerResponse, status: number, value: unknown): void {
@@ -88,18 +86,6 @@ function sendError(response: http.ServerResponse, status: number, message: strin
 function bearer(request: http.IncomingMessage): string {
   const header = request.headers.authorization ?? "";
   return header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
-}
-
-/**
- * The size the Images API asked for, when the tool can honour it.
- *
- * The clone asks for `1024x1024` cutouts and `1536x1024` modeled shots, and both
- * are sizes the tool supports. Anything else falls back to `auto` rather than
- * failing the call — a differently-sized image is still usable, a rejected
- * request is not.
- */
-function toolSize(value: unknown): GeneratedImageSize {
-  return isGeneratedImageSize(value) ? value : "auto";
 }
 
 async function referencesFromForm(
@@ -151,12 +137,19 @@ async function handleImageEdit(
     return { status: 400, body: { error: { message: "An image edit needs at least one image." } } };
   }
 
-  const generated = await generateArtifactImage({ userId,
+  // Keep the gallery, setup and ordinary forwarding independent of the
+  // image provider and its database until a valid edit actually needs them.
+  signal.throwIfAborted();
+  const { generateArtifactImage, isGeneratedImageSize } = await import("../hermes/artifact-image-service.ts");
+  signal.throwIfAborted();
+  const size = form.get("size");
+  const generated = await generateArtifactImage({
+    userId,
     signal,
     baseURL: upstreamUrl,
     prompt: prompt.trim(),
     sourceImages: references,
-    size: toolSize(form.get("size")),
+    size: isGeneratedImageSize(size) ? size : "auto",
   });
   return {
     status: 200,
@@ -211,6 +204,7 @@ function createServer(apiKey: string, upstreamUrl: string, userId?: number | nul
       response.once("close", disconnected);
       try {
         if (bearer(request) !== apiKey) {
+          response.shouldKeepAlive = false;
           sendError(response, 401, "Unauthorized.");
           return;
         }
@@ -242,6 +236,7 @@ function createServer(apiKey: string, upstreamUrl: string, userId?: number | nul
         const message =
           error instanceof Error && error.message ? error.message : "The image request failed.";
         const status = (error as { status?: unknown })?.status;
+        if (status === 413 || !request.complete) response.shouldKeepAlive = false;
         sendError(response, typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 ? status : 502, message);
       } finally {
         response.removeListener("close", disconnected);
@@ -306,5 +301,6 @@ export function closeImagesBridge(): void {
 }
 
 export function currentImagesBridge(): ImagesBridge | null {
-  return bridgeGlobal.__breadboardWardrobeBridge ?? null;
+  const bridge = bridgeGlobal.__breadboardWardrobeBridge;
+  return bridge?.server.listening ? bridge : null;
 }

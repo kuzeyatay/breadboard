@@ -1,4 +1,9 @@
 import { isBareProviderError } from "../provider-error.ts";
+import { DECISIONS_MODEL } from "../ai-models.ts";
+import { prepareReaderAttachments } from "../pdf-garden-reading.ts";
+import { directReaderAttachments } from "../reader-markdown.ts";
+import { studyContinuity } from "./study-context.ts";
+import { withSelectionPair } from "./ask-here-thread.ts";
 import { isUsageLimitFailure, usageLimitNotice, usageLimitProvider, usageLimitResetFromText } from "../hermes/usage-limit-wait.ts";
 // The turn pipeline used when Agent mode is off: the message goes straight to
 // the provider.
@@ -30,7 +35,7 @@ import type {
 import { modelVerification, providerReplyVerification, type VerificationSummary } from "../hermes/evidence.ts";
 import { selectedModelForUser } from "../selected-model.ts";
 import type { BrowserTerminalAccess } from "../browser-terminal.ts";
-import { chatTextSelectionQuestionPrompt, type ChatTextSelectionReference } from "../chat-text-selection.ts";
+import { chatSelectionText, chatTextSelectionQuestionPrompt, type ChatTextSelectionReference } from "../chat-text-selection.ts";
 import { inlineQuestionTrail } from "./inline-questions.ts";
 import { browserTerminalPrompt } from "../hermes/browser-terminal-context.ts";
 import {
@@ -62,6 +67,7 @@ import { MEMORY_TOOLS_GUIDE, memoryToolsForResponses, runMemoryTool } from "./me
 import { screenMemoryForTurn } from "../recall/activity-memory.ts";
 import { permitted as personalContextPermitted } from "../personal-context/resolve.ts";
 import { answerFeedbackContext } from "../hermes/answer-signals.ts";
+import { interruptedReplyContext } from "./interrupted-reply.ts";
 import { ApiError } from "../hermes/route-core.ts";
 import {
   getRuntimeSessionByConversation,
@@ -71,16 +77,12 @@ import { getActiveRuntimeRun } from "../hermes/run-store.ts";
 import { preservesLiteralTeachingText } from "../teaching-plan.ts";
 import { systemPromptText } from "../system-prompts/service.ts";
 import { capsEmphasisSection } from "../hermes/caps-emphasis.ts";
-import { replyDepthPolicy } from "../hermes/explanation-turn.ts";
+import { chatPlotGuide, replyDepthPolicy } from "../hermes/explanation-turn.ts";
 import {
   chatCorePrompt,
 } from "../hermes/system-prompts.ts";
 import {
-  suppliedEvidenceText,
-} from "../hermes/evidence-calibration.ts";
-import {
   completeAssistantMessage,
-  annotateConversationTurn,
   conversationTurnWasCancelled,
   failAssistantMessage,
   listRecentConversationMessages,
@@ -243,7 +245,6 @@ function directSystemPrompt(
   directMode: boolean,
   currentLocationContext = "",
   userText = "",
-  suppliedEvidence = "",
   referencedChatContext = "",
   persona = "",
   userId?: number,
@@ -251,6 +252,7 @@ function directSystemPrompt(
   return [
     chatCorePrompt(userId),
     directMode ? systemPromptText("concise-mode", userId) : "",
+    chatPlotGuide(directMode),
     systemPromptText("direct-provider", userId),
     currentLocationContext,
     referencedChatContext,
@@ -373,6 +375,8 @@ export async function startDirectProviderTurn(
       "This conversation is bound to a different assistant surface.",
     );
   }
+  const model = selectedModel(input.model, input.conversation.user_id);
+  const deciding = model === DECISIONS_MODEL;
   const referenceCommand = parseChatReferenceCommand(input.text);
   if (referenceCommand.keys.length > 1) {
     throw new ApiError(
@@ -407,6 +411,7 @@ export async function startDirectProviderTurn(
       ? "Summarize the referenced chat."
       : input.text
   );
+  const selectedQuote = chatSelectionText(input.textSelection);
   const requestText = input.textSelection
     ? chatTextSelectionQuestionPrompt(questionText, input.textSelection)
     : questionText;
@@ -432,6 +437,7 @@ export async function startDirectProviderTurn(
       content: input.text,
       metadata: {
         backend: DIRECT_BACKEND,
+        ...(deciding ? { decisionTurn: true } : {}),
         ...(input.textSelection ? { textSelection: input.textSelection } : {}),
         attachmentNames: attachments.map((attachment) => attachment.name),
         attachments: chatMessageAttachments(attachments),
@@ -458,7 +464,7 @@ export async function startDirectProviderTurn(
   const preDispatchReserved =
     !reservation.isNew &&
     isPreDispatchReservedAssistant(reservation.assistantMessage);
-  if (shouldGenerateConversationTitleForTurn({
+  if (!deciding && shouldGenerateConversationTitleForTurn({
     currentTitle: reservation.conversation.title,
     userOrderIndex: reservation.userMessage.order_index,
     reservationIsNew: reservation.isNew,
@@ -527,7 +533,7 @@ export async function startDirectProviderTurn(
     );
   }
 
-  const hyperframesDelivery = await deliverCompletedHyperframes({
+  const hyperframesDelivery = !deciding && await deliverCompletedHyperframes({
     userId: input.conversation.user_id, conversationId: input.conversation.id,
     clientMessageId: input.clientMessageId, continuationText: input.text,
     internalAgentContinuation: input.internalAgentContinuation,
@@ -553,6 +559,7 @@ export async function startDirectProviderTurn(
   }
 
   const weatherIntent =
+    !deciding &&
     !input.internalAgentContinuation &&
     !explicitChatReference &&
     attachments.length === 0
@@ -587,7 +594,6 @@ export async function startDirectProviderTurn(
     }
   }
 
-  const model = selectedModel(input.model, input.conversation.user_id);
   const effort = normalizeAssistantReasoningEffort(input.reasoningEffort);
   const startedAtMs = Date.now();
   let reasoning = "";
@@ -675,6 +681,19 @@ export async function startDirectProviderTurn(
     query: Parameters<typeof runMemoryTool>[2];
   } = null;
   try {
+    if (deciding) {
+      const { answerDecisionTurn } = await import("../decisions/conversation.ts");
+      const result = await answerDecisionTurn({
+        conversation: input.conversation, clientMessageId: input.clientMessageId,
+        orderIndex: reservation.userMessage.order_index, text: questionText, attachments,
+        selectedText: [selectedQuote, explicitChatReference
+          ? composeExplicitCrossConversationContext(explicitChatReference) : ""].filter(Boolean).join("\n\n"),
+        personalize: input.personalize === true, internal: input.internalAgentContinuation,
+        metadata: { branchGroupId: input.branchGroupId, textSelection: input.textSelection },
+      }, { baseURL: resolveChatmockBaseUrl(input.request).baseURL, signal: providerAbort.signal });
+      releaseDirectTurn();
+      return result;
+    }
     const previousMessages = listRecentConversationMessages(input.conversation.id, HISTORY_MESSAGES)
       .filter(message => message.client_message_id !== input.clientMessageId);
     const history = historyInput(previousMessages);
@@ -694,6 +713,8 @@ export async function startDirectProviderTurn(
       gardenId: input.conversation.default_garden_id, query: questionText, personalize: input.personalize === true,
       temporary: input.conversation.temporary, internal: input.internalAgentContinuation,
       suppliedSubject: Boolean(attachments.length || input.textSelection || input.pageTitle),
+      selectedQuote,
+      hasConversation: previousMessages.some(message => message.role === "user"),
     }).catch(() => "");
     const personalContext = personalTurnPrompt({
       userId:input.conversation.user_id, conversationId:input.conversation.id, surface:input.surface,
@@ -705,22 +726,28 @@ export async function startDirectProviderTurn(
     // full, the user's other Gardens for passages naming what was asked, and
     // the bridge to pages on other subjects resting on the same idea. Without
     // it, switching Agent mode off cut every answer off from the Gardens.
+    const studyMessages = input.textSelection?.mode === "inline"
+      ? withSelectionPair(previousMessages, input.conversation.id, reservation.userMessage.order_index, input.textSelection.sourceMessageId)
+      : previousMessages;
     const inlineBranch = input.textSelection?.mode === "inline"
-      ? inlineQuestionTrail(previousMessages, input.conversation.id, reservation.userMessage.order_index, input.textSelection.sourceMessageId)
+      ? inlineQuestionTrail(studyMessages, input.conversation.id, reservation.userMessage.order_index, input.textSelection.sourceMessageId)
       : undefined;
     const priorRequests = inlineBranch?.questions ?? previousMessages.filter(message => message.role === "user").slice(-5).map(message => message.content);
-    const gardenGrounding = input.internalAgentContinuation
+    const activeGardenSlug = directGardenSlug(input.conversation);
+    const resume = input.internalAgentContinuation || input.textSelection || attachments.length
+      ? "" : interruptedReplyContext(questionText, input.conversation, reservation.userMessage.order_index);
+    const gardenGrounding = input.internalAgentContinuation || resume
       ? null
       : await retrieveTerminalGardenGrounding({
           userId: input.conversation.user_id,
           request: questionText,
           plan: planTask({ request: questionText, authenticated: true }),
           hasAttachments: attachments.length > 0,
-          activeGardenSlug: directGardenSlug(input.conversation),
+          activeGardenSlug,
           personalize: input.personalize === true && !input.conversation.temporary,
           bridge: input.personalize === true && !input.conversation.temporary,
           priorRequests: inlineBranch?.recall ?? priorRequests,
-          selection: input.textSelection?.quote,
+          selection: selectedQuote,
         }).catch(() => null);
     const [earlierContext, personalEvidence] = await Promise.all([earlierChats, personalContext]);
     // A request about the user's own past may search memory again before it
@@ -735,10 +762,19 @@ export async function startDirectProviderTurn(
       && (Boolean(earlierContext) || looksPersonal(questionText))
       ? memoryToolsForResponses(screenMemoryForTurn(memoryQuery))
       : null;
-    const replyStyle = input.adhdMode || input.internalAgentContinuation ? "" : replyDepthPolicy(questionText, priorRequests);
+    const continuity = input.adhdMode || input.internalAgentContinuation ? "" : studyContinuity(questionText, {
+      messages: studyMessages, conversationId: input.conversation.id,
+      before: reservation.userMessage.order_index, selection: input.textSelection,
+    });
+    const replyStyle = input.adhdMode || input.internalAgentContinuation ? "" : replyDepthPolicy(questionText, priorRequests,
+      Boolean(activeGardenSlug || input.textSelection || continuity || attachments.some(a => a.context === "pdf")),
+      input.textSelection);
     const focusedRequest = inlineBranch?.anchor && input.textSelection
       ? chatTextSelectionQuestionPrompt(questionText, input.textSelection, undefined, [], inlineBranch.anchor)
       : requestText;
+    const modelAttachments = directReaderAttachments(await prepareReaderAttachments({
+      attachments, question: questionText, clusterSlug: activeGardenSlug,
+    }));
     const requestBody = {
       model,
       instructions: directSystemPrompt(
@@ -750,13 +786,13 @@ export async function startDirectProviderTurn(
               location: input.currentLocation,
             }),
         questionText,
-        suppliedEvidenceText(attachments),
         explicitChatReference
           ? composeExplicitCrossConversationContext(explicitChatReference)
           : "",
         botTurnPersona({ userId: input.conversation.user_id, conversationPublicId: input.conversation.public_id, text: requestText, tools: false, inRoom: Boolean(input.conversation.buzz_room_id) }),
         input.conversation.user_id,
       )
+        + (resume ? "\n\n" + resume : "")
         + (feedback ? "\n\n" + feedback : "")
         + (gardenGrounding?.context ? "\n\n" + gardenGrounding.context : "")
         + (earlierContext ? "\n\n" + earlierContext : "")
@@ -764,10 +800,11 @@ export async function startDirectProviderTurn(
         + (personalEvidence ? "\n\n" + personalEvidence : "")
         + (attachments.some(item => item.type === "image") ? "\n\n" + imageAnnotationPrompt(attachments, reservation.userMessage) : "")
         + "\n\n" + await browserTerminalPrompt(input.surface !== "quartz_ai" ? input.browserAccess : undefined, false, { userId: input.conversation.user_id })
+        + (continuity ? "\n\n" + continuity : "")
         + (replyStyle ? "\n\n" + replyStyle : ""),
       input: [
         ...history,
-        currentUserInput(withGardenConnections(focusedRequest, gardenGrounding?.connections), attachments),
+        currentUserInput(withGardenConnections(focusedRequest, gardenGrounding?.connections), modelAttachments),
       ],
       stream: true,
       store: false,
@@ -801,6 +838,7 @@ export async function startDirectProviderTurn(
         : "The model provider could not be reached.";
     finish(stopped ? "aborted" : "failed", "", null, stopped ? "cancelled_by_user" : message);
     releaseDirectTurn();
+    if (!stopped && error instanceof ApiError) throw error;
     recordAuditEvent({
       eventType: "direct_provider.failed",
       userId: input.conversation.user_id,

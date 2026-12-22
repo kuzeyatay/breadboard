@@ -14,6 +14,7 @@ import {
   type RuntimeV2OfficeScope,
 } from "../office/runtime-v2.ts";
 import { shouldDistill } from "./planning.ts";
+import { compactSourceIndex } from "./reading.ts";
 import {
   documentContentHash,
   findSkillByHash,
@@ -238,19 +239,32 @@ export function skillForGardenDocument(
   return record?.status === "ready" ? record : null;
 }
 
-/**
- * The prompt block for one or more built skills.
- *
- * It carries the whole SKILL.md — the frameworks, decision rules and section
- * index — and names the tool that opens everything else. That is the swap this
- * integration exists to make: a compact structured index in context, with the
- * document's detail one tool call away, instead of the raw document in context
- * and no structure at all.
- */
+/** A page question needs the live page and a way to navigate, not every
+ * heading and file in a 1,000-page book. Preserve all parts on disk. */
+export function readerDocumentIndex(record: DocumentSkillRecord, text: string, pageNumber: number) {
+  const index = readSkillIndex(record.slug) ?? "";
+  const parts = [...index.matchAll(/^- (source\/part-\d+\.md): characters (\d+)–(\d+)/gm)];
+  const page = text.search(new RegExp(`^(?:## Page ${pageNumber}|\\[\\[Page ${pageNumber}\\]\\])\\r?$`, "m"));
+  const current = page >= 0 && parts.find(m => page >= Number(m[2]) && page < Number(m[3]));
+  const end = parts.at(-1)?.[1];
+  return [
+    `Use document_skill_read with slug ${JSON.stringify(record.slug)} for more of this document. SKILL.md is the index.`,
+    end ? `Exact text in source/part-0001.md through ${end}.` : "",
+    current ? `Page ${pageNumber} starts in ${current[1]}.` : "",
+    text.includes("[Document reading incomplete:") ? "Some pages are missing from the reading." : "",
+  ].filter(Boolean).join(" ");
+}
+
+/** Keep full navigation for small or authored skills. Avoid repeating a
+ * book's page numbers, character offsets and file list on every turn. */
 export function documentSkillContext(records: DocumentSkillRecord[]): string {
   const blocks = records.flatMap((record) => {
     const index = readSkillIndex(record.slug);
     if (!index) return [];
+    const compact = compactSourceIndex(index);
+    if (compact) return [
+      `<document_skill slug="${record.slug}" source=${JSON.stringify(record.origin.fileName)}>\n${compact}\n</document_skill>`,
+    ];
     const files = listSkillFiles(record.slug)
       .map((file) => file.path)
       .filter((file) => file !== "SKILL.md");

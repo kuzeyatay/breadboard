@@ -4,12 +4,14 @@ import Link from "next/link";
 import { Search } from "lucide-react";
 import DashboardAgentTerminal from "@/app/components/hermes/dashboard-agent-terminal";
 import BrowserNavigation, { useBrowserPathInput } from "./browser-navigation";
-import { isLocalPathInput } from "@/lib/local-path-input";
+import { isLocalPathInput, type PathInputTabs } from "@/lib/local-path-input";
+import { sameJsonValue } from "@/lib/same-json-value";
 import BrowserAiFlag from "./browser-ai-flag";
 import BrowserOrganizationPanel from "./browser-organization-panel";
 import CrumbsIcon from "@/app/components/crumbs-icon";
 import { BROWSER_REVEAL_TERMINAL_EVENT } from "@/lib/browser-inline-answer";
 import {
+  memo,
   useEffect,
   useCallback,
   useMemo,
@@ -34,6 +36,7 @@ import {
   refreshDesktopTabsState,
   sendDesktopTabsCommand as sendTabsCommand,
   type DesktopTabsCommand,
+  type DesktopTabsState,
   type DesktopTabView,
 } from "@/lib/desktop-browser-tabs";
 import {
@@ -42,8 +45,8 @@ import {
   BrowserSketchOutline,
   GoogleGlyph,
   SearchGlyph,
-  websiteIconUrl,
 } from "./browser-home-widgets";
+import { bookmarkFromUnknown, bookmarksKey, MAX_BOOKMARKS, normalizeBookmarks, type BrowserBookmark } from "./browser-bookmarks";
 import { looksLikeBrowserAddress, searchSuggestions, type SearchSuggestion } from "./browser-recent-searches";
 import PageAppearance from "@/app/components/page-appearance";
 import { usePageAppearance } from "@/app/components/use-page-appearance";
@@ -70,12 +73,6 @@ const STROKE = {
   strokeLinejoin: "round" as const,
 };
 
-interface BrowserBookmark {
-  url: string;
-  title: string;
-  iconUrl: string;
-}
-
 type BrowserToolPanel = "terminal" | "history" | "visited-pages" | "starred" | "downloads";
 
 const TERMINAL_DEFAULT_WIDTH = 640;
@@ -83,12 +80,6 @@ const TERMINAL_MIN_WIDTH = 420;
 const TERMINAL_MAX_VIEWPORT_SHARE = 0.5;
 const TERMINAL_SIDEBAR_EXPAND_WIDTH = 660;
 const BROWSER_MIN_CONTENT_WIDTH = 320;
-const MAX_BOOKMARKS = 40;
-
-function bookmarksKey(ownerKey: string): string {
-  return `breadboard:browser-bookmarks:${ownerKey}`;
-}
-
 function terminalMaxWidth(viewportWidth: number): number {
   return Math.min(
     Math.max(TERMINAL_MIN_WIDTH, Math.floor(viewportWidth * TERMINAL_MAX_VIEWPORT_SHARE)),
@@ -101,50 +92,6 @@ function clampTerminalWidth(value: number, viewportWidth: number): number {
     terminalMaxWidth(viewportWidth),
     Math.max(TERMINAL_MIN_WIDTH, value),
   ));
-}
-
-function safeBookmarkIcon(value: unknown, pageUrl: string): string {
-  if (typeof value === "string" && value.length <= 2_048) {
-    if (/^data:image\/(?:png|jpeg|gif|webp|x-icon|vnd\.microsoft\.icon);base64,/iu.test(value)) {
-      return value;
-    }
-    try {
-      const url = new URL(value);
-      if (url.protocol === "http:" || url.protocol === "https:") return url.toString();
-    } catch {
-      // The site favicon fallback below is safer than retaining an invalid URL.
-    }
-  }
-  return websiteIconUrl(pageUrl);
-}
-
-function bookmarkFromUnknown(value: unknown): BrowserBookmark | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  if (typeof record.url !== "string" || typeof record.title !== "string") return null;
-  try {
-    const url = new URL(record.url);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    const title = record.title.trim().slice(0, 100);
-    if (!title) return null;
-    return {
-      url: url.toString(),
-      title,
-      iconUrl: safeBookmarkIcon(record.iconUrl, url.toString()),
-    };
-  } catch {
-    return null;
-  }
-}
-
-function normalizeBookmarks(value: unknown): BrowserBookmark[] {
-  return (Array.isArray(value) ? value : [])
-    .map(bookmarkFromUnknown)
-    .filter((bookmark): bookmark is BrowserBookmark => Boolean(bookmark))
-    .filter((bookmark, index, values) =>
-      values.findIndex((candidate) => candidate.url === bookmark.url) === index,
-    )
-    .slice(0, MAX_BOOKMARKS);
 }
 
 function pageBookmarkTitle(title: string | undefined, pageUrl: string): string {
@@ -218,30 +165,82 @@ function useGoogleSuggestions(query: string): string[] {
 }
 
 type BrowserClientProps = { showFlowers: boolean; restoreOwnerKey: string; initialGreetingSignals: ChatGreetingSignals; home?: ReactNode };
+type BrowserContentProps = Omit<BrowserClientProps, "initialGreetingSignals"> & {
+  tab?: DesktopTabView;
+  initialGreetingSignals?: ChatGreetingSignals;
+};
+type PageTabs = PathInputTabs & Pick<DesktopTabsState, "enabled" | "persistentShell"> & {
+  browserPreferences?: Pick<NonNullable<DesktopTabsState["browserPreferences"]>,
+    "railHidden" | "organizationSidebarEnabled" | "aiFlagConfirm">;
+};
+
+// All panes in one browser document have the same appearance owner. Keep a
+// single wallpaper string, rotation timer and set of focus/storage listeners.
+function useBrowserAppearance(ownerKey: string, persistent?: boolean) {
+  useEffect(() => {
+    if (persistent) void sendTabsCommand({ type: "browser-shell-context", ownerKey } as DesktopTabsCommand);
+  }, [persistent, ownerKey]);
+  const { ready, hasWallpaper, wallpaperTone, wallpaper } = usePageAppearance(ownerKey, "browser");
+  const src = wallpaper?.src;
+  return useMemo(() => ({
+    ready, hasWallpaper, wallpaperTone,
+    style: ready && src ? { "--browser-wallpaper-image": `url("${src}")` } as CSSProperties : undefined,
+  }), [ready, hasWallpaper, wallpaperTone, src]);
+}
 
 export default function BrowserClient(props: BrowserClientProps) {
   const tabs = useDesktopTabs();
+  const appearance = useBrowserAppearance(props.restoreOwnerKey, tabs?.persistentShell);
   if (!tabs?.persistentShell) {
     const retained = tabs?.retainedBrowserTab;
-    return <BrowserContent {...props} tab={retained?.id === tabs?.selfId ? retained : undefined} />;
+    return <BrowserPage {...props} appearance={appearance} tabs={tabs} tab={retained?.id === tabs?.selfId ? retained : undefined} />;
   }
-  return <BrowserTabPanes state={tabs}>{tab => <BrowserContent {...props} tab={tab} />}</BrowserTabPanes>;
+  const prefs = tabs.browserPreferences;
+  const browserPreferences = prefs && {
+    railHidden: prefs.railHidden, organizationSidebarEnabled: prefs.organizationSidebarEnabled, aiFlagConfirm: prefs.aiFlagConfirm,
+  };
+  return <BrowserTabPanes state={tabs}>{(tab, visible) => {
+    const active = tab.id === tabs.activeId;
+    const retained = tab === tabs.retainedBrowserTab;
+    // Keep only this page's state. An outgoing page and BOTH split partners
+    // need the current input fence even when they don't have focus.
+    const scope = {
+      enabled: tabs.enabled, persistentShell: true, selfId: tab.id, activeId: active ? tab.id : null,
+      tabs: retained ? [] : [tab], browserPreferences,
+      presentationRevision: active || visible ? tabs.presentationRevision : undefined,
+    };
+    return <SharedBrowserPage {...props} appearance={appearance} tabs={scope} tab={retained ? tab : undefined} />;
+  }}</BrowserTabPanes>;
 }
 
-export function BrowserContent({
+// The Terminal also hosts a single browser outside BrowserTabPanes.
+export function BrowserContent(props: BrowserContentProps) {
+  const tabs = useDesktopTabs();
+  const appearance = useBrowserAppearance(props.restoreOwnerKey, tabs?.persistentShell);
+  return <BrowserPage {...props} appearance={appearance} tabs={tabs} />;
+}
+
+type BrowserPageProps = BrowserContentProps & {
+  tabs: PageTabs | null;
+  appearance: ReturnType<typeof useBrowserAppearance>;
+};
+
+// IPC delivers freshly cloned objects. Compare the entire projected tab,
+// including nested selections, annotation targets, generations and privacy.
+const SharedBrowserPage = memo(BrowserPage, (a, b) =>
+  a.showFlowers === b.showFlowers && a.restoreOwnerKey === b.restoreOwnerKey &&
+  a.home === b.home && a.initialGreetingSignals === b.initialGreetingSignals &&
+  a.appearance === b.appearance && sameJsonValue(a.tabs, b.tabs) && sameJsonValue(a.tab, b.tab));
+
+function BrowserPage({
+  tabs,
+  appearance: personalization,
   tab,
   showFlowers,
   restoreOwnerKey,
   initialGreetingSignals,
   home,
-}: {
-  tab?: DesktopTabView;
-  showFlowers: boolean;
-  restoreOwnerKey: string;
-  initialGreetingSignals?: ChatGreetingSignals;
-  home?: ReactNode;
-}) {
-  const tabs = useDesktopTabs();
+}: BrowserPageProps) {
   // The outgoing page stays visible while a cold tab loads. Its navbar must
   // keep describing this page, not the newly selected (possibly non-browser) tab.
   const pageTab = tab ?? tabs?.tabs.find((tab) => tab.id === (
@@ -258,10 +257,6 @@ export function BrowserContent({
       ...command,
     });
   }, [pageTab?.id, pageTab?.generation, tabs?.presentationRevision]);
-  useEffect(() => {
-    if (!tabs?.persistentShell) return;
-    void sendTabsCommand({ type: "browser-shell-context", ownerKey: restoreOwnerKey } as DesktopTabsCommand);
-  }, [tabs?.persistentShell, restoreOwnerKey]);
   // The persistent shell puts a native website in front as soon as it has an
   // address, including while loading. Switch home to its rail in the same state
   // update. Legacy windows wait for a first frame, then keep the rail on reload.
@@ -303,6 +298,8 @@ export function BrowserContent({
     bookmarksKey(restoreOwnerKey),
     browserBookmarksControl,
     normalizeBookmarks,
+    true,
+    privateBrowsing,
   );
   const bookmarks = bookmarkStore.items;
   useBrowserContextBookmark(bookmarkStore, bookmarkFromUnknown, MAX_BOOKMARKS, isActive);
@@ -322,11 +319,13 @@ export function BrowserContent({
   const [browserRecoveryFailed, setBrowserRecoveryFailed] = useState(false);
   usePageLoading(isActive && (submittedAddress !== null || (browser ? pageTab?.loading === true || browser.translation?.status === "translating" : !browserRecoveryFailed)));
   const chatGreeting = useChatGreeting({
+    // The combined home supplies its own search and cards. Only the legacy
+    // start page below can display this second set of recommendations.
+    enabled: !(home && browser),
     scope: "mine",
     temporary: privateBrowsing,
     initialSignals: initialGreetingSignals,
   });
-  const personalization = usePageAppearance(restoreOwnerKey, "browser");
   const terminalOpen = browser?.terminalOpen ?? false;
   const selectionKey = browser?.selection
     ? browser.selection.requestId ?? `${browser.selection.url}\n${browser.selection.text}`
@@ -799,7 +798,7 @@ export function BrowserContent({
         <div className="browser-recovery-error" role="alert">
           <span>Couldn’t open the browser.</span>
           <button type="button" onClick={retryBrowser}>Try again</button>
-          <Link href="/new-tab">Back to home</Link>
+          <Link href="/terminal">Back to home</Link>
         </div>
       ) : null}
 
@@ -821,9 +820,7 @@ export function BrowserContent({
         data-wallpaper-ready={personalization.ready}
         data-has-wallpaper={personalization.hasWallpaper}
         data-wallpaper-tone={personalization.wallpaperTone}
-        style={personalization.ready && personalization.wallpaper ? {
-          "--browser-wallpaper-image": `url("${personalization.wallpaper.src}")`,
-        } as CSSProperties : undefined}
+        style={personalization.style}
       >
         {!hasNativePage && <PageAppearance page="browser" ownerKey={restoreOwnerKey} />}
         {!hasNativePage ? (

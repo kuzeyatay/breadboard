@@ -190,7 +190,9 @@ function serviceProjection(value) {
 async function loadAgent(agent, sourceRoot) {
   const [service, setup, runtime] = await Promise.all([
     import(moduleUrl(sourceRoot, `lib/${agent}/service.ts`)),
-    import(moduleUrl(sourceRoot, `lib/${agent}/setup.ts`)),
+    // Saving an identity photo belongs to the dashboard. Loading the
+    // status-only module keeps the gateway available while sharp is missing.
+    import(moduleUrl(sourceRoot, agent === "wardrobe" ? "lib/wardrobe/status.ts" : `lib/${agent}/setup.ts`)),
     import(moduleUrl(sourceRoot, `lib/${agent}/runtime.ts`)),
   ]);
   if (agent === "money-printer") {

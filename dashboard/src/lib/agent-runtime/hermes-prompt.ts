@@ -16,9 +16,16 @@ export function hermesPromptText(
     // structured reading rather than a flattened one, so tables arrive as
     // tables and equations as LaTeX.
     if (attachment.type === "text" || attachment.type === "document") {
+      // Frame only the automatic reader's extracted file. Never deduplicate
+      // the live page, a user-supplied upload, or an indexed source pointer.
+      // The byte length lets the wire projection handle literal closing tags
+      // in source text. The persisted turn always includes the full reading.
+      const reader = attachment.type === "document" && attachment.context === "pdf" &&
+        attachment.format === "pdf" && attachment.text.length >= 2_048
+        ? ` reader_pdf_bytes="${new TextEncoder().encode(attachment.text).length}"` : "";
       return [
         [
-          `<breadboard_attachment name=${JSON.stringify(attachment.name)}${position}>`,
+          `<breadboard_attachment name=${JSON.stringify(attachment.name)}${position}${reader}>`,
           attachment.text,
           "</breadboard_attachment>",
         ].join("\n"),

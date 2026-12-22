@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import Database from "better-sqlite3";
+import { seedLegacySchema } from "./helpers/legacy-chat-schema.mjs";
+import { ensureConversationSchema } from "../src/lib/conversations/schema.ts";
 import { compressMessageField, ensureChatPayloadSchema, flushConversationReads } from "../src/lib/storage/chat-payloads.ts";
 
 import {
@@ -15,6 +19,7 @@ import {
   takeChatNotificationReply,
 } from "../src/lib/chat-notification-inbox.ts";
 import { resolveNotificationReply } from "../src/lib/chat-notifications/reply.ts";
+import { invalidateChatPoll, pendingChatPoll, unreadChatPoll, unreadInboxPoll } from "../src/lib/chat-notifications/poll.ts";
 import { assistantHandoffContent } from "../src/lib/hermes/assistant-visible-content.ts";
 import {
   chatNotificationMessageId,
@@ -27,6 +32,7 @@ import {
   listRecentChatNotifications,
   MAX_PENDING_CHAT_NOTIFICATIONS,
   listUnreadChatMessages,
+  readUnreadInbox,
   markUnreadChatMessagesSeen,
   resolveViewedChatMessages,
 } from "../src/lib/chat-notifications/store.ts";
@@ -108,7 +114,7 @@ test("notification links open the exact originating chat", () => {
   );
   assert.equal(
     chatNotificationHref(terminalTarget),
-    "/new-tab?terminalChat=conv_example123",
+    "/terminal?terminalChat=conv_example123",
   );
 });
 
@@ -306,7 +312,8 @@ test("Bread's discoveries and morning briefs never borrow the previous question 
   const brief = addAnswer(db, 10, "Your train leaves at 10.", "2026-12-11 08:00:00", "complete", '{"initiativeBrief":true}');
   for (const list of [listPendingChatNotifications, listRecentChatNotifications]) {
     const records = new Map(list(db, 1).map(record => [record.id, record]));
-    assert.equal(records.get(`msg_${reply}`).chatTitle, "How do I export a poster?");
+    assert.equal(records.get(`msg_${reply}`).chatTitle, "Bread");
+    assert.equal(records.get(`msg_${reply}`).taskPrompt, "How do I export a poster?");
     for (const id of [tip, brief]) {
       const notice = records.get(`msg_${id}`);
       assert.equal(notice.chatTitle, "Bread");
@@ -424,6 +431,259 @@ test("compiled inbox polls rebind each account and see new answers, schema and r
   }
 });
 
+test("inbox range scans stay inside each chat with two independent cursors and a global scheduler index", t => {
+  const db = new Database(":memory:");
+  t.after(() => db.close());
+  seedLegacySchema(db);
+  db.exec("INSERT INTO users VALUES (1, 'user', 'user@test.local', 'fixture')");
+  ensureConversationSchema(db);
+  db.exec(`
+    ALTER TABLE conversations ADD COLUMN buzz_room_id INTEGER;
+    WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100)
+    INSERT INTO conversations(public_id,user_id,title) SELECT 'a'||i,1,'test' FROM n;
+    UPDATE conversations SET origin_label='Voice' WHERE id=2;
+    INSERT INTO conversation_messages(conversation_id,client_message_id,role,surface,content,status,order_index,updated_at)
+    VALUES (1,'a','assistant','dashboard_terminal','Old','complete',0,'2026-03-08 12:00:00'),
+           (1,'b','assistant','dashboard_terminal','New','complete',1,'2026-03-08 12:00:00'),
+           (2,'c','assistant','dashboard_terminal','Voice','complete',0,'2026-03-08 12:00:01');
+    INSERT INTO chat_notification_baselines(user_id,updated_at,message_id) VALUES(1,'2026-03-08 12:00:00',1);
+    INSERT INTO chat_unread_baselines(user_id,updated_at,message_id) VALUES(1,'2026-03-08 12:00:01',3);
+  `);
+  const prepare = db.prepare.bind(db);
+  const plans = [];
+  db.prepare = sql => {
+    if (sql.includes("WITH candidates")) {
+      const unread = sql.includes("@notificationAfterAt");
+      const params = { userId: 1, afterAt: "", afterId: 0,
+        ...(unread ? { notificationAfterAt: "", notificationAfterId: 0 } : { candidateLimit: 96 }) };
+      plans.push(prepare("EXPLAIN QUERY PLAN " + sql).all(params).map(row => row.detail));
+    }
+    return prepare(sql);
+  };
+  const ids = rows => rows.map(row => row.id);
+  assert.deepEqual(ids(listPendingChatNotifications(db, 1)), ["msg_2"]);
+  assert.deepEqual(ids(listUnreadChatMessages(db, 1)), ["msg_2"]);
+  assert.equal(plans.length, 2);
+  for (const plan of plans) {
+    assert.match(plan.join("\n"), /SEARCH m USING COVERING INDEX .*conversation_id=.*updated_at/);
+  }
+  db.exec(`
+    UPDATE chat_notification_baselines SET updated_at='2026-03-08 12:00:01', message_id=3;
+    UPDATE chat_unread_baselines SET updated_at='2026-03-08 12:00:00', message_id=1;
+  `);
+  assert.deepEqual(ids(listPendingChatNotifications(db, 1)), []);
+  assert.deepEqual(ids(listUnreadChatMessages(db, 1)), ["msg_2", "msg_3"]);
+});
+
+test("a newest-first poll skips hidden turns before limiting and leaves phone delivery oldest first", t => {
+  const db = notificationDatabase();
+  t.after(() => db.close());
+  ensureChatNotificationBaseline(db, 1);
+  db.exec(`
+    ALTER TABLE conversations ADD COLUMN scheduled_chat_job_id INTEGER;
+    CREATE TABLE messaging_notification_deliveries (
+      user_id INTEGER, channel TEXT, notification_id TEXT, state TEXT, attempts INTEGER
+    );
+  `);
+  const at = "2026-03-08 12:00:00";
+  const ids = [];
+  for (let i = 0; i < MAX_PENDING_CHAT_NOTIFICATIONS * 2; i++) {
+    ids.push("msg_" + addAnswer(db, i % 2 ? 10 : 11, "Answer " + i, at));
+  }
+  for (let i = 0; i < MAX_PENDING_CHAT_NOTIFICATIONS * 5; i++) {
+    addAnswer(db, 11, "Pending hand-off", at, "complete", '{"primaryAcknowledgment":true}');
+  }
+  addAnswer(db, 13, "Different account", at);
+  const inline = JSON.stringify({ inlineSelection: { requestId: "popup" } });
+  addAnswer(db, 11, "Original", at, "complete", inline);
+  const last = addAnswer(db, 11, "Reconciled", at, "complete", inline);
+  const desktop = () => listPendingChatNotifications(db, 1).map(row => row.id);
+  assert.deepEqual(desktop(), [...ids.slice(1 - MAX_PENDING_CHAT_NOTIFICATIONS), "msg_" + last]);
+  const phone = { channel: "telegram", enabledAt: 0, chatCompletionsSince: 0 };
+  assert.deepEqual(listPendingChatNotifications(db, 1, phone).map(row => row.id),
+    ids.slice(0, MAX_PENDING_CHAT_NOTIFICATIONS));
+  dismissChatNotifications(db, 1, [last]);
+  assert.deepEqual(desktop(), ids.slice(-MAX_PENDING_CHAT_NOTIFICATIONS));
+});
+
+test("desktop polling leaves old message bodies unopened when the newest replies fill the inbox", t => {
+  const db = notificationDatabase();
+  t.after(() => db.close());
+  ensureChatNotificationBaseline(db, 1);
+  for (let i = 0; i < 500; i++) {
+    addAnswer(db, 10, "Answer " + i, "2026-03-08 12:00:00", "complete", JSON.stringify({ i }));
+  }
+  const touched = new Set();
+  // All non-null metadata in this fixture is valid. Count actual lookups,
+  // independent of the wording of EXPLAIN in the bundled SQLite version.
+  db.function("json_valid", { deterministic: true }, value => {
+    if (value === null) return 0;
+    touched.add(value);
+    return 1;
+  });
+  assert.equal(listPendingChatNotifications(db, 1).length, MAX_PENDING_CHAT_NOTIFICATIONS);
+  assert.ok(touched.size > 0 && touched.size <= MAX_PENDING_CHAT_NOTIFICATIONS * 4,
+    "looked up " + touched.size + " different message bodies");
+});
+
+test("a blocked notification reader leaves the server responsive and rebinds receipts on every poll", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-notification-worker-"));
+  const file = path.join(dir, "brain.db");
+  const checkout = process.env.BREADBOARD_DEVELOPMENT_DASHBOARD_DIR;
+  process.env.BREADBOARD_DEVELOPMENT_DASHBOARD_DIR = path.resolve(import.meta.dirname, "..");
+  const source = notificationDatabase();
+  await source.backup(file);
+  source.close();
+  const db = new Database(file);
+  t.after(async () => {
+    if (db.inTransaction) db.exec("ROLLBACK");
+    db.close();
+    try {
+      // Switching away from a removed volume must close the original
+      // connection and never create a new database on the missing drive.
+      const missing = path.join(dir, "missing.db");
+      await assert.rejects(pendingChatPoll({ name: missing, readonly: false }, 1), { status: 503 });
+      assert.equal(fs.existsSync(missing), false);
+    } finally {
+      if (checkout === undefined) delete process.env.BREADBOARD_DEVELOPMENT_DASHBOARD_DIR;
+      else process.env.BREADBOARD_DEVELOPMENT_DASHBOARD_DIR = checkout;
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
+  db.pragma("journal_mode = DELETE");
+  for (const id of [1, 2]) {
+    assert.deepEqual(await pendingChatPoll(db, id), []);
+    assert.deepEqual(await unreadChatPoll(db, id), []);
+  }
+  const first = addAnswer(db, 10, "First", "2026-03-08 12:00:00");
+  const other = addAnswer(db, 13, "Second", "2026-03-08 12:00:00");
+  db.exec("BEGIN EXCLUSIVE");
+  const blocked = pendingChatPoll(db, 1);
+  const viewers = Array.from({ length: 50 }, () => pendingChatPoll(db, 1));
+  const detached = new AbortController();
+  const cancelled = assert.rejects(pendingChatPoll(db, 1, detached.signal), { name: "AbortError" });
+  detached.abort();
+  invalidateChatPoll(db, 1);
+  const fresh = pendingChatPoll(db, 1);
+  const next = unreadChatPoll(db, 2);
+  let ticks = 0;
+  const pulse = setInterval(() => ticks++, 10);
+  const unlock = setTimeout(() => db.exec("ROLLBACK"), 180);
+  try {
+    const [notices, unread, saved, shared] = await Promise.all([blocked, next, fresh, Promise.all(viewers), cancelled]);
+    for (const result of shared) assert.equal(result, notices, "one read across concurrent windows");
+    assert.notEqual(saved, notices);
+    assert.deepEqual(saved, notices);
+    assert.ok(ticks > 1, "an exclusive SQLite lock must not block HTTP event-loop timers");
+    assert.deepEqual(notices.map(row => row.id), ["msg_" + first]);
+    assert.deepEqual(unread.map(row => row.id), ["msg_" + other]);
+  } finally {
+    clearInterval(pulse);
+    clearTimeout(unlock);
+  }
+  assert.equal(dismissChatNotifications(db, 1, [first]), 1);
+  assert.deepEqual(await pendingChatPoll(db, 1), []);
+  assert.deepEqual(await unreadChatPoll(db, 1), []);
+  assert.deepEqual(await pendingChatPoll(db, 2), listPendingChatNotifications(db, 2));
+  const cancel = new AbortController();
+  db.exec("BEGIN EXCLUSIVE");
+  const running = unreadChatPoll(db, 2, cancel.signal);
+  const abort = setTimeout(() => cancel.abort(), 50);
+  try {
+    await assert.rejects(running, { name: "AbortError" });
+  } finally {
+    db.exec("ROLLBACK");
+    clearTimeout(abort);
+  }
+  assert.deepEqual(await unreadChatPoll(db, 2), listUnreadChatMessages(db, 2));
+});
+
+test("unchanged unread validators skip body reads but re-check local writes, rollbacks and timed answers", t => {
+  const db = notificationDatabase();
+  t.after(() => db.close());
+  let threshold = "2026-03-08 12:03:59";
+  db.function("datetime", (_now, _delay) => threshold);
+  listUnreadChatMessages(db, 1);
+  let parses = 0;
+  db.function("json_valid", { deterministic: true }, value => {
+    parses++;
+    return value === null ? 0 : 1;
+  });
+  const first = addAnswer(db, 10, "Message", "2026-03-08 12:00:00", "complete", "{}");
+  const stamp = readUnreadInbox(db, 1);
+  assert.equal(stamp.rows.length, 1);
+  assert.ok(parses > 0);
+  parses = 0;
+  assert.equal(readUnreadInbox(db, 1, stamp.etag).rows, null);
+  assert.equal(parses, 0);
+  assert.deepEqual(readUnreadInbox(db, 1).rows, stamp.rows);
+  assert.ok(parses > 0);
+  db.exec("BEGIN");
+  db.prepare("DELETE FROM conversation_messages WHERE id=?").run(first);
+  const none = readUnreadInbox(db, 1, stamp.etag);
+  assert.deepEqual(none.rows, []);
+  db.exec("ROLLBACK");
+  assert.deepEqual(readUnreadInbox(db, 1, none.etag), stamp);
+  assert.equal(dismissChatNotifications(db, 1, [first]), 1);
+  assert.deepEqual(readUnreadInbox(db, 1, stamp.etag), none);
+
+  const timed = addAnswer(db, 10, "Answer", "2026-03-08 12:04:00", "complete",
+    JSON.stringify({ interactiveAnswer: { status: "generating" } }));
+  assert.equal(readUnreadInbox(db, 1, none.etag).rows, null);
+  assert.equal(readUnreadInbox(db, 1, none.etag).rows, null);
+  threshold = "2026-03-08 12:04:00";
+  const expired = readUnreadInbox(db, 1, none.etag);
+  assert.deepEqual(expired.rows.map(row => row.id), ["msg_" + timed]);
+  threshold = "2026-03-08 12:03:58";
+  assert.deepEqual(readUnreadInbox(db, 1, expired.etag), none);
+});
+
+test("unread revalidation is account scoped and sees same-time edits and receipts in the worker", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-unread-revalidate-"));
+  const file = path.join(dir, "brain.db");
+  const previous = process.env.BREADBOARD_DEVELOPMENT_DASHBOARD_DIR;
+  process.env.BREADBOARD_DEVELOPMENT_DASHBOARD_DIR = path.resolve(import.meta.dirname, "..");
+  const original = notificationDatabase();
+  await original.backup(file);
+  original.close();
+  const db = new Database(file);
+  t.after(async () => {
+    db.close();
+    try {
+      await assert.rejects(pendingChatPoll({ name: path.join(dir, "missing.db"), readonly: false }, 1), { status: 503 });
+    } finally {
+      if (previous === undefined) delete process.env.BREADBOARD_DEVELOPMENT_DASHBOARD_DIR;
+      else process.env.BREADBOARD_DEVELOPMENT_DASHBOARD_DIR = previous;
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
+  const empty = await unreadInboxPoll(db, 1, null);
+  assert.deepEqual(empty.rows, []);
+  assert.match(empty.etag, /^"unread-[\w-]{43}"$/);
+  assert.equal((await unreadInboxPoll(db, 1, empty.etag)).rows, null);
+  const other = await unreadInboxPoll(db, 2, empty.etag);
+  assert.notEqual(other.etag, empty.etag);
+  assert.deepEqual(other.rows, []);
+  const id = addAnswer(db, 11, "Answer", "2026-03-08 12:00:00", "complete",
+    JSON.stringify({ inlineSelection: { requestId: "first" } }));
+  const first = await unreadInboxPoll(db, 1, empty.etag);
+  assert.equal(first.rows[0].inlineSelectionId, "first");
+  const [same, stale, unconditional] = await Promise.all([
+    unreadInboxPoll(db, 1, first.etag), unreadInboxPoll(db, 1, empty.etag), unreadChatPoll(db, 1),
+  ]);
+  assert.equal(same.rows, null);
+  assert.deepEqual(stale.rows, unconditional);
+  assert.deepEqual(first.rows, unconditional);
+  db.prepare("UPDATE conversation_messages SET metadata=? WHERE id=?")
+    .run(JSON.stringify({ inlineSelection: { requestId: "other" } }), id);
+  const edited = await unreadInboxPoll(db, 1, first.etag);
+  assert.equal(edited.rows[0].inlineSelectionId, "other");
+  assert.notEqual(edited.etag, first.etag);
+  assert.equal(dismissChatNotifications(db, 1, [id]), 1);
+  assert.deepEqual(await unreadInboxPoll(db, 1, edited.etag), empty);
+  assert.deepEqual(await unreadInboxPoll(db, 1, "*"), empty);
+});
+
 test("unread dots share canonical and Garden identities, survive reloads, and reset for a new answer", () => {
   const db = notificationDatabase();
   try {
@@ -507,6 +767,31 @@ test("reading a handoff cannot consume the delegated answer that finishes later"
     assert.equal(markUnreadChatMessagesSeen(db, 1, [id]), 0);
     db.prepare("UPDATE conversation_messages SET content = 'Research answer', metadata = '{}', updated_at = '2026-08-30 10:00:00' WHERE id = ?").run(id);
     assert.deepEqual(listUnreadChatMessages(db, 1).map(row => row.id), [`msg_${id}`]);
+  } finally { db.close(); }
+});
+
+test("overlapping first polls use the winning cursor for both notifications and unread dots", () => {
+  const db = notificationDatabase();
+  try {
+    // Install a competing cursor after the initial SELECT but before the
+    // INSERT OR IGNORE. A trigger makes the interleaving deterministic.
+    db.exec(`
+      CREATE TRIGGER first_gateway BEFORE INSERT ON chat_notification_baselines BEGIN
+        INSERT INTO chat_notification_baselines (user_id, updated_at, message_id)
+        VALUES (NEW.user_id, '2026-08-30 09:00:00', 0);
+      END;
+      CREATE TRIGGER first_window BEFORE INSERT ON chat_unread_baselines BEGIN
+        INSERT INTO chat_unread_baselines (user_id, updated_at, message_id)
+        VALUES (NEW.user_id, '2026-08-30 09:00:00', 0);
+      END;
+    `);
+    addAnswer(db, 10, "Old", "2026-08-30 08:00:00");
+    const reply = addAnswer(db, 10, "New", "2026-08-30 09:01:00");
+    const voice = addAnswer(db, 15, "Voice", "2026-08-30 09:02:00");
+    for (let poll = 0; poll < 2; poll++) {
+      assert.deepEqual(listPendingChatNotifications(db, 1).map(row => row.id), [`msg_${reply}`]);
+      assert.deepEqual(listUnreadChatMessages(db, 1).map(row => row.id), [`msg_${reply}`, `msg_${voice}`]);
+    }
   } finally { db.close(); }
 });
 
@@ -818,6 +1103,7 @@ test("reconciled copies of one Garden selection answer dismiss as one notice", (
 test("a dismissal written before deduplication also hides its reconciled copy", () => {
   const db = notificationDatabase();
   listPendingChatNotifications(db, 1);
+  listUnreadChatMessages(db, 1);
   const requestId = "selection-request-before-fix";
   const first = addAnswer(
     db,
@@ -836,6 +1122,7 @@ test("a dismissal written before deduplication also hides its reconciled copy", 
     JSON.stringify({ toolCalls: { inlineSelection: { requestId } }, migrated: true }),
   );
 
+  assert.equal(listUnreadChatMessages(db, 1).length, 2);
   // This is the state produced by the previous implementation: only the row
   // whose close button was clicked was recorded as dismissed.
   db.prepare(`
@@ -844,6 +1131,8 @@ test("a dismissal written before deduplication also hides its reconciled copy", 
   `).run(first);
 
   assert.deepEqual(listPendingChatNotifications(db, 1), []);
+  assert.deepEqual(listUnreadChatMessages(db, 1), []);
+  db.close();
 });
 
 test("looking at a chat retires every finished answer in it", () => {
@@ -924,7 +1213,7 @@ test("both destination pages accept notification deep links", () => {
   const gardenWorkspace = source(
     "../src/app/gardens/[clusterSlug]/workspace-client.tsx",
   );
-  const terminalPage = source("../src/app/new-tab/page.tsx");
+  const terminalPage = source("../src/app/terminal/page.tsx");
   const terminal = source(
     "../src/app/components/hermes/dashboard-agent-terminal.tsx",
   );

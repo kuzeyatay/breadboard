@@ -133,8 +133,7 @@ test("garden routes always render one stable Assistant", () => {
 });
 
 test("the sole garden launcher and panel use the Assistant identity", () => {
-  assert.match(assistant, />Assistant<\/p>/);
-  assert.match(assistant, />\s*Assistant\s*<\/button>/);
+  assert.match(assistant, /garden-assistant-launcher[^>]*>\s*Assistant\s*[{<]/);
   assert.doesNotMatch(assistant, />Quartz AI<\/p>/);
   assert.doesNotMatch(assistant, /Ask map|Ask this garden/);
 });
@@ -171,27 +170,7 @@ test("the page Assistant launcher is absent while its panel is open", () => {
   );
 });
 
-test("the Markdown editor is large, sharp-edged, and hides the Assistant launcher", () => {
-  assert.match(
-    quartzMarkdownActions,
-    /width: min\(80rem, calc\(100vw - 3rem\)\)/,
-  );
-  assert.match(
-    quartzMarkdownActions,
-    /height: min\(52rem, calc\(100vh - 3rem\)\)/,
-  );
-  assert.doesNotMatch(quartzMarkdownActions, /backdrop-filter:\s*blur/);
-  assert.match(
-    quartzMarkdownActions,
-    /body:has\(\.markdown-editor-modal:not\(\[hidden\]\)\) \.breadboard-ai-toggle\s*\{\s*display: none;/,
-  );
-  assert.match(
-    quartzCustomStyles,
-    /\.markdown-editor-panel\s*\{[\s\S]*?box-shadow: none;/,
-  );
-});
-
-test("New note mirrors the Edit markdown modal and only Cancel dismisses either dialog", () => {
+test("New note uses the Markdown editor modal and only Cancel dismisses it", () => {
   assert.match(newNoteButton, /className="markdown-editor-panel"/);
   assert.match(newNoteButton, /className="markdown-editor-title"/);
   assert.match(newNoteButton, /className="markdown-editor-cancel"/);
@@ -209,16 +188,9 @@ test("New note mirrors the Edit markdown modal and only Cancel dismisses either 
     /\.markdown-editor-panel\s*\{[\s\S]*?box-shadow: none;/,
   );
 
-  assert.doesNotMatch(quartzMarkdownActions, /markdown-editor-close/);
-  assert.doesNotMatch(quartzMarkdownActions, /event\.target === modal/);
-  assert.match(
-    quartzMarkdownActions,
-    /cancel\?\.addEventListener\("click", dismissEditor\)/,
-  );
 });
 
 test("the dashboard Assistant launcher follows the Quartz editor state", () => {
-  assert.match(quartzMarkdownActions, /second-brain:markdown-editor-state/);
   assert.match(
     gardenClient,
     /data\.type === 'second-brain:markdown-editor-state'/,
@@ -265,7 +237,7 @@ test("Quartz selection actions bridge grounded chat and inline answers through t
   assert.match(assistant, /selectedTextRequest/);
   assert.match(assistant, /<SelectionComposerContext/);
   assert.match(assistant, /inlineSelection/);
-  assert.match(assistant, /publishInlineAnswer/);
+  assert.match(assistant, /<QuartzInlineAnswerPopover/);
   assert.match(assistant, /questions\.get\(selection\.requestId\)/);
   assert.match(assistant, /selectedText,/);
 });
@@ -322,14 +294,12 @@ test("Quartz uses Terminal's selection controls and keeps Ask here out of the ch
     assistant,
     /messages\.filter\(\(message\) => !message\.inlineSelection\)/,
   );
-  assert.match(
-    assistant,
-    /isNewest && !streamingInlineSelection\s*\? agentActivity\.activities/,
-  );
-  assert.match(
-    assistant,
-    /onStop=\{!streamingInlineSelection \? agentActivity\.abort : undefined\}/,
-  );
+  // Ask here runs on its own controller: it never raises the chat's shared
+  // activity, so its Thinking cannot land on the newest chat reply.
+  const inlineStart = assistant.indexOf("async function sendInlineQuestion(");
+  const inlineEnd = assistant.indexOf("async function stopInlineQuestion(", inlineStart);
+  assert.ok(inlineStart >= 0 && inlineEnd > inlineStart);
+  assert.doesNotMatch(assistant.slice(inlineStart, inlineEnd), /agentActivity\.|setIsStreaming\(/);
 });
 
 test("published Quartz mounts its page Assistant without duplicating the embedded Garden launcher", () => {

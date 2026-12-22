@@ -1,6 +1,13 @@
 import type { BrowserWindow } from "electron";
 
 const retiring = new WeakSet<BrowserWindow>();
+const detached = new WeakSet<BrowserWindow>();
+
+/** Once final shutdown starts, a delayed resize, blur or tab commit must
+ * never put native views back on the parent while Windows is releasing them. */
+export function windowViewsDetached(window: BrowserWindow): boolean {
+  return detached.has(window);
+}
 
 /**
  * Windows UI Automation can still be walking sibling providers when Electron
@@ -9,6 +16,8 @@ const retiring = new WeakSet<BrowserWindow>();
  */
 export function detachWindowViews(window: BrowserWindow): void {
   if (window.isDestroyed()) return;
+  // hide() itself can synchronously trigger focus or layout callbacks.
+  detached.add(window);
   try {
     window.hide();
   } catch (error) {

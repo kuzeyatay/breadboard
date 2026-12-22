@@ -2,7 +2,7 @@ import fs, { statSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { attributedAgentEdits, captureAgentEditsSnapshot } from "./runtime-v2-agent-edits-executor.mjs";
+import { attributedAgentEdits, captureAgentEditsSnapshot, summarizeLiveAgentEdits } from "./runtime-v2-agent-edits-executor.mjs";
 
 // The canonical assistant efforts (lib/assistant-reasoning.ts) include "max";
 // a user whose account default is "max" must not crash every worker at startup.
@@ -1968,13 +1968,30 @@ function codingRunSnapshot(request) {
   }
   const before = captureAgentEditsSnapshot(request.repositoryPath);
   const targets = new Set();
+  let liveCodeChanges;
   let finished;
   return {
     observe(events) {
+      let changed = false;
       for (const event of events) {
         if (event.type !== "tool.completed" || !Array.isArray(event.payload?.reviewPaths)) continue;
-        for (const file of event.payload.reviewPaths) if (typeof file === "string" && file) targets.add(file);
+        for (const file of event.payload.reviewPaths) {
+          if (typeof file !== "string" || !file) continue;
+          targets.add(file);
+          changed = true;
+        }
       }
+      return changed;
+    },
+    liveEvents(events, changed) {
+      if (before && changed) {
+        try { liveCodeChanges = summarizeLiveAgentEdits(request.repositoryPath, before, targets); }
+        catch { /* Keep the last available counts if a live file is temporarily unavailable. */ }
+      }
+      if (!liveCodeChanges) return events;
+      // Carry the latest counts forward as older events leave the checkpoint.
+      const event = events.at(-1);
+      return [...events.slice(0, -1), { ...event, payload: { ...event.payload, liveCodeChanges } }];
     },
     finish() {
       if (finished !== undefined) return finished;
@@ -2469,7 +2486,7 @@ export async function executeRuntimeV2OuterAgentAdapter({
         cursor,
       );
       if (next.length > 0) {
-        snapshots.observe?.(next);
+        const changes = snapshots.observe?.(next);
         cursor = next.at(-1).sequenceNumber;
         const terminalIndex = next.findIndex((event) => TERMINAL_EVENTS.has(event.type));
         if (terminalIndex >= 0) {
@@ -2478,7 +2495,7 @@ export async function executeRuntimeV2OuterAgentAdapter({
           update([terminalEvent]);
           return { status: terminalStatus([terminalEvent]), edits: snapshots.finish() };
         }
-        update(next);
+        update(snapshots.liveEvents?.(next, changes) ?? next);
       }
       if (signal.aborted) {
         // Domain managers use this promise to confirm their scoped upstream or

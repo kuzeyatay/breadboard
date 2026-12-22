@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { checkBriefAfterAttendance } from "@/lib/initiative/morning";
 import { RouteError, requireUserId } from "@/lib/server-auth";
 import db from "@/lib/db";
 import { recordAttendance } from "@/lib/messaging-notifications/presence";
@@ -7,12 +8,11 @@ import { notificationHistoryItem, parseDeliveredNotification } from "@/lib/notif
 import { notificationTimestamp } from "@/lib/notification-center";
 import { dismissQuestionNotifications, listPendingQuestionNotifications, questionNotificationId } from "@/lib/chat-notifications/questions";
 import { approvalNotificationId, dismissApprovalNotifications, listPendingApprovalNotifications } from "@/lib/chat-notifications/approvals";
+import { invalidateChatPoll, pendingChatPoll, unreadInboxPoll } from "@/lib/chat-notifications/poll";
 import {
   chatNotificationMessageId,
   dismissChatNotifications,
   dismissChatNotificationsForTarget,
-  listPendingChatNotifications,
-  listUnreadChatMessages,
   markUnreadChatMessagesSeen,
   resolveViewedChatMessages,
 } from "@/lib/chat-notifications/store";
@@ -48,6 +48,9 @@ function errorResponse(error: unknown): NextResponse {
   if (error instanceof RouteError) {
     return NextResponse.json({ error: error.message }, { status: error.status });
   }
+  if (error instanceof Error && "status" in error && error.status === 503) {
+    return NextResponse.json({ error: "Chat notifications are temporarily unavailable." }, { status: 503 });
+  }
   return NextResponse.json(
     { error: "The notification request could not be completed." },
     { status: 500 },
@@ -76,8 +79,9 @@ function organizationNotifications(userId: number): ChatNotificationRecord[] {
   catch { return []; }
 }
 
-function pendingNotifications(userId: number): ChatNotificationRecord[] {
-  return [...listPendingChatNotifications(db, userId), ...listPendingQuestionNotifications(db, userId),
+async function pendingNotifications(userId: number, signal: AbortSignal): Promise<ChatNotificationRecord[]> {
+  const chat = await pendingChatPoll(db, userId, signal);
+  return [...chat, ...listPendingQuestionNotifications(db, userId),
     ...listPendingApprovalNotifications(db, userId), ...listPendingLearnNotifications(db, userId),
     ...organizationNotifications(userId)].sort((left, right) => notificationTime(left) - notificationTime(right));
 }
@@ -92,9 +96,13 @@ export async function GET(request: Request) {
   try {
     const userId = await requireUserId();
     if (new URL(request.url).searchParams.get("unread") === "1") {
-      return NextResponse.json({ unread: listUnreadChatMessages(db, userId) });
+      const { rows, etag } = await unreadInboxPoll(db, userId, request.headers.get("if-none-match"), request.signal);
+      const headers = { "Cache-Control": "private, no-store", ...(etag && { ETag: etag }) };
+      return rows === null
+        ? new NextResponse(null, { status: 304, headers })
+        : NextResponse.json({ unread: rows }, { headers });
     }
-    const messages = pendingNotifications(userId);
+    const messages = await pendingNotifications(userId, request.signal);
     const center = new URL(request.url).searchParams.get("center") === "1";
     if (center) initializeNotificationHistory(db, userId, messages);
     saveNotificationHistory(db, userId, messages.map(record => notificationHistoryItem(record)));
@@ -131,6 +139,8 @@ export async function POST(request: Request) {
     // receipts, which also happen in the background, never renew attendance.
     if (body.attended === true) {
       recordAttendance(db, userId);
+      const check = checkBriefAfterAttendance(userId, new Date());
+      if (check) after(check);
       return NextResponse.json({ ok: true });
     }
 
@@ -177,7 +187,11 @@ export async function POST(request: Request) {
     }
 
     // Capture an answer before a viewing surface consumes its toast receipt.
-    const pending = pendingNotifications(userId);
+    invalidateChatPoll(db, userId);
+    const pending = await pendingNotifications(userId, request.signal);
+    // No poll started before the following synchronous writes may be joined
+    // by a new reader after a dismissal or a read receipt.
+    invalidateChatPoll(db, userId);
     const acknowledged: string[] = [];
     if (viewed) {
       const resolved = resolveViewedChatMessages(db, userId, viewed.target, viewed.keys);

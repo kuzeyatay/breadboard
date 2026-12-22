@@ -61,10 +61,14 @@ test("the Interactive UI switch controls code reviews in Terminal, side chat and
       messages:[...pair("a","Write a Python script.",code), ...pair("b","Explain this Python script.",code)]};
     let switches = {};
     let editReads = 0;
+    let activeEditReads = 0;
+    let liveSummary = {filesChanged: 0, additions: 0, deletions: 0};
+    const liveStyle = fs.readFileSync(path.join(root,"src/app/globals.css"),"utf8")
+      .match(/^(?::root\[data-theme="dark"\] )?\.bb-live-code-[a-z-]+\s*\{[^}]*\}/gm).join("\n");
     await page.addInitScript(initial => { window.initialChat = initial; }, chat);
     await page.route("http://localhost:53148/**", route => {
       const url = new URL(route.request().url());
-      if (url.pathname === "/") return route.fulfill({ contentType:"text/html; charset=utf-8", body:'<!doctype html><meta charset="utf-8"><div id="root"></div><script src="/app.js"></script>' });
+      if (url.pathname === "/") return route.fulfill({ contentType:"text/html; charset=utf-8", body:`<!doctype html><meta charset="utf-8"><style>${liveStyle}</style><div id="root"></div><script src="/app.js"></script>` });
       if (url.pathname === "/app.js") return route.fulfill({contentType:"text/javascript; charset=utf-8",body:bundle.outputFiles.find(file => file.path.endsWith(".js")).text});
       if (url.pathname === "/api/assistant-preferences") {
         if (route.request().method() === "PATCH") switches = { ...switches, ...route.request().postDataJSON().switches };
@@ -73,6 +77,10 @@ test("the Interactive UI switch controls code reviews in Terminal, side chat and
       if (url.pathname === "/api/agent-edits") return route.fulfill({ json: url.searchParams.has("path") ? {patch:"+repository change"} :
         {files:[{path:"worker.ts",status:"modified",additions:1,deletions:0}]} });
       if (url.pathname === "/api/chat-edits" && url.searchParams.get("conversationId") === chat.sessionId) {
+        if (url.searchParams.get("live") === "draft-turn") {
+          activeEditReads++;
+          return route.fulfill({json: {summary: liveSummary}});
+        }
         if (route.request().method() === "POST") {
           const {editIds} = route.request().postDataJSON();
           return route.fulfill({ json: undoChatFileChanges([workspace], chatEditUndoRows(db,1,editIds)) });
@@ -106,10 +114,28 @@ test("the Interactive UI switch controls code reviews in Terminal, side chat and
     assert.equal(await page.locator("section pre").last().innerText(),"print(12)");
     await page.reload();
     await page.getByText("Code in this reply",{exact:true}).waitFor();
-    const pending = { ...chat, connection:"streaming", runState:"running", messages:pair("draft","Write a Python script.",code) };
+    const pending = { ...chat, connection:"streaming", runState:"running", messages:pair("draft-turn","Write a Python script.",code) };
     await show(pending);
     await reviews.waitFor({state:"detached"});
+    const live = page.locator(".bb-live-code-changes-pill");
+    await live.waitFor({state:"detached"});
+    liveSummary = {filesChanged: 1, additions: 27, deletions: 0};
+    await live.filter({hasText:"1 file changed +27 -0"}).waitFor();
+    const foreground = () => live.evaluate(el => [el, ...el.querySelectorAll("span")].map(item => getComputedStyle(item).color));
+    assert.deepEqual(await foreground(), ["rgb(74, 74, 74)", "rgb(74, 74, 74)", "rgb(8, 116, 72)", "rgb(174, 40, 40)"]);
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    assert.deepEqual(await foreground(), ["rgb(185, 185, 185)", "rgb(185, 185, 185)", "rgb(69, 214, 141)", "rgb(255, 95, 95)"]);
+    await page.evaluate(() => { delete document.documentElement.dataset.theme; });
+    liveSummary = {filesChanged: 2, additions: 28, deletions: 4};
+    await live.filter({hasText:"2 files changed +28 -4"}).waitFor();
+    await codeWidgets.click();
+    await live.waitFor({state:"detached"});
+    const stoppedReads = activeEditReads;
+    await codeWidgets.click();
+    await live.waitFor();
+    assert.ok(activeEditReads > stoppedReads);
     await show({...pending, connection:"idle",runState:"idle"});
+    await live.waitFor({state:"detached"});
     await reviews.waitFor();
     const handback = [
       message("user","task","Please fix the parser."),

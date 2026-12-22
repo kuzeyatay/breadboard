@@ -69,7 +69,7 @@ export async function searchBreadboard(db: Db, userId: number, rawQuery: string,
       (Candidate & { public_id: string; surface: string; slug: string; legacy_chat_session_id: number })[];
     for (const row of limit("chat", rows)) add("chat", row, row.surface === "garden_chat"
       ? `/gardens/${encodeURIComponent(row.slug)}?chat=${row.legacy_chat_session_id}`
-      : `/dashboard?terminalChat=${encodeURIComponent(row.public_id)}`);
+      : `/terminal?terminalChat=${encodeURIComponent(row.public_id)}`);
   });
 
   source(["task"], () => {
@@ -110,7 +110,7 @@ export async function searchBreadboard(db: Db, userId: number, rawQuery: string,
       const href = viewer ? `/artifacts/${encodeURIComponent(String(row.id))}/${viewer}?conversationId=${encodeURIComponent(row.public_id)}&version=${row.current_version}` :
         row.surface === "garden_chat" && row.slug && row.legacy_chat_session_id !== null
           ? `/gardens/${encodeURIComponent(row.slug)}?chat=${row.legacy_chat_session_id}`
-          : `/dashboard?terminalChat=${encodeURIComponent(row.public_id)}`;
+          : `/terminal?terminalChat=${encodeURIComponent(row.public_id)}`;
       add("file", row, href);
     }
   });

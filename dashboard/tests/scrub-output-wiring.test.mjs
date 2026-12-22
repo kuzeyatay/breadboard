@@ -28,7 +28,7 @@ const runtime = createWatermarkRuntimeFixture();
 after(() => runtime.cleanup());
 
 function read(...parts) {
-  return fs.readFileSync(path.join(dashboard, ...parts), "utf8");
+  return fs.readFileSync(path.join(dashboard, ...parts), "utf8").replaceAll("\r\n", "\n");
 }
 
 function workdir() {
@@ -42,14 +42,19 @@ test("every finished answer is scrubbed, in the one place they all land", () => 
   // finishAssistantMessage backs completeAssistantMessage and
   // failAssistantMessage, so both the answer and a partial answer are covered.
   const finish = store.slice(store.indexOf("function finishAssistantMessage"));
-  assert.match(finish, /const content = scrubbed\(input\.content\);/, "answers must be scrubbed before they are stored");
-  assert.match(finish.slice(0, finish.indexOf("`).run(") + 400), /\n\s*content,/, "the scrubbed value must be the one written");
+  const terminal = finish.slice(0, finish.indexOf("export function getConversationMessageById"));
+  assert.match(terminal, /pendingAnswerAtStop\([^)]+\)\s*:\s*input\.content;/, "Stop and ordinary replies share the same write");
+  assert.match(terminal, /const content = scrubbed\(stripEchoedAskHereWrapper\(answer\)\);[\s\S]*?`\).run\(\s*content,/,
+    "the verified, scrubbed value must be the one written");
+  assert.match(terminal, /`\).run\(\s*scrubbed\(stripEchoedAskHereWrapper\(input\.content\)\),/,
+    "a late partial answer must be scrubbed too");
 });
 
 test("every text artifact is scrubbed, in the one function all four paths call", () => {
   const store = read("lib", "hermes", "artifact-store.ts");
   const validate = store.slice(store.indexOf("function validateContent"), store.indexOf("function sanitizeFilename"));
-  assert.match(validate, /scrubbed\(content\)/, "artifact content must be scrubbed");
+  assert.match(validate, /const normalized = [\s\S]*?normalizeProducedMarkdown\(content\)\s*:\s*content;/);
+  assert.match(validate, /const clean = cleanArtifactTypography\(scrubbed\(normalized\),/, "artifact content must be scrubbed");
   assert.match(validate, /return clean;/, "the scrubbed value must be the one returned");
   // create, update, append and validated-publish all funnel through it.
   assert.ok(

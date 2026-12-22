@@ -4,7 +4,7 @@ import { useState, useSyncExternalStore } from "react";
 import { gardenFileApi, type GardenFileEntry } from "@/lib/garden-files/types";
 import { gardenUploadFileKey, gardenUploadTasksSnapshot, gardenUploadTasksServerSnapshot, subscribeGardenUploads, startGardenUploadTask, cancelGardenUploadTask } from "@/lib/garden-upload-store";
 import { usePageLoading } from "@/app/components/use-page-loading";
-import { VlmParseOption, useVlmOcrAvailability } from "@/app/components/vlm-parse-option";
+import { VLM_PARSE_FILE_RE, VlmParseOption, useVlmOcrAvailability } from "@/app/components/vlm-parse-option";
 import styles from "./garden-files.module.css";
 
 export default function GardenFileKnowledge({ file, onClose }: { file: GardenFileEntry; onClose: () => void }) {
@@ -13,10 +13,12 @@ export default function GardenFileKnowledge({ file, onClose }: { file: GardenFil
   const task = tasks.find(item => item.id === taskId), key = task?.files[0] && gardenUploadFileKey(task.files[0]);
   const failure = key ? task?.errors[key] : "", done = key && task?.statuses[key] === "done";
   const isZip = file.capabilities.viewer === "archive";
-  const [reader, setReader] = useState<"auto" | "vlm" | "model">("auto");
-  const { status, loading, refresh } = useVlmOcrAvailability(isZip && !done);
-  const parseWithVlm = isZip && reader === "vlm" && status.available && !loading;
-  const handwriting = isZip && reader === "model";
+  // PDFs, images and ZIPs can be read with local OCR; it is on unless the user turns it off.
+  const ocrCapable = isZip || VLM_PARSE_FILE_RE.test(file.name);
+  const [reader, setReader] = useState<"auto" | "vlm" | "model">("vlm");
+  const { status, loading, refresh } = useVlmOcrAvailability(ocrCapable && !done);
+  const parseWithVlm = ocrCapable && reader === "vlm" && status.available && !loading;
+  const handwriting = ocrCapable && reader === "model";
   usePageLoading(preparing || task?.state === "uploading");
   const start = async () => {
     setPreparing(true); setError("");
@@ -36,10 +38,10 @@ export default function GardenFileKnowledge({ file, onClose }: { file: GardenFil
   return <div className={styles.history} role="region" aria-label="Add to knowledge">
     <div><strong>{done ? "Added to knowledge" : "Add to knowledge"}</strong><button onClick={onClose} aria-label="Close knowledge actions">×</button></div>
     {!taskId && !isZip && <p>Create searchable notes from this file. The new notes follow this garden’s sharing settings. Your original stays in Files.</p>}
-    {isZip && !done && task?.state !== "uploading" && (
-      <fieldset className="grid gap-2" disabled={preparing} aria-label="ZIP import options">
+    {ocrCapable && !done && task?.state !== "uploading" && (
+      <fieldset className="grid gap-2" disabled={preparing} aria-label={isZip ? "ZIP import options" : "Import options"}>
         <VlmParseOption
-          includesZip
+          includesZip={isZip}
           checked={parseWithVlm}
           onChange={checked => setReader(checked ? "vlm" : "auto")}
           disabled={preparing}
@@ -65,6 +67,6 @@ export default function GardenFileKnowledge({ file, onClose }: { file: GardenFil
     {(error || failure) && <p role="alert">{error || failure}</p>}
     {task?.state === "uploading" && <p role="status">{key && task.steps[key] || "Adding to knowledge."}</p>}
     {done && <p>The notes are available in the garden. <a href={`/gardens/${encodeURIComponent(file.gardenId)}`}>Open workspace</a></p>}
-    <div>{task?.state === "uploading" ? <button onClick={() => cancelGardenUploadTask(task.id)}>Cancel</button> : !done && <button disabled={preparing} onClick={() => void start()}>{preparing ? "Preparing." : taskId || error ? "Retry" : "Add to knowledge"}</button>}</div>
+    <div>{task?.state === "uploading" ? <button onClick={() => cancelGardenUploadTask(task.id)}>Cancel</button> : !done && <button disabled={preparing || (ocrCapable && loading)} onClick={() => void start()}>{preparing ? "Preparing." : taskId || error ? "Retry" : "Add to knowledge"}</button>}</div>
   </div>;
 }

@@ -3,10 +3,29 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { taskRecoveryCheckpoint, taskFailureCanRecover, unresolvedTaskTools, recoveryToolFailure, MAX_TASK_RECOVERY_TURNS } from '../src/lib/hermes/task-recovery-policy.ts';
+import { taskRecoveryCheckpoint, taskFailureCanRecover, unresolvedTaskTools, recoveryToolFailure, MAX_TASK_RECOVERY_TURNS, recoveryOperation, readOnlyTaskTool } from '../src/lib/hermes/task-recovery-policy.ts';
 import { agentLaunchContinuationMessage } from '../src/lib/hermes/agent-launch.ts';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'breadboard-task-recovery-'));
+
+test('an optional metadata lookup that reports a missing file cannot resubmit a finished reply', () => {
+  const toolName = 'terminal_execute_command';
+  const prefix = "$p=Join-Path $env:APPDATA 'lecture.info.json'; if(Test-Path -LiteralPath $p){$j=Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json; $j | Select-Object uploader,upload_date,description | Format-List}else{";
+  for (const [command, read] of [
+    [prefix+"Write-Error 'Video metadata is not on this host'}", true],
+    [prefix+"Write-Warning 'Missing metadata'}", true],
+    [prefix+"Set-Content $p 'default'}", false],
+    [prefix+"Write-Error 'File absent'}; upload-tool $p", false],
+    [prefix+"Write-Output '"+'x'.repeat(540)+"'; upload-tool $p}", false],
+    [prefix+"Write-Output '"+'x'.repeat(540)+"'}", true],
+  ]) {
+    const tool = { toolName, success:false, ...recoveryOperation(toolName, {args:{command}}), failure:{ message:'Tool failed.' } };
+    assert.equal(readOnlyTaskTool(tool), read, command);
+    const run = completedTextAnswer => taskRecoveryCheckpoint({status:'completed',tools:[tool],completedTextAnswer,turn:1});
+    assert.equal(run(true).checkpoint?.code,read ? undefined : 'task_tool_failed',command);
+    assert.equal(run(false).checkpoint?.code,'task_tool_failed');
+  }
+});
 process.env.BREADBOARD_DATA_DIR = directory;
 process.env.BREADBOARD_GOAL_HOME = path.join(directory, 'goals');
 const {default: db} = await import('../src/lib/db.ts');
@@ -102,6 +121,29 @@ test('PDF inspection is a lookup only and cannot mask unfinished work', () => {
   assert.equal(taskRecoveryCheckpoint({...input,status:'failed'}).checkpoint?.code,'runtime_interrupted');
   const tools=[...pdfLookups,{toolName:'office_export',success:false}];
   assert.equal(taskRecoveryCheckpoint({...input,completedTextAnswer:true,tools}).checkpoint?.code,'task_tool_failed');
+});
+
+test('a completed alternative cannot be sent again to obtain an unchanged grant or sealed workspace', () => {
+  for (const [toolName,failure] of [
+    ["mcp_call",{code:"mcp_connection_denied"}],
+    ["mcp_call",{message:"That connection name is unavailable. Look up its exact slug with mcp-installer / list_installed."}],
+    ["factcheck_run",{code:"factcheck_workspace_unavailable"}],
+    ["factcheck_run",{message:"The fact-check tool could not prepare this conversation's workspace."}],
+    ["chat_wait",{message:"The receiving chat needs user permission; open it to continue."}],
+  ]) {
+    const tools=[
+      {toolName,success:false,failure},
+      {toolName:"terminal_execute_command",success:false,failure:{message:"Tool failed"}},
+      {toolName:"web_extract",success:true},
+    ];
+    const decision=taskRecoveryCheckpoint({status:"completed",tools,turn:0,completedTextAnswer:true});
+    assert.deepEqual(decision,{stopped:"requires_user_or_external_change"},JSON.stringify(failure));
+    if (failure.message) assert.equal(taskFailureCanRecover({code:"task_tool_failed",message:toolName+": "+failure.message}),false);
+  }
+  for (const toolName of ["mcp_call","factcheck_run","workspace_write","chat_wait"]) {
+    const tools=[{toolName,success:false,failure:{message:"Temporary worker error 502"}},{toolName:"web_extract",success:true}];
+    assert.equal(taskRecoveryCheckpoint({status:"completed",tools,turn:0,completedTextAnswer:true}).checkpoint?.code,"task_tool_failed");
+  }
 });
 
 test('ordinary failed tasks persist recovery and retain their original request, model, attachments and permissions', () => {
@@ -364,6 +406,42 @@ test('an interrupted turn that saved nothing is not sent to inspect files, and k
   recordAuditEvent({ eventType: 'terminal.command_completed', runtimeSessionId: s.session.id, userId: 1,
     payload: { runId: s.run.id, exitCode: 0 } });
   assert.match(interruptedTurnNote(run, s.clientMessageId, s.conversation.id), /Inspect what it saved/);
+});
+
+test('a turn that only ran read-only commands is not sent to inspect saved files', async () => {
+  const { interruptedTurnNote } = await import('../src/lib/hermes/interrupted-turn.ts');
+  const { recordAuditEvent } = await import('../src/lib/hermes/runtime-store.ts');
+  const s = setup();
+  // 2026-12-16: five garden-note reads under YOLO looked like work to the retry.
+  recordAuditEvent({ eventType: 'terminal.command_completed', runtimeSessionId: s.session.id, userId: 1,
+    payload: { runId: s.run.id, category: 'approved', commandFamily: '$base', readOnly: true, exitCode: 0 } });
+  assert.match(interruptedTurnNote(getRuntimeRun(s.run.id), s.clientMessageId, s.conversation.id), /nothing on disk to inspect/);
+  recordAuditEvent({ eventType: 'terminal.command_completed', runtimeSessionId: s.session.id, userId: 1,
+    payload: { runId: s.run.id, category: 'approved', commandFamily: 'Set-Content', readOnly: false, exitCode: 0 } });
+  assert.match(interruptedTurnNote(getRuntimeRun(s.run.id), s.clientMessageId, s.conversation.id), /Inspect what it saved/);
+  // The terminal route records the flag from the executor's own classification.
+  const route = fs.readFileSync(new URL('../src/app/api/hermes/tools/terminal/route.ts', import.meta.url), 'utf8');
+  assert.match(route, /readOnly: category === "inspect" \|\| category === "git_read" \|\| readOnlyTerminalCommand\(command\)/);
+});
+
+test('a turn cut off after drafting its answer hands the draft to the retry', async () => {
+  const { interruptedTurnNote } = await import('../src/lib/hermes/interrupted-turn.ts');
+  const s = setup();
+  // 2026-12-16: a 5.6k-character answer drafted, then 25 minutes of checking, then a restart.
+  const draft = 'A nerve ending can be the place where a spike arrives or where a sensory signal starts. '.repeat(30);
+  db.prepare(`UPDATE conversation_messages SET metadata=json_set(COALESCE(metadata,'{}'), '$.progressNotes', json(?))
+    WHERE conversation_id=? AND client_message_id=? AND role='assistant'`)
+    .run(JSON.stringify(["I'll start with the endings that pass a signal on.", draft,
+      "I'll check the named endings the list missed."]), s.conversation.id, s.clientMessageId);
+  const note = interruptedTurnNote(getRuntimeRun(s.run.id), s.clientMessageId, s.conversation.id);
+  assert.match(note, /last stated plan was: "I'll check the named endings the list missed\."/);
+  assert.match(note, /already drafted this answer/);
+  assert.ok(note.includes(draft.trim().slice(0, 200)), 'the draft itself is carried');
+  // Short notes are plans, not drafts.
+  db.prepare(`UPDATE conversation_messages SET metadata=json_set(metadata, '$.progressNotes', json(?))
+    WHERE conversation_id=? AND client_message_id=? AND role='assistant'`)
+    .run(JSON.stringify(['Reading sources.', 'Checking gaps.']), s.conversation.id, s.clientMessageId);
+  assert.doesNotMatch(interruptedTurnNote(getRuntimeRun(s.run.id), s.clientMessageId, s.conversation.id), /drafted/);
 });
 
 test('a working turn whose answer gives up is continued; done, needs-user and lookup-only turns are not', async () => {

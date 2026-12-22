@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import type { ChatNotificationRecord, ChatNotificationTarget } from "../chat-notification-inbox.ts";
 import { isRuntimeRunAbandoned } from "../hermes/run-liveness.ts";
+import { botNotificationNames, DESKTOP_REQUEST_SQL } from "./origin.ts";
 import { saveRuntimeClarification, clearRuntimeClarification } from "../hermes/chat-runtime-control.ts";
 import { clarificationExpired, type ClarificationPrompt } from "../hermes/clarification.ts";
 
@@ -65,17 +66,10 @@ export function resolveQuestionNotification(database: Database.Database, runtime
 }
 
 const NOTIFIABLE_QUESTION_SQL = `
+    ${DESKTOP_REQUEST_SQL}
     AND c.temporary = 0 AND c.buzz_room_id IS NULL
     AND COALESCE(c.origin_label, '') <> 'Voice'
     AND c.surface IN ('dashboard_terminal', 'garden_chat')
-    AND NOT EXISTS (
-      SELECT 1 FROM conversation_messages m
-      WHERE m.conversation_id = c.id
-        AND m.client_message_id = json_extract(CASE WHEN json_valid(r.dispatch_json) THEN r.dispatch_json ELSE '{}' END, '$.clientMessageId')
-        AND (m.client_message_id LIKE 'telegram-%'
-          OR COALESCE(json_extract(CASE WHEN json_valid(m.metadata) THEN m.metadata ELSE '{}' END, '$.deliveryChannel'), '') IN ('telegram', 'whatsapp')
-          OR COALESCE(json_extract(CASE WHEN json_valid(m.metadata) THEN m.metadata ELSE '{}' END, '$.delegatedAgentRun'), 0) = 1)
-    )
 `;
 
 const QUESTION_SOURCE_SQL = `
@@ -107,6 +101,7 @@ export function listPendingQuestionNotifications(database: Database.Database, us
     slug: string | null; started_at: string; heartbeat_at: string | null;
     request_id: string; runtime_session_id: number; dispatch_json: string; task_prompt: string | null;
   }>;
+  const names = rows.length ? botNotificationNames(database, userId) : null;
   return rows.filter(row => !isRuntimeRunAbandoned(row)).flatMap(row => {
     let pending: Partial<ClarificationPrompt> | null | undefined;
     try { pending = JSON.parse(row.dispatch_json)?.pendingClarification; } catch { /* legacy run */ }
@@ -122,7 +117,7 @@ export function listPendingQuestionNotifications(database: Database.Database, us
       : { surface: 'dashboard_terminal', chatId: row.public_id };
     return target ? [{ id: `question_${row.id}`, kind: 'chat_question' as const,
       title: 'Answer needed' as const, type: 'success' as const, response: row.question,
-      chatTitle: row.title, taskPrompt: row.task_prompt ?? undefined, target, clarification, updatedAt: row.created_at }] : [];
+      chatTitle: names?.get(row.public_id) ?? row.title, taskPrompt: row.task_prompt ?? undefined, target, clarification, updatedAt: row.created_at }] : [];
   });
 }
 

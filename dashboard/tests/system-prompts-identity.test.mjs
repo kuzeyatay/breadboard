@@ -67,9 +67,9 @@ test('PDF OCR transports its authenticated account to every transcribed page',as
   const {readPdfAttachment}=await import('../src/lib/pdf-attachment-reader.ts');
   const document=await PDFDocument.create();document.addPage();document.addPage();
   const observed=[];
-  await readPdfAttachment(await document.save(),{userId:891,transcribe:async(_url,page,_signal,_baseURL,userId)=>{
+  await readPdfAttachment(await document.save(),{userId:891,handwriting:true,transcribe:async(_url,page,_signal,_baseURL,userId)=>{
     observed.push({page,userId});return 'This page explains electrical circuits and voltage.';
   }});
-  assert.deepEqual(observed,[{page:1,userId:891},{page:2,userId:891}]);
+  assert.deepEqual(observed.sort((a,b)=>a.page-b.page),[{page:1,userId:891},{page:2,userId:891}]);
   assert.match(BREAD_ASSISTANT_IDENTITY,/Breadboard assistant/);
 });

@@ -12,6 +12,7 @@ import {
 import { publishQuartzAfterMutation } from "./quartz-publish.ts";
 import { assertGardenMutationWritePaths, withGardenMutationLease } from "./garden-mutation-lease.ts";
 import { applyGardenRevision } from "./garden-revision.ts";
+import { backupBeforeEdit } from "./markdown-edit-history.ts";
 import { ApiError } from "./hermes/route-core.ts";
 import { teachingReviewHash } from "./teaching-plan.ts";
 import { markPageEdit } from "./quartz-document-metadata.ts";
@@ -46,6 +47,8 @@ export async function reviseGardenDocument(input: {
   patchOrReplacement: string;
   originalText?: string;
   teachingBaseHash?: string;
+  /** Confirm the originating turn still approves this exact page under the lease. */
+  beforeWrite?: (relPath: string, previous: string, revised: string) => void;
 }): Promise<CreatedGardenDocument & { content: string }> {
   const contentPath = process.env.QUARTZ_CONTENT_PATH;
   if (!contentPath) throw new Error("QUARTZ_CONTENT_PATH not configured");
@@ -74,7 +77,10 @@ export async function reviseGardenDocument(input: {
     // proposal's target. Revalidate exact passages under the lease; relocate
     // numbered hunks only when their complete source blocks are still unique.
     const baseChanged = Boolean(input.teachingBaseHash && teachingReviewHash(previous, null) !== input.teachingBaseHash);
-    const content = markPageEdit(previous, applyGardenRevision(previous, input.patchOrReplacement, input.originalText, { relocateHunks: baseChanged }), "ai");
+    const revised = applyGardenRevision(previous, input.patchOrReplacement, input.originalText, { relocateHunks: baseChanged });
+    input.beforeWrite?.(page.relPath, previous, revised);
+    const content = markPageEdit(previous, revised, "ai");
+    backupBeforeEdit(gardenDir, page.filePath, previous);
     try {
       fs.writeFileSync(page.filePath, content, "utf8");
       refreshClusterIndex(contentPath, input.clusterSlug, { migrateSources: false });

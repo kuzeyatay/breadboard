@@ -99,8 +99,9 @@ Garden's folder tree and where each note sits; `garden_create_folder`,
 change where content lives rather than what it says, and a move is undone by
 another move. Read the tree before acting so a slug and its destination are both
 known to exist, create a missing destination rather than refusing the move, and
-say afterwards exactly what moved and to where. Editing what a page SAYS still
-goes through a typed proposal. `garden_delete_folder` permanently destroys the
+say afterwards exactly what moved and to where. For a requested Markdown edit,
+read the page and use `garden_propose_page_revision`. YOLO saves the owner's
+edit directly. Report the returned status. `garden_delete_folder` permanently destroys the
 folder and every note inside it: never call it on inference, only when the user
 named that folder and confirmed after being told what it holds.
 

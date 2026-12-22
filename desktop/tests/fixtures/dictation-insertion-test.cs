@@ -72,7 +72,21 @@ internal static class InsertionTest
                     form.Invoke((Action)delegate {
                         if (first.Text != "before café 世界" || other.Text != "untouched" || sends != 1) throw new Exception("Duplicate/stale focus changed the field");
                     });
-                    Console.WriteLine("Native Unicode, selection replacement, Enter-once and focus rejection passed."); result = 0;
+                    string words = "café 世界 " + new string('a', 8192);
+                    form.Invoke((Action)delegate {
+                        if (!(bool)helper.GetMethod("CanReplaceSelection", BindingFlags.Static | BindingFlags.NonPublic)
+                            .Invoke(null, new object[] { first.Handle })) throw new Exception("Test control was not identified as a Windows Edit");
+                        first.Text = "first MIDDLE last"; first.Select(6, 6);
+                        capture(3, element);
+                    });
+                    insert.Invoke(null, new object[] { 3, words, false });
+                    form.Invoke((Action)delegate {
+                        if (first.Text != "first " + words + " last" || sends != 1 || !first.CanUndo)
+                            throw new Exception("Dictated text must replace only the selection in one undoable edit");
+                        first.Undo();
+                        if (first.Text != "first MIDDLE last") throw new Exception("Undo did not restore the selection");
+                    });
+                    Console.WriteLine("Native Unicode, one-edit replacement, undo, Enter-once and focus rejection passed."); result = 0;
                 }
                 catch (Exception error) {
                     Console.Error.WriteLine(error);

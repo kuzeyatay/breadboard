@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, contentTracing, screen, powerMonitor } from "electron";
+import { measureGlassStages } from "./stages.mjs";
 import { alignGlassScene, glassPairPlan, glassTrialSettings, readGlassTrace, compareTrials } from "./timing.mjs";
 const scratch = process.argv[2];
 const config = JSON.parse(fs.readFileSync(path.join(scratch, "config.json"), "utf8"));
@@ -13,7 +14,7 @@ app.on("window-all-closed", () => {});
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const timeout = setTimeout(() => app.exit(2), 120000 + config.pairs * 4 * (config.durationMs + 30000 + 2000 * config.cycles));
 
-function install({ theme, pauseHidden, noDepth, depthTrial }) {
+function install({ theme, pauseHidden, noDepth, depthTrial, controlPainter }) {
   document.documentElement.dataset.theme = theme;
   localStorage.clear();
   // Keep the control independent of the product default after rollout.
@@ -55,7 +56,7 @@ function install({ theme, pauseHidden, noDepth, depthTrial }) {
     },
   };
   const script = document.createElement("script");
-  script.src = "fixture.js";
+  script.src = controlPainter ? "control.js" : "fixture.js";
   document.body.append(script);
 }
 
@@ -72,7 +73,19 @@ async function prepare() {
   const ctx = glass.getContext("2d");
   const upload = WebGL2RenderingContext.prototype.texSubImage2D;
   const copy = ctx.drawImage.bind(ctx);
-  const counters = { uploads: 0, draws: 0, scans: 0 };
+  const counters = { uploads: 0, draws: 0, scans: 0, wallpaperFrames: 0, sampledRevisions: 0 };
+  // Count completed submissions to the display canvas independently of
+  // the lens upload path. The smaller lighting pass targets a framebuffer.
+  let onscreen = true, lastSampled = -1;
+  const bind = gl.bindFramebuffer.bind(gl), draw = gl.drawArrays.bind(gl);
+  gl.bindFramebuffer = (target, buffer) => {
+    bind(target, buffer);
+    if (target === gl.FRAMEBUFFER || target === gl.DRAW_FRAMEBUFFER) onscreen = buffer === null;
+  };
+  gl.drawArrays = (mode, first, count) => {
+    draw(mode, first, count);
+    if (onscreen) counters.wallpaperFrames++;
+  };
   const getAnimations = document.getAnimations.bind(document);
   let tracing = false;
   // Count whole-scene work independently of the lens under the pointer.
@@ -94,18 +107,23 @@ async function prepare() {
     const result = upload.call(this, ...args);
     if (args.at(-1) === wallpaper) {
       counters.uploads++;
+      if (lastSampled !== counters.wallpaperFrames) {
+        lastSampled = counters.wallpaperFrames;
+        counters.sampledRevisions++;
+      }
       if (tracing) performance.mark("breadboard:wallpaper");
     }
     return result;
   };
   window.testMotion = (ms, trace) => new Promise(resolve => {
-    let count = 0, start, sceneStartMs, initialCopies;
+    let count = 0, start, sceneStartMs, initialCopies, initial;
     const rect = glass.getBoundingClientRect();
     const step = now => {
       if (!count) {
         start = now;
         sceneStartMs = Date.now();
         initialCopies = cardCopies;
+        initial = { ...counters };
         tracing = trace;
         if (trace) performance.mark("breadboard:start");
       }
@@ -114,6 +132,8 @@ async function prepare() {
         if (trace) performance.mark("breadboard:end");
         tracing = false;
         resolve({ frames: count, ms: elapsed, fps: 1000 * count / elapsed,
+          wallpaperFrames: counters.wallpaperFrames - initial.wallpaperFrames,
+          sampledRevisions: counters.sampledRevisions - initial.sampledRevisions,
           sceneStartMs, cardCopies: cardCopies - initialCopies });
         return;
       }
@@ -223,20 +243,27 @@ async function exerciseRestore(win, page, count) {
 }
 
 // Device policies can change compositor tile formats independently of
-// WebGL dimensions. Check an opaque 8-bit ramp in this synthetic page,
-// after the timing and memory samples. Keep only the channel statistics.
+// WebGL dimensions. A canvas can preserve 8-bit colors while ordinary CSS
+// tiles are dithered. Check both after the timing and memory samples.
 async function checkColorRamp(page) {
   const rect = await page.executeJavaScript(`(async () => {
+    const root = document.createElement("div");
+    root.id = "qa-color-ramp";
+    root.style.cssText = "position:fixed;left:8px;top:8px;width:256px;height:256px;z-index:2147483647;pointer-events:none";
     const canvas = document.createElement("canvas");
-    canvas.id = "qa-color-ramp";
     canvas.width = canvas.height = 256;
-    canvas.style.cssText = "position:fixed;left:8px;top:8px;width:256px;height:256px;z-index:2147483647;pointer-events:none";
+    canvas.style.cssText = "display:block;width:256px;height:256px";
+    root.appendChild(canvas);
     const ctx = canvas.getContext("2d", { alpha: false });
     for (let i = 0; i < 256; i++) {
+      const x = i % 16 * 16, y = Math.floor(i / 16) * 16;
       ctx.fillStyle = "rgb(" + [i, 255 - i, (i * 73) % 256].join(",") + ")";
-      ctx.fillRect(i % 16 * 16, Math.floor(i / 16) * 16, 16, 16);
+      ctx.fillRect(x, y, 16, 16);
+      const tile = document.createElement("div");
+      tile.style.cssText = "position:absolute;width:16px;height:8px;left:" + x + "px;top:" + (y + 8) + "px;background:" + ctx.fillStyle;
+      root.appendChild(tile);
     }
-    document.body.appendChild(canvas);
+    document.body.appendChild(root);
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     return { x: 8, y: 8, width: 256, height: 256 };
   })()`);
@@ -249,17 +276,23 @@ async function checkColorRamp(page) {
     const width = Math.sqrt(pixels.length / 4), height = width;
     if (size.width !== size.height || width < 256 || !Number.isInteger(width)) throw Error("Incomplete color ramp");
     const channels = [new Set(), new Set(), new Set()];
-    let maxError = 0;
+    let maxError = 0, cssMaxError = 0;
     for (let i = 0; i < 256; i++) {
       const x = Math.floor((i % 16 + 0.5) * width / 16);
-      const y = Math.floor((Math.floor(i / 16) + 0.5) * height / 16);
+      const y = Math.floor((Math.floor(i / 16) + 0.25) * height / 16);
+      const cssY = Math.floor((Math.floor(i / 16) + 0.75) * height / 16);
       [i, 255 - i, (i * 73) % 256].forEach((value, c) => {
         const actual = pixels[(y * width + x) * 4 + 2 - c];
         channels[c].add(actual);
         maxError = Math.max(maxError, Math.abs(value - actual));
+        // Check adjacent pixels as well as the center of the dither pattern.
+        for (let dx = -1; dx <= 1; dx++) {
+          const css = pixels[(cssY * width + x + dx) * 4 + 2 - c];
+          cssMaxError = Math.max(cssMaxError, Math.abs(value - css));
+        }
       });
     }
-    return { maxError, distinct: channels.map(s => s.size) };
+    return { maxError, cssMaxError, distinct: channels.map(s => s.size) };
   } finally {
     await page.executeJavaScript("document.getElementById('qa-color-ramp')?.remove()");
   }
@@ -303,7 +336,24 @@ async function trial(theme, candidate, sceneEpochMs, hz, warmup = false) {
     }
     if (!adapter) throw Error("WebGL2 glass unavailable " + errors.join(" "));
     if (screen.getDisplayMatching(win.getBounds()).displayFrequency !== hz) throw Error("Display refresh changed");
-    const noTrace = await page.executeJavaScript("window.testMotion(1200,false)");
+    function cpu() {
+      const metrics = app.getAppMetrics();
+      return Object.fromEntries(["renderer", "gpu"].map(role => {
+        const row = metrics.find(p => role === "renderer" ? p.pid === page.getOSProcessId() : p.type === "GPU");
+        return [role, { pid: row?.pid, seconds: row?.cpu.cumulativeCPUUsage }];
+      }));
+    }
+    const beforeCpu = cpu();
+    const noTrace = await page.executeJavaScript(`window.testMotion(${config.painterTrial ? config.durationMs : 1200},false)`);
+    const afterCpu = cpu();
+    for (const role of ["renderer", "gpu"]) {
+      const start = beforeCpu[role], end = afterCpu[role];
+      if (!start.pid || start.pid !== end.pid || !(end.seconds >= start.seconds)) {
+        if (config.painterTrial) throw Error("Missing CPU accounting for " + role);
+        continue;
+      }
+      noTrace[role + "CpuMs"] = (end.seconds - start.seconds) * 1000;
+    }
     await contentTracing.startRecording({ included_categories: ["benchmark", "blink.user_timing"] });
     const withTrace = await page.executeJavaScript(`window.testMotion(${config.durationMs},true)`);
     await wait(120);
@@ -338,6 +388,7 @@ async function trial(theme, candidate, sceneEpochMs, hz, warmup = false) {
     await wait(2200);
     const after = await page.executeJavaScript("window.glassCounts()");
     const windowHidden = { hidden: before.hidden && after.hidden, scans: after.scans - before.scans,
+      wallpaperFrames: after.wallpaperFrames - before.wallpaperFrames, sampledRevisions: after.sampledRevisions - before.sampledRevisions,
       draws: after.draws - before.draws, uploads: after.uploads - before.uploads };
     if (!windowHidden.hidden || (config.unified && !win.isMinimized())) throw Error("Document remained visible in background");
     if (config.unified) win.restore();
@@ -347,9 +398,11 @@ async function trial(theme, candidate, sceneEpochMs, hz, warmup = false) {
     if (resumed.hidden || resumed.draws <= after.draws || resumed.uploads <= after.uploads) throw Error("No live glass after showing window");
     const cycles = !warmup && config.cycles ? await exerciseRestore(win, page, config.cycles) : undefined;
     const ramp = config.lowEndTrial ? await checkColorRamp(page) : undefined;
+    const stages = !warmup && config.stages
+      ? await page.executeJavaScript(`(${measureGlassStages})(${Math.min(4000, config.durationMs)})`) : undefined;
     if (errors.length) throw Error(errors.join(" "));
     const features = config.lowEndTrial && app.getGPUFeatureStatus();
-    return { sceneEpochMs, adapter, noTrace, withTrace, motion, visibleMemory, hidden, stressAndRevealCpuMs, windowHidden, cycles,
+    return { sceneEpochMs, adapter, noTrace, withTrace, motion, visibleMemory, hidden, stressAndRevealCpuMs, windowHidden, cycles, stages,
       ...(features ? { ramp, lowEnd: app.commandLine.hasSwitch("enable-low-end-device-mode"),
         rendererLimit: app.commandLine.getSwitchValue("renderer-process-limit"),
         perSite: app.commandLine.hasSwitch("process-per-site"),

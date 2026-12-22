@@ -58,6 +58,7 @@ process.env.BREADBOARD_VIEW_UNASKED_CHECK = "both";
 // What the second, independent reader says about a view nobody asked for.
 let readerAnswer = "USEFUL: HELPFUL\nThe reader can change the amount.";
 let failNextWith502 = null;
+let pauseRequest;
 const calls = [];
 const routeInputs = [];
 const viewInputs = [];
@@ -72,6 +73,7 @@ const server = http.createServer((request, response) => {
     // One gateway hiccup, when a test asks for it: the call is answered 502 once.
     if (failNextWith502 === kind) { failNextWith502 = null; response.writeHead(502); response.end("bad gateway"); return; }
     calls.push(kind);
+    if (pauseRequest?.(kind, response)) return;
     if (kind === "route") routeInputs.push(payload.messages?.[1]?.content ?? "");
     if (kind === "view") viewInputs.push(payload.messages?.[1]?.content ?? "");
     const routed = typeof routeAnswer === "function" ? routeAnswer(payload.messages?.[1]?.content ?? "") : routeAnswer;
@@ -203,12 +205,179 @@ test("the main agent learns a gadget is coming, and a retry inherits it instead 
   assert.equal(db.prepare("SELECT COUNT(*) n FROM hermes_artifacts WHERE kind = 'gadget'").get().n, gadgetsBefore);
 });
 
+// 2026-12-16: a retry of "list every nerve ending", whose failed try had no
+// companion, walked back past it and showed the previous question's widget.
+test("a retry never inherits the companion of an earlier question", async () => {
+  routeAnswer = "GADGET";
+  const t = turn("make me a sleep and screen-time habit tracker");
+  await until(() => progress(t)?.status === "ready", "first question's gadget ready");
+  store.completeAssistantMessage({ conversationId: t.conversation.id, clientMessageId: t.clientMessageId, content: "Here is a tracker.", metadata: { toolCalls: [] } });
+
+  // The next question gets no companion, its answer fails, and a retry follows.
+  const nextId = `${t.clientMessageId}-next`;
+  store.reserveConversationTurn({ conversation: t.conversation, clientMessageId: nextId, surface: "dashboard_terminal", content: "thanks!" });
+  await until(() => answers.interactiveProgress(t.conversation.id, nextId)?.status === "none", "next question skipped");
+  store.completeAssistantMessage({ conversationId: t.conversation.id, clientMessageId: nextId, content: "Connection error.", metadata: { toolCalls: [] } });
+  const retryId = `recovery:${nextId}`;
+  store.reserveConversationTurn({
+    conversation: t.conversation, clientMessageId: retryId, surface: "dashboard_terminal",
+    content: "thanks!", metadata: { internalAgentContinuation: true },
+  });
+  const retried = await until(() => answers.interactiveProgress(t.conversation.id, retryId), "retry decided");
+  assert.notEqual(retried.status, "ready", "the earlier question's gadget is not shown under the retry");
+  assert.equal(retried.reason, "continuation");
+});
+
 test("small talk is skipped at once without a model call", async () => {
   routeAnswer = VIEW;
   const before = calls.length;
   const t = turn("thanks!");
   await until(() => progress(t)?.status === "none", "skip recorded");
   assert.equal(calls.length, before);
+});
+
+test("Stop cancels a pending companion request without a retry or publication", async () => {
+  for (const waiting of ["route", "gadget"]) {
+    const before = calls.length;
+    const count = () => db.prepare("SELECT COUNT(*) n FROM hermes_artifacts WHERE kind = 'gadget'").get().n;
+    const initial = count();
+    let open;
+    pauseRequest = (kind, response) => {
+      if (kind !== waiting) return false;
+      open = response;
+      return true;
+    };
+    try {
+      routeAnswer = "GADGET";
+      const t = turn("Make me a tracker to log my walks.");
+      await until(() => open, "request in progress");
+      store.failAssistantMessage({
+        conversationId: t.conversation.id, clientMessageId: t.clientMessageId,
+        status: "aborted", error: "cancelled_by_user",
+      });
+      await until(() => open.destroyed && progress(t)?.status === "none", "stop background request", 3000);
+      assert.deepEqual(calls.slice(before), waiting === "route" ? ["route"] : ["route", "gadget"]);
+      assert.equal(count(), initial);
+      assert.equal(metadata(t.assistantId).interactiveAnswer?.reason,"answer_failed");
+    } finally {
+      pauseRequest = undefined;
+      open?.destroy();
+    }
+  }
+});
+
+test("failed or stopped answers release waiting companions without tying up later questions", async () => {
+  const before = calls.length;
+  for (let i = 0; i < 10; i++) {
+    const t = turn("Plot y=2*x.");
+    await until(() => progress(t)?.status === "waiting", "pending graph");
+    store.failAssistantMessage({
+      conversationId: t.conversation.id, clientMessageId: t.clientMessageId,
+      status: i % 2 ? "failed" : "aborted", error: i % 2 ? "provider_error" : "cancelled_by_user",
+    });
+    await until(() => progress(t)?.status === "none", "release after a failed answer", 1500);
+    assert.equal(progress(t).reason, "answer_failed");
+    assert.equal(metadata(t.assistantId).interactiveAnswer?.status, "none");
+  }
+  assert.equal(calls.length, before);
+});
+
+test("a stop can beat the reservation import and a late callback cannot restart that turn", async () => {
+  const before = calls.length;
+  const t = turn("Please show me an interactive model of how a crane works.");
+  const key = { conversationId: t.conversation.id, clientMessageId: t.clientMessageId };
+  store.failAssistantMessage({ ...key, status: "aborted", error: "cancelled_by_user" });
+  answers.beginInteractiveAnswer(key);
+  await until(() => progress(t)?.status === "none", "early stop");
+  assert.equal(progress(t).reason, "answer_failed");
+  await answers.scheduleInteractiveAnswer(key);
+  assert.equal(calls.length, before);
+});
+
+test("a reading plan mentioning a simulation makes zero companion calls, including at final save", async () => {
+  routeAnswer = VIEW;
+  const before = calls.length;
+  const t = turn("Which book should I read first? Explain which chapters to skip. Suggest one first simulation I can try.");
+  await until(() => progress(t)?.status === "none", "plan skipped");
+  assert.equal(progress(t).reason, "plan");
+  store.completeAssistantMessage({
+    conversationId: t.conversation.id, clientMessageId: t.clientMessageId,
+    content: "Read Chapter 2 before Chapter 3. ".repeat(8), metadata: { toolCalls: [] },
+  });
+  await answers.scheduleInteractiveAnswer({ conversationId: t.conversation.id, clientMessageId: t.clientMessageId });
+  assert.equal(calls.length, before);
+  assert.equal(metadata(t.assistantId).interactiveAnswer.status, "none");
+  assert.equal(metadata(t.assistantId).uiResources, undefined);
+});
+
+test("a requested function drawn in the answer uses no extra model call", async () => {
+  routeAnswer = VIEW;
+  const before = calls.length;
+  const t = turn("Draw a graph of y = 3x + 1.");
+  await until(() => progress(t)?.status === "waiting", "graph waits for the main answer");
+  assert.equal(await answers.companionKindForTurn(t.conversation.id, t.clientMessageId, 100), null);
+  assert.equal(calls.length, before);
+  store.completeAssistantMessage({
+    conversationId: t.conversation.id, clientMessageId: t.clientMessageId,
+    content: 'At x=1, y=4.\n\n```bb-plot\n{"x":["x",0,2],"y":"y","f":"3*x+1","at":1}\n```',
+    metadata: { toolCalls: [] },
+  });
+  await answers.scheduleInteractiveAnswer({ conversationId: t.conversation.id, clientMessageId: t.clientMessageId });
+  assert.equal(progress(t).reason, "inline_plot");
+  assert.equal(calls.length, before);
+  assert.equal(metadata(t.assistantId).uiResources, undefined);
+});
+
+test("a missing or rejected plot still gets one chance to show the requested graph", async () => {
+  routeAnswer = VIEW;
+  for (const answer of ['At x=4, y=8.', '```bb-plot\n{"x":["x",0,4],"y":"y","f":"bad()"}\n```']) {
+    const before = routeInputs.length;
+    const t = turn("Plot y=2*x.");
+    await until(() => progress(t)?.status === "waiting", "wait before fallback");
+    assert.equal(routeInputs.length, before);
+    store.completeAssistantMessage({
+      conversationId: t.conversation.id, clientMessageId: t.clientMessageId,
+      content: answer, metadata: { toolCalls: [] },
+    });
+    await until(() => progress(t)?.status === "ready", "fallback view");
+    assert.equal(progress(t).kind, "view");
+    assert.equal(routeInputs.length, before + 1);
+    assert.ok(routeInputs.at(-1).includes(answer));
+  }
+});
+
+test("a teaching question waits for the actual explanation before requesting an illustration", async () => {
+  routeAnswer = "NONE";
+  const before = calls.length;
+  const t = turn("Why is the inside of a bend shorter than the outside?");
+  await until(() => progress(t)?.status === "waiting", "no early router");
+  assert.equal(calls.length, before);
+  assert.equal(await answers.companionKindForTurn(t.conversation.id, t.clientMessageId, 100), null);
+  const content = "Imagine two runners rounding the same bend on neighbouring lanes. Both turn through half a circle. The outer runner traces a circle with a larger radius, so they have to cover more ground.";
+  store.completeAssistantMessage({
+    conversationId: t.conversation.id, clientMessageId: t.clientMessageId,
+    content, metadata: { toolCalls: [] },
+  });
+  await until(() => progress(t)?.status === "none", "no companion");
+  assert.deepEqual(calls.slice(before), ["route"]);
+  assert.ok(routeInputs.at(-1).includes(content));
+});
+
+test("a speculative route yields to a curve the answer already draws", async () => {
+  routeAnswer = VIEW;
+  const count = () => calls.filter(c => c === "view").length;
+  const before = count();
+  const t = turn("How does the total cost change with each use of this machine?");
+  await until(() => progress(t)?.status === "waiting", "route before content");
+  store.completeAssistantMessage({
+    conversationId: t.conversation.id, clientMessageId: t.clientMessageId,
+    content: "Each use adds two. ".repeat(12) + '\n\n```bb-plot\n{"x":["Uses",0,8],"y":"Cost","f":"2*x"}\n```',
+    metadata: { toolCalls: [] },
+  });
+  await until(() => progress(t)?.status === "none", "already drawn");
+  assert.equal(progress(t).reason, "inline_plot");
+  assert.equal(count(), before);
+  assert.equal(metadata(t.assistantId).uiResources, undefined);
 });
 
 test("a vague question gets a second look once the answer shows it is visual", async () => {

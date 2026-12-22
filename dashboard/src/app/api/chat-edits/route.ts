@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db.ts";
 import { requireUserId, RouteError } from "@/lib/server-auth.ts";
-import { ConversationStoreError, getConversationForLegacyChatSession, getConversationForUser } from "@/lib/conversations/store.ts";
-import { chatEditUndoRows, chatFilePatch, listChatFileChanges } from "@/lib/agent-edits/chat-edit-store.ts";
+import { ConversationStoreError, getConversationForLegacyChatSession, getConversationForUser, getConversationMessageByClientId, presentConversationMessage } from "@/lib/conversations/store.ts";
+import { parseExternalAgentRun } from "@/lib/conversations/external-agent-runs.ts";
+import { chatEditUndoRows, chatFilePatch, listChatFileChanges, summarizeChatFileChanges } from "@/lib/agent-edits/chat-edit-store.ts";
 import { chatEditUndoTarget, undoChatFileChanges } from "@/lib/agent-edits/chat-edit-undo.ts";
 import { listRuntimeSessionsForConversation } from "@/lib/hermes/runtime-store.ts";
 import { directoryForWorkspaceKey } from "@/lib/hermes/workspace.ts";
@@ -40,11 +41,32 @@ function failure(error: unknown, fallback: string) {
   return NextResponse.json({ error: fallback }, { ...options, status: 500 });
 }
 
+async function liveCodeChanges(userId: number, conversationId: number, clientMessageId: string) {
+  const message = getConversationMessageByClientId(conversationId, clientMessageId, "assistant");
+  if (!message) return null;
+  const { metadata } = presentConversationMessage(message);
+  const run = parseExternalAgentRun(metadata.externalAgentRun);
+  if (run ? metadata.externalAgentOutcome !== "running" : message.status !== "pending") return null;
+
+  if (run?.kind === "codex" || run?.kind === "opencode" || run?.kind === "ruflo") {
+    const { readOuterAgentRunView } = await import("@/lib/runtime-v2/outer-agent-run.ts");
+    const view = await readOuterAgentRunView(run.kind, userId, run.runId);
+    if (view.terminal) return null;
+    return view.events.findLast(event => event.payload.liveCodeChanges)?.payload.liveCodeChanges ?? null;
+  }
+  return summarizeChatFileChanges(db, message.id);
+}
+
 export async function GET(request: Request) {
   try {
     const user = await requireUserId();
     const conversation = conversationFor(request, user);
     const params = new URL(request.url).searchParams;
+    const live = params.get("live");
+    if (live !== null) {
+      const summary = await liveCodeChanges(user, conversation.id, live);
+      return NextResponse.json({ summary }, options);
+    }
     if (!params.has("edit")) {
       const roots = rootsFor(conversation.id, user);
       return NextResponse.json({ files: listChatFileChanges(db, conversation.id, key => !!chatEditUndoTarget(roots, key)) }, options);

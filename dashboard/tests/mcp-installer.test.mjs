@@ -46,6 +46,16 @@ new Function("module", "exports", "require", bundle.outputFiles[0].text)(module,
 const { callMcpInstaller } = module.exports;
 
 beforeEach(() => { state.saved = []; state.disabled = []; state.status = "connected"; });
+
+test("the setup guide is returned alongside the installer schemas on discovery", async () => {
+  const { data } = await callMcpInstaller({userId:1, tool:"__breadboard_list_tools", args:{}});
+  assert.ok(data.tools.some(t => t.name === "install"));
+  assert.ok(data.tools.some(t => t.name === "author"));
+  assert.match(data.guide, /updateFrom/);
+  assert.match(data.guide, /uvx/);
+  assert.match(data.guide, /approval prompt/);
+  assert.equal(state.saved.length, 0);
+});
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 
 test("install asks for approval with the exact command before running anything", async () => {

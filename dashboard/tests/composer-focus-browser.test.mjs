@@ -44,8 +44,7 @@ test('the visible composer padding focuses the draft without stealing control or
         const menuSearch=null, setMenuSearch=()=>{}, closeMenuSearch=()=>{}, addMenuRef=useRef(null);
         const setSlashQuery=()=>{}, setShowSlashCommands=()=>{}, setShowCommandHub=()=>{}, slashQueryAt=()=>null;
         const onKeyDown=undefined, walkMessageHistory=()=>false, queueHeld=false;
-        const uploadQueued=null, uploadQueuedRef=useRef(null), cancelUploadSend=()=>{};
-        const isAddingDocuments=false, queueDisabled=false, holdForUploads=()=>false;
+        const isAddingDocuments=false, waitingForFiles=false, presentUploadTurn=()=>false;
         const promptSuggestion={text:null,dismiss:()=>{},handleKeyDown:()=>false};
         const sentenceCompletion=useSentenceCompletion({conversationKey:'focus-test',value,enabled:false,onChange});
         const canSubmit=false, isSending=false, disabled=false, submitMessage=()=>{};

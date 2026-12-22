@@ -6,13 +6,15 @@ const net = require('node:net');
 const cp = require('node:child_process');
 const { createInterface } = require('node:readline');
 const WebSocket = require('ws');
-const { app, session, screen } = require('electron');
+const { app, session, screen, ipcMain } = require('electron');
 const { build } = require('../../../dashboard/node_modules/esbuild');
 const { hardenSession } = require('../../dist/main/security');
 const directory = process.argv.at(-1);
 const root = path.resolve(__dirname, '../../..');
 const physical = process.env.BREADBOARD_DICTATION_PHYSICAL === '1';
-assert.ok(process.env.BREADBOARD_DICTATION_CDP, 'verification requires the configured Breadboard speech provider');
+const isolated = process.env.BREADBOARD_DICTATION_ISOLATED;
+assert.ok(isolated || process.env.BREADBOARD_DICTATION_CDP, 'verification requires the configured Breadboard speech provider');
+if (isolated) assert.equal(physical, false);
 app.setPath('userData', path.join(directory, 'profile'));
 if (!physical) {
   app.commandLine.appendSwitch('use-fake-device-for-media-stream');
@@ -25,7 +27,7 @@ async function until(predicate, label, timeout = 20000) {
   while (Date.now() < end) { if (await predicate()) return; await sleep(50); }
   throw new Error('Timed out: ' + label);
 }
-let controller, server, pipe, dashboardSocket;
+let controller, server, pipe, dashboardSocket, fixture;
 app.whenReady().then(async () => {
   const dashboard = path.join(root, 'dashboard');
   const globals = fs.readFileSync(path.join(dashboard, 'src/app/globals.css'), 'utf8');
@@ -35,12 +37,36 @@ app.whenReady().then(async () => {
     import React from 'react'; import {createRoot} from 'react-dom/client';
     import Page from './src/app/dictation/page';
     window.streams=[]; const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    navigator.mediaDevices.getUserMedia=async constraints=>{const s=await original(constraints);window.streams.push(s);return s;};
+    let active;
+    const stage = message => window.breadboardDictation.report({ type: 'diagnostic', id: active, message });
+    if (${isolated === 'chatgpt'}) {
+      const codecs=RTCRtpSender.getCapabilities.bind(RTCRtpSender);
+      RTCRtpSender.getCapabilities=kind=>{
+        const before=performance.now();
+        const capabilities=codecs(kind);
+        if(kind==='audio')window.codecMs??=Math.round(performance.now()-before);
+        return capabilities;
+      };
+      const Peer=window.RTCPeerConnection;
+      window.RTCPeerConnection=class extends Peer {
+        constructor(...args){stage('peer-opening');super(...args);stage('peer-created');}
+      };
+    }
+    window.breadboardDictation.onCommand(notice => {
+      if (notice.type === 'start') { active = notice.id; stage('renderer-start'); }
+    });
+    navigator.mediaDevices.getUserMedia=async constraints=>{
+      stage('microphone-requested');
+      const s=await original(constraints);window.streams.push(s);return s;
+    };
     createRoot(document.getElementById('root')).render(<Page/>);
   ` }, tsconfig: path.join(dashboard, 'tsconfig.json'), bundle: true, write: false, platform: 'browser', format: 'iife',
-    define: { 'process.env.NODE_ENV': '"test"' } });
+    define: { 'process.env.NODE_ENV': isolated ? '"production"' : '"test"' } });
   let forward;
-  {
+  if (isolated) {
+    fixture = await require('./isolated-dictation.cjs').create({ root, directory, isolated });
+    forward = fixture.forward;
+  } else {
     const targets = await (await fetch(process.env.BREADBOARD_DICTATION_CDP + '/json/list')).json();
     const target = targets.find(t => /^http:\/\/127\.0\.0\.1:\d+\/notification-overlay$/.test(t.url));
     assert.ok(target, 'existing authenticated Breadboard renderer');
@@ -69,6 +95,7 @@ app.whenReady().then(async () => {
       if (req.url === '/bundle.js') { res.setHeader('content-type', 'application/javascript'); res.end(bundle.outputFiles[0].text); return; }
       if (req.url === '/style.css') { res.setHeader('content-type', 'text/css'); res.end(css); return; }
       if (req.url.startsWith('/api/speech/')) {
+        if (fixture && !fixture.authorized(req)) { res.writeHead(403); res.end(); return; }
         if (req.url === '/api/speech/transcribe') uploadCount++;
         if (req.url === '/api/speech/subscription' && req.method === 'POST') connections++;
         const result = await forward(req); res.statusCode = result.status;
@@ -81,6 +108,7 @@ app.whenReady().then(async () => {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
   const allowed = { origins: new Set([origin]) }; hardenSession(session.defaultSession, allowed);
+  fixture?.attach(session.defaultSession, origin);
   const pipeName = 'breadboard-dictation-test-' + process.pid;
   const spawn = cp.spawn;
   cp.spawn = (executable, args, options) => /windows-dictation\.exe$/i.test(executable)
@@ -88,6 +116,7 @@ app.whenReady().then(async () => {
     : spawn(executable, args, options);
   const { SystemDictation } = require('../../dist/main/system-dictation');
   controller = new SystemDictation({ dashboardUrl: () => origin, allowed, log: line => console.log(line) });
+  if (fixture) fixture.observe(controller, ipcMain);
   const events = [], receive = controller.receive.bind(controller);
   controller.receive = notice => { events.push(notice); receive(notice); };
   const commits = [], write = controller.write.bind(controller);
@@ -125,6 +154,14 @@ app.whenReady().then(async () => {
   const window = controller.window;
   const status = () => window.webContents.executeJavaScript('document.querySelector("main").getAttribute("aria-label")');
   assert.equal(await window.webContents.executeJavaScript('window.streams.length'), 0);
+  if (fixture) {
+    const receipt = await fixture.verify({ window, command, events, commits, until, sleep, error: () => speechError });
+    controller.stop(); pipe.destroy(); server.close();
+    await fixture.close();
+    fs.writeFileSync(path.join(directory, 'passed.json'), JSON.stringify(receipt, null, 2));
+    app.exit(0);
+    return;
+  }
   await command('focus');
   if (physical) {
     console.log('READY_FOR_PHYSICAL_TEST');
@@ -183,7 +220,7 @@ app.whenReady().then(async () => {
     pipeline: 'native chord → Electron IPC → shared dictation provider → native SendInput → Enter' }, null, 2));
   console.log('LIVE_PIPELINE_PASSED', JSON.stringify(result));
   controller.stop(); pipe.destroy(); dashboardSocket?.close(); server.close(); app.exit(0);
-}).catch(error => {
+}).catch(async error => {
   console.error(error);
-  controller?.stop(); pipe?.destroy(); dashboardSocket?.close(); server?.close(); app.exit(1);
+  controller?.stop(); pipe?.destroy(); dashboardSocket?.close(); server?.close(); await fixture?.close(); app.exit(1);
 });

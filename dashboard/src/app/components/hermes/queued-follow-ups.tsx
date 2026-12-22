@@ -142,6 +142,7 @@ export function useQueuedFollowUps({
     /** `steer`: steer the working answer with it at once, as if Steer were pressed. */
     options?: { steer?: boolean },
   ) => void;
+  steerNext: () => void;
   headerContent: ReactNode | undefined;
   pendingSteers: readonly CourseCorrectionBoundary[];
 } {
@@ -446,6 +447,13 @@ export function useQueuedFollowUps({
     setQueuedFollowUps((current) => current.map((candidate) =>
       candidate.id === item.id ? { ...candidate, steerRequestId } : candidate));
     setRequestedSteerIds((current) => [...current, item.id]);
+  }
+
+  function steerNext() {
+    // Applying a waiting row again would withdraw it. Skip it even when
+    // an external run keeps that row visible in the queue.
+    const next = visibleQueued.find(item => !item.steerRequestId && !requestedSteerIds.includes(item.id));
+    if (next) applyQueuedSteer(next);
   }
 
   function editQueuedFollowUp(item: QueuedFollowUp) {
@@ -769,5 +777,5 @@ export function useQueuedFollowUps({
       </>
     ) : undefined;
 
-  return { queueFollowUp, headerContent, pendingSteers };
+  return { queueFollowUp, steerNext, headerContent, pendingSteers };
 }

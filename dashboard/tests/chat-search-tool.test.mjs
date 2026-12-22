@@ -167,7 +167,7 @@ test("the chat search tool excludes its current prompt and renders safe app rout
   assert.match(route, /requestedReferenceIds\.length === 0 && results\.length > 0/);
   assert.match(route, /uiResources: uiResource \? \[uiResource\] : \[\]/);
   assert.match(renderer, /case "chat-search-results"/);
-  assert.match(widget, /\/dashboard\?terminalChat=/);
+  assert.match(widget, /\/terminal\?terminalChat=/);
   assert.match(widget, /\/gardens\/\$\{encodeURIComponent\(gardenSlug\)\}\?chat=/);
   assert.doesNotMatch(widget, /dangerouslySetInnerHTML|eval\(|new Function/);
 });

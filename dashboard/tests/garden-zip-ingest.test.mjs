@@ -297,12 +297,14 @@ test("adding OCR to the same ZIP updates its one source without repeating existi
   });
   const first = await ingest();
   assert.match(first.screenshotWarning, /scan\.png.*OCR/);
+  assert.equal(sources()[0].extractionWarning, "Uploaded without OCR or visual figure extraction.");
   const create = async () => ({ choices: [{ message: { content: "Handwritten solution" } }] });
   const next = await ingest({ isHandwriting: true, client: { chat: { completions: { create } } } });
   assert.notEqual(next.duplicate, true);
   assert.equal(next.sourceRelPath, first.sourceRelPath);
   const notes = sources();
   assert.equal(notes.length, 1);
+  assert.equal(notes[0].extractionWarning, "Visual figure extraction was skipped.");
   assert.match(notes[0].content, /Handwritten solution/);
   assert.equal(notes[0].content.match(/Practice questions/g)?.length, 1);
 });

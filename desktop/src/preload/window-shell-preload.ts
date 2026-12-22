@@ -10,6 +10,10 @@ let pendingFrame: SurfaceFrame | undefined;
 let nextSelection = 0;
 let preview: number | undefined;
 
+ipcRenderer.on("breadboard:browser-bookmarks-changed", (_event, owner: string) => {
+  window.dispatchEvent(new StorageEvent("storage", { key: "breadboard:browser-bookmarks:" + owner }));
+});
+
 if (process.argv.includes("--bb-prepare-tabs")) {
   let dwell: ReturnType<typeof setTimeout> | undefined;
   let target: HTMLElement | null = null;
@@ -109,11 +113,13 @@ contextBridge.exposeInMainWorld("breadboardDesktop", {
   setBrowserBookmarks: (owner: string, items: unknown) => ipcRenderer.invoke("breadboard:set-browser-bookmarks", owner, items),
   getBrowserRecentSearches: (owner: string) => ipcRenderer.invoke("breadboard:get-browser-recent-searches", owner),
   setBrowserRecentSearches: (owner: string, items: unknown) => ipcRenderer.invoke("breadboard:set-browser-recent-searches", owner, items),
-  getBrowserHistory: () => ipcRenderer.invoke("breadboard:get-browser-history"),
+  getBrowserHistory: (scope?: "suggestions") =>
+    ipcRenderer.invoke("breadboard:get-browser-history", ...(scope === "suggestions" ? [scope] : [])),
   browserHistoryCommand: (command: unknown) => ipcRenderer.invoke("breadboard:browser-history-command", command),
   browserDownloadCommand: (command: unknown) => ipcRenderer.invoke("breadboard:browser-download-command", command),
   getBrowserSuggestions: (query: string) => ipcRenderer.invoke("breadboard:shell-suggestions", query),
-  getBrowserDownloads: () => ipcRenderer.invoke("breadboard:get-browser-downloads"),
+  getBrowserDownloads: (view?: "toolbar" | "popover") =>
+    ipcRenderer.invoke("breadboard:get-browser-downloads", ...(view === "toolbar" || view === "popover" ? [view] : [])),
   onBrowserDownloads: (listener: (value: unknown) => void) => {
     const receive = (_event: unknown, value: unknown) => listener(value);
     ipcRenderer.on("breadboard:browser-downloads", receive);

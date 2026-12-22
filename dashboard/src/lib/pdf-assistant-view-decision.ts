@@ -11,6 +11,13 @@ export interface PdfViewDecisionContext {
 
 /** The assistant chooses evidence; do not substitute keyword capture rules. */
 export function pdfViewDecisionMessages(context: PdfViewDecisionContext, systemPrompt = PROMPT_PDF_VIEW_DECISION) {
+  // This call only chooses a view and scope. The answering turn gets the
+  // actual reading. Keep both ends for references to notes in the margins.
+  const preview = (value: string, limit: number) => value.length <= limit ? value :
+    value.slice(0, limit / 2).replace(/[\uD800-\uDBFF]$/, "") + "\n…\n" +
+      value.slice(-limit / 2).replace(/^[\uDC00-\uDFFF]/, "");
+  const converted = context.sourcePageText?.trim();
+  const duplicate = converted && converted.replace(/\s+/g, " ") === context.pageText.trim().replace(/\s+/g, " ");
   return [
     {
       role: "system" as const,
@@ -22,12 +29,12 @@ export function pdfViewDecisionMessages(context: PdfViewDecisionContext, systemP
         question: context.question.slice(0, 12_000),
         title: context.title.slice(0, 500),
         currentPage: context.pageNumber,
-        currentPageText: context.pageText.slice(0, 16_000),
-        originalGardenPageText: context.sourcePageText?.slice(0, 16_000),
-        selectedExcerpt: context.selectedText?.slice(0, 4_000),
-        recentConversation: context.history?.slice(-6).map((message) => ({
+        currentPageText: duplicate ? "" : preview(context.pageText, converted ? 1_000 : 3_000),
+        originalGardenPageText: converted ? preview(converted, 3_000) : undefined,
+        selectedExcerpt: context.selectedText && preview(context.selectedText, 1_500),
+        recentConversation: context.history?.slice(-4).map((message) => ({
           role: message.role,
-          content: message.content.slice(0, 2_000),
+          content: preview(message.content, 600),
         })),
       }),
     },

@@ -53,9 +53,24 @@ assertWindowsCommitHeadroom({
 
 // Page-data collectors import server modules in parallel. Give each worker
 // empty build-only storage rather than opening user data or racing migrations.
+// That storage is scratch, but nothing removed it: 88 attempt folders (754 MB)
+// had piled up on a nearly full system drive by 2026-12-19. The lease above
+// means no other build is using one, so clear earlier leftovers and this
+// attempt's folder on exit. A locked file is left for the next build.
 const buildDataParent = path.join(repoRoot, ".runtime", "dashboard-build-data");
 fs.mkdirSync(buildDataParent, { recursive: true });
+const removeBuildData = (directory) => {
+  try {
+    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 2 });
+  } catch (error) {
+    process.stderr.write(`[desktop] could not remove build scratch ${path.basename(directory)}: ${error.message}\n`);
+  }
+};
+for (const entry of fs.readdirSync(buildDataParent, { withFileTypes: true })) {
+  if (entry.isDirectory() && entry.name.startsWith("attempt-")) removeBuildData(path.join(buildDataParent, entry.name));
+}
 const buildDataRoot = fs.mkdtempSync(path.join(buildDataParent, "attempt-"));
+process.once("exit", () => removeBuildData(buildDataRoot));
 
 // The vendored mem0 engine has to exist before the build, not after: file
 // tracing can only follow `import("mem0ai/oss")` into the package if the clone

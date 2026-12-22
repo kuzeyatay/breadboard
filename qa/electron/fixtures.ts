@@ -89,7 +89,7 @@ export class ElectronQaHarness {
   ) {
     this.launchOptions = resolveElectronQaHarnessLaunchOptions(launchOptions);
     this.run =
-      this.launchOptions.mode === "packaged"
+      this.launchOptions.mode !== "development"
         ? withPackagedChildEnvironment(run)
         : run;
     this.resultsDir = path.join(
@@ -119,7 +119,7 @@ export class ElectronQaHarness {
       if (prior.pathname === "/auth/login" && prior.origin === this.readEndpoints().urls.dashboard) {
         const pages = this.currentApp.application.windows().filter((candidate) => {
           if (candidate.isClosed() || !candidate.url().startsWith(prior.origin + "/")) return false;
-          return new URL(candidate.url()).pathname === "/dashboard";
+          return new URL(candidate.url()).pathname === "/terminal";
         });
         if (pages.length === 1) this.currentPage = pages[0]!;
       }
@@ -163,7 +163,7 @@ export class ElectronQaHarness {
     while (Date.now() < deadline) {
       for (const page of this.app.application.windows()) {
         if (page.isClosed() || !page.url().startsWith(origin + "/")) continue;
-        if (!["/dashboard", "/new-tab"].includes(new URL(page.url()).pathname)) continue;
+        if (!["/terminal"].includes(new URL(page.url()).pathname)) continue;
         if (!await page.evaluate(() => !document.hidden).catch(() => false)) continue;
         this.currentPage = page;
         return page;
@@ -403,16 +403,17 @@ export class ElectronQaHarness {
       this.currentApp = await launchBreadboard({
         run: this.run,
         diagnostics,
-        ...(this.launchOptions.mode === "packaged"
+        ...(this.launchOptions.mode !== "development"
           ? {
               packaged: true,
+              measureSession: this.launchOptions.mode === "packaged-session",
               executablePath: this.launchOptions.executablePath,
               mockNativeDialogs: false,
             }
-          : {}),
+          : this.run.env["BREADBOARD_QA_MEASURE_UI"] === "1" ? { mockNativeDialogs: false } : {}),
       });
       this.currentPage = null;
-      if (process.env["BREADBOARD_QA_NO_TRACE"] !== "1") {
+      if (this.launchOptions.mode !== "packaged-session" && process.env["BREADBOARD_QA_NO_TRACE"] !== "1") {
         await this.currentApp.application.context().tracing.start(TRACE_OPTIONS);
         this.traceStarted = true;
       }

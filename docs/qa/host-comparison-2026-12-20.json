@@ -1,0 +1,319 @@
+{
+  "buildId": "nnDQC5z5zM4kmFC36lysH",
+  "groups": [
+    {
+      "tabs": 1,
+      "pairs": [
+        {
+          "pair": 1,
+          "first": "electron",
+          "electron": {
+            "privateMiB": 149.829,
+            "warmCpuSec": 18,
+            "idleCpuMsPerSec": 17.97,
+            "totalCpuSec": 18.594,
+            "readyMs": 20510,
+            "quietMs": 25215,
+            "samples": 11,
+            "totalProcesses": 4
+          },
+          "tauri": {
+            "privateMiB": 162.288,
+            "warmCpuSec": 16.906,
+            "idleCpuMsPerSec": 10.13,
+            "totalCpuSec": 17.453,
+            "readyMs": 28307,
+            "quietMs": 24679,
+            "samples": 12,
+            "totalProcesses": 7
+          }
+        },
+        {
+          "pair": 6,
+          "first": "tauri",
+          "electron": {
+            "privateMiB": 146.023,
+            "warmCpuSec": 18.453,
+            "idleCpuMsPerSec": 7.131,
+            "totalCpuSec": 18.781,
+            "readyMs": 78149,
+            "quietMs": 24103,
+            "samples": 10,
+            "totalProcesses": 4
+          },
+          "tauri": {
+            "privateMiB": 148.214,
+            "warmCpuSec": 18.875,
+            "idleCpuMsPerSec": 17.079,
+            "totalCpuSec": 19.891,
+            "readyMs": 49238,
+            "quietMs": 23787,
+            "samples": 9,
+            "totalProcesses": 8
+          }
+        },
+        {
+          "pair": 3,
+          "first": "electron",
+          "electron": {
+            "privateMiB": 152.47,
+            "warmCpuSec": 12.125,
+            "idleCpuMsPerSec": 7.679,
+            "totalCpuSec": 12.469,
+            "readyMs": 20342,
+            "quietMs": 24417,
+            "samples": 12,
+            "totalProcesses": 4
+          },
+          "tauri": {
+            "privateMiB": 163.126,
+            "warmCpuSec": 11.172,
+            "idleCpuMsPerSec": 7.991,
+            "totalCpuSec": 11.797,
+            "readyMs": 32245,
+            "quietMs": 23465,
+            "samples": 11,
+            "totalProcesses": 7
+          }
+        },
+        {
+          "pair": 4,
+          "first": "tauri",
+          "electron": {
+            "privateMiB": 153.761,
+            "warmCpuSec": 13.047,
+            "idleCpuMsPerSec": 13.378,
+            "totalCpuSec": 13.469,
+            "readyMs": 22069,
+            "quietMs": 24527,
+            "samples": 12,
+            "totalProcesses": 4
+          },
+          "tauri": {
+            "privateMiB": 172.737,
+            "warmCpuSec": 10.813,
+            "idleCpuMsPerSec": 18.716,
+            "totalCpuSec": 11.578,
+            "readyMs": 30773,
+            "quietMs": 24211,
+            "samples": 12,
+            "totalProcesses": 7
+          }
+        },
+        {
+          "pair": 5,
+          "first": "electron",
+          "electron": {
+            "privateMiB": 155.922,
+            "warmCpuSec": 9.938,
+            "idleCpuMsPerSec": 5.912,
+            "totalCpuSec": 10.188,
+            "readyMs": 17915,
+            "quietMs": 23787,
+            "samples": 12,
+            "totalProcesses": 4
+          },
+          "tauri": {
+            "privateMiB": 166.831,
+            "warmCpuSec": 15.922,
+            "idleCpuMsPerSec": 12.121,
+            "totalCpuSec": 16.703,
+            "readyMs": 34179,
+            "quietMs": 25781,
+            "samples": 12,
+            "totalProcesses": 7
+          }
+        }
+      ],
+      "summary": {
+        "privateMiB": {
+          "electron": 152.47,
+          "tauri": 163.126,
+          "pairedMedianPct": 6.996,
+          "tauriLower": 0
+        },
+        "warmCpuSec": {
+          "electron": 13.047,
+          "tauri": 15.922,
+          "pairedMedianPct": -6.078,
+          "tauriLower": 3
+        },
+        "idleCpuMsPerSec": {
+          "electron": 7.679,
+          "tauri": 12.121,
+          "pairedMedianPct": 39.901,
+          "tauriLower": 1
+        },
+        "totalCpuSec": {
+          "electron": 13.469,
+          "tauri": 16.703,
+          "pairedMedianPct": -5.389,
+          "tauriLower": 3
+        },
+        "readyMs": {
+          "electron": 20510,
+          "tauri": 32245,
+          "pairedMedianPct": 39.44,
+          "tauriLower": 1
+        }
+      }
+    },
+    {
+      "tabs": 8,
+      "pairs": [
+        {
+          "pair": 1,
+          "first": "electron",
+          "electron": {
+            "privateMiB": 574.647,
+            "warmCpuSec": 33.688,
+            "idleCpuMsPerSec": 24.065,
+            "totalCpuSec": 34.469,
+            "readyMs": 21253,
+            "quietMs": 24023,
+            "samples": 12,
+            "totalProcesses": 13
+          },
+          "tauri": {
+            "privateMiB": 511.371,
+            "warmCpuSec": 84.719,
+            "idleCpuMsPerSec": 14.975,
+            "totalCpuSec": 85.969,
+            "readyMs": 79033,
+            "quietMs": 23998,
+            "samples": 10,
+            "totalProcesses": 19
+          }
+        },
+        {
+          "pair": 6,
+          "first": "tauri",
+          "electron": {
+            "privateMiB": 562.219,
+            "warmCpuSec": 44.797,
+            "idleCpuMsPerSec": 31.544,
+            "totalCpuSec": 45.734,
+            "readyMs": 27862,
+            "quietMs": 24272,
+            "samples": 12,
+            "totalProcesses": 13
+          },
+          "tauri": {
+            "privateMiB": 530.044,
+            "warmCpuSec": 69.188,
+            "idleCpuMsPerSec": 23.163,
+            "totalCpuSec": 70.734,
+            "readyMs": 57000,
+            "quietMs": 24284,
+            "samples": 11,
+            "totalProcesses": 17
+          }
+        },
+        {
+          "pair": 3,
+          "first": "electron",
+          "electron": {
+            "privateMiB": 566.62,
+            "warmCpuSec": 44,
+            "idleCpuMsPerSec": 37.186,
+            "totalCpuSec": 45.281,
+            "readyMs": 22538,
+            "quietMs": 25211,
+            "samples": 12,
+            "totalProcesses": 13
+          },
+          "tauri": {
+            "privateMiB": 522.189,
+            "warmCpuSec": 61.797,
+            "idleCpuMsPerSec": 17.844,
+            "totalCpuSec": 62.813,
+            "readyMs": 56938,
+            "quietMs": 24518,
+            "samples": 12,
+            "totalProcesses": 16
+          }
+        },
+        {
+          "pair": 4,
+          "first": "tauri",
+          "electron": {
+            "privateMiB": 578.962,
+            "warmCpuSec": 42.641,
+            "idleCpuMsPerSec": 21.45,
+            "totalCpuSec": 43.406,
+            "readyMs": 23018,
+            "quietMs": 24039,
+            "samples": 12,
+            "totalProcesses": 13
+          },
+          "tauri": {
+            "privateMiB": 514.932,
+            "warmCpuSec": 62.734,
+            "idleCpuMsPerSec": 46.999,
+            "totalCpuSec": 64.594,
+            "readyMs": 61502,
+            "quietMs": 22607,
+            "samples": 11,
+            "totalProcesses": 21
+          }
+        },
+        {
+          "pair": 5,
+          "first": "electron",
+          "electron": {
+            "privateMiB": 558.034,
+            "warmCpuSec": 40.016,
+            "idleCpuMsPerSec": 23.332,
+            "totalCpuSec": 40.75,
+            "readyMs": 29506,
+            "quietMs": 24778,
+            "samples": 12,
+            "totalProcesses": 13
+          },
+          "tauri": {
+            "privateMiB": 535.703,
+            "warmCpuSec": 68.797,
+            "idleCpuMsPerSec": 23.187,
+            "totalCpuSec": 69.813,
+            "readyMs": 62303,
+            "quietMs": 24259,
+            "samples": 12,
+            "totalProcesses": 21
+          }
+        }
+      ],
+      "summary": {
+        "privateMiB": {
+          "electron": 566.62,
+          "tauri": 522.189,
+          "pairedMedianPct": -7.841,
+          "tauriLower": 5
+        },
+        "warmCpuSec": {
+          "electron": 42.641,
+          "tauri": 68.797,
+          "pairedMedianPct": 54.448,
+          "tauriLower": 0
+        },
+        "idleCpuMsPerSec": {
+          "electron": 24.065,
+          "tauri": 23.163,
+          "pairedMedianPct": -26.569,
+          "tauriLower": 4
+        },
+        "totalCpuSec": {
+          "electron": 43.406,
+          "tauri": 69.813,
+          "pairedMedianPct": 54.664,
+          "tauriLower": 0
+        },
+        "readyMs": {
+          "electron": 23018,
+          "tauri": 61502,
+          "pairedMedianPct": 152.631,
+          "tauriLower": 0
+        }
+      }
+    }
+  ]
+}

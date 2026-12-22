@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import AgentRuntimePanel from "./agent-runtime-panel";
+import { useAttachmentPreparation } from "../use-attachment-preparation";
 import { useAgentSession } from "./use-agent-session";
 import { useAssistantIntelligence } from "../use-assistant-intelligence";
 import { useAssistantModels } from "../use-assistant-models";
@@ -51,8 +52,9 @@ export default function SideChatPanel({ request, gardenSlug, index = 0, active =
   const [quote, setQuote] = useState(request.quote ?? "");
   const [context, setContext] = useState(request.context ?? "");
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
-  const [addingAttachments, setAddingAttachments] = useState(0);
-  const [attachmentError, setAttachmentError] = useState("");
+  const attachmentPreparation = useAttachmentPreparation(request.conversationId ?? null);
+  const { begin } = attachmentPreparation;
+  const [attachmentWarning, setAttachmentWarning] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [closing, setClosing] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -118,20 +120,21 @@ export default function SideChatPanel({ request, gardenSlug, index = 0, active =
 
   const addFiles = useCallback(async (files: File[]) => {
     if (!files.length) return;
-    setAttachmentError("");
-    setAddingAttachments(count => count + 1);
+    const preparation = begin(files);
+    setAttachmentWarning("");
+    let errors: string[] = [];
     try {
       const result = await extractChatAttachments(files);
-      if (disposed.current) return;
+      if (disposed.current || !preparation.isCurrent()) return;
       setAttachments(current => [...current, ...result.attachments]);
-      const problems = [...result.errors, ...result.warnings];
-      if (problems.length) setAttachmentError(problems.join(" · "));
+      errors = result.errors;
+      setAttachmentWarning(result.warnings.join(" · "));
     } catch (cause) {
-      if (!disposed.current) setAttachmentError(cause instanceof Error ? cause.message : "The files could not be attached. Try again.");
+      errors = [cause instanceof Error ? cause.message : "The files could not be attached. Try again."];
     } finally {
-      setAddingAttachments(count => count - 1);
+      preparation.finish(errors);
     }
-  }, []);
+  }, [begin]);
 
   const withWorkspaceView = useCallback(async (files: readonly ComposerAttachment[]) => {
     const marker = files.find(file => queuedViews.current.has(file));
@@ -233,7 +236,7 @@ export default function SideChatPanel({ request, gardenSlug, index = 0, active =
       onSendQueued={(text, files, selection) => send(text, files, selection, undefined, true)}
       onAskSelection={askSelection}
       onAddDocuments={() => fileInputRef.current?.click()} onPasteFiles={addFiles}
-      isAddingDocuments={addingAttachments > 0} attachmentUploadError={attachmentError || undefined}
+      attachmentPreparation={attachmentPreparation} statusMessage={attachments.length ? attachmentWarning : undefined}
       attachments={attachments}
       onRemoveAttachment={position => setAttachments(current => current.filter((_, at) => at !== position))}
       onReplaceAttachment={(position, attachment) => setAttachments(current => current.map((item, at) => at === position ? attachment : item))}

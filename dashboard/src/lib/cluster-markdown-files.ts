@@ -22,8 +22,9 @@ export interface ClusterMarkdownEntry {
  */
 export function walkClusterMarkdown(
   clusterDir: string,
+  options: { rootOnly?: boolean } = {},
 ): ClusterMarkdownEntry[] {
-  const steps = walkClusterMarkdownSteps(clusterDir);
+  const steps = walkClusterMarkdownSteps(clusterDir, options);
   for (;;) {
     const step = steps.next();
     if (step.done) return step.value;
@@ -33,6 +34,7 @@ export function walkClusterMarkdown(
 /** The walk above, yielding between files so a cooperative scan stays responsive. */
 export function* walkClusterMarkdownSteps(
   clusterDir: string,
+  options: { rootOnly?: boolean; folders?: string[] } = {},
 ): Generator<void, ClusterMarkdownEntry[]> {
   if (!fs.existsSync(clusterDir)) return [];
 
@@ -48,8 +50,10 @@ export function* walkClusterMarkdownSteps(
       yield;
       const name = dirent.name;
       if (dirent.isDirectory()) {
-        if (name === "assets" || name.startsWith(".")) continue;
-        yield* walk(path.join(dir, name), relDir ? `${relDir}/${name}` : name);
+        if (options.rootOnly || name === "assets" || name.startsWith(".")) continue;
+        const folder = relDir ? `${relDir}/${name}` : name;
+        options.folders?.push(folder);
+        yield* walk(path.join(dir, name), folder);
         continue;
       }
       if (!dirent.isFile() || !name.endsWith(".md")) continue;

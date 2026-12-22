@@ -54,7 +54,7 @@ test("the rendered tab bar survives UI replacement and a failed shell read", { t
   await page.evaluate(async () => {
     const listeners = new Set();
     window.state = { enabled: true, selfId: 1, activeId: 1, extensions: [], tabs: [
-      { id: 1, title: "Gardens", url: "/dashboard", loading: false },
+      { id: 1, title: "Gardens", url: "/terminal", loading: false },
       { id: 2, title: "Plan", url: "/plan", loading: false },
     ] };
     window.commands = [];
@@ -144,7 +144,7 @@ test("the rendered tab bar survives UI replacement and a failed shell read", { t
   assert.equal(await page.getByRole("tab").count(), 2);
   await page.evaluate(() => {
     window.state = { ...window.state, tabs: [...window.state.tabs,
-      { id: 3, title: "Recovered tab", url: "/new-tab", loading: false }] };
+      { id: 3, title: "Recovered tab", url: "/terminal", loading: false }] };
     window.readMode = "ready";
   });
   await page.getByRole("tab", { name: "Recovered tab", exact: true }).waitFor();

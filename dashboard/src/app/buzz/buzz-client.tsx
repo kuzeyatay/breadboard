@@ -927,7 +927,7 @@ function Transcript({
             canDelete={message.memberId === selfMemberId || controller.detail?.permissions.canManage}
             onRetry={() => void controller.retry(message)}
             onFetchFile={controller.detail?.linked && !message.delivery ? (position) => controller.fetchFile(message.id, position) : undefined}
-            runHref={message.metadata?.requestedByMemberId === selfMemberId && typeof message.metadata.conversationPublicId === "string" && message.metadata.externalAgentRun ? `/dashboard?conversation=${encodeURIComponent(message.metadata.conversationPublicId)}` : undefined}
+            runHref={message.metadata?.requestedByMemberId === selfMemberId && typeof message.metadata.conversationPublicId === "string" && message.metadata.externalAgentRun ? `/terminal?conversation=${encodeURIComponent(message.metadata.conversationPublicId)}` : undefined}
             onApprove={message.metadata?.requestedByMemberId === selfMemberId ? () => void controller.approve(message.id) : undefined}
             onStop={message.metadata?.requestedByMemberId === selfMemberId || controller.detail?.permissions.canManage ? () => void controller.stop(message.id) : undefined}
             onRegenerate={message.authorKind === "agent" && (message.metadata?.requestedByMemberId === selfMemberId || controller.detail?.permissions.canManage) ? () => void controller.regenerate(message.id) : undefined}

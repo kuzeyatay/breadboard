@@ -194,6 +194,110 @@ test("Save Page As protects the live website during the dialog and write, includ
   }
 });
 
+test("an unavailable native tab state keeps the document loaded", async () => {
+  const tabs = Object.create(TabManager.prototype);
+  const page = documentPage(async () => false);
+  page.isCurrentlyAudible = () => { throw new Error("Object has been destroyed"); };
+  assert.equal(await tabs.canUnloadIdleTab({ contents: page, generation: 1, keepLoaded: false }), false);
+});
+
+test("a failed idle sweep preserves earlier tab updates and the next sweep still runs", async () => {
+  const tabs = Object.create(TabManager.prototype);
+  const entries = [1, 2].map(id => ({
+    id, generation: 1, backgroundSince: Date.now() - 700_000, keepLoaded: false,
+  }));
+  const host = { tabs: entries, window: { isDestroyed: () => false } };
+  const retired: number[] = [];
+  let flushes = 0;
+  let broadcasts = 0;
+  Object.assign(tabs, {
+    options: { log: () => { throw new Error("log closed"); } },
+    lifecycle: lifecycleCounts(), enabled: true, hosts: new Map([[1, host]]),
+    safeBackground: () => true, commitHeadroom: () => 700,
+    broadcast: () => broadcasts++, flushSession: () => flushes++,
+    canUnloadIdleTab: async (tab: {id:number}) => {
+      if (tab.id === 2) throw new Error("renderer replaced while checking");
+      return true;
+    },
+    neutralizeTab: (_: unknown, tab: { id: number }) => { retired.push(tab.id); return true; },
+  });
+  await tabs.unloadIdleTabs();
+  assert.equal(tabs.unloadingIdleTabs, false);
+  assert.deepEqual(retired, [1]);
+  assert.equal(broadcasts, 1);
+  assert.equal(flushes, 1);
+  tabs.commitHeadroom = () => { throw new Error("metrics unavailable"); };
+  await tabs.unloadIdleTabs();
+  assert.equal(tabs.unloadingIdleTabs, false);
+  tabs.commitHeadroom = () => 700;
+  tabs.canUnloadIdleTab = async (tab: { id: number }) => tab.id === 2;
+  await tabs.unloadIdleTabs();
+  assert.deepEqual(retired, [1, 2]);
+  assert.equal(flushes, 2);
+});
+
+test("a failed sleep probe neither sleeps the tab nor rejects the timer", async () => {
+  const tabs = Object.create(TabManager.prototype);
+  const tab = { id: 1, backgroundSince: Date.now() - 90_000, sleeping: false };
+  const host = { tabs: [tab, ...[2, 3, 4].map(id => ({ id, backgroundSince: Date.now() - 1000 }))] };
+  let checks = 0;
+  Object.assign(tabs, {
+    hosts: new Map([[1, host]]), safeBackground: () => true, ownedView: () => true,
+    canUnloadIdleTab: async () => { checks++; throw new Error("document closed"); },
+  });
+  await tabs.sleepIdleTabs();
+  await tabs.sleepIdleTabs();
+  assert.equal(checks, 2);
+  assert.equal(tab.sleeping, false);
+  assert.equal(tabs.checkingSleep, false);
+});
+
+test("heap reporting tolerates destroyed IPC and ignores a reading from a replacement renderer", async () => {
+  const tabs = Object.create(TabManager.prototype);
+  const missing = { isDestroyed: () => false,
+    get ipc() { throw new Error("renderer detached"); },
+    send() {} };
+  tabs.heapProbeToken = 0;
+  assert.equal(await tabs.rendererHeap(missing), undefined);
+  const usage = { usedKiB: 900, limitKiB: 1000 };
+  let pid = 101;
+  const samples: Array<[number, unknown]> = [];
+  Object.assign(tabs, {
+    hosts: new Map([[1, { tabs: [{ backgroundSince: Date.now() - 90_000 }] }]]),
+    heapReportingPage: () => ({ getOSProcessId: () => pid, isDestroyed: () => false }),
+    rendererHeap: async () => { pid = 102; return usage; },
+    rendererHeaps: { retain() {}, record(id: number, value: unknown) { samples.push([id, value]); }, pressured: () => false },
+  });
+  await tabs.sampleRendererHeaps(120_000);
+  assert.equal(samples.some(([, value]) => value === usage), false);
+});
+
+for (const front of [true, false]) {
+  test("a failed frame check leaves one safe retry for " + (front ? "the selected tab" : "a parked tab"), async () => {
+    const tabs = Object.create(TabManager.prototype);
+    const contents = documentPage(async () => false);
+    const tab = { id: 1, loaded: true, painted: true, generation: 2, contents };
+    const host = {
+      window: { isDestroyed: () => false }, pending: tab, activeId: 1, revealToken: 1,
+      shellEnabled: front, pendingAtFront: front, revealRetry: undefined as NodeJS.Timeout | undefined,
+    };
+    let checks = 0;
+    Object.assign(tabs, {
+      enabled: true, options: { log: () => { throw new Error("log closed"); } },
+      frameReady: async () => { checks++; throw new Error("frame went away"); },
+      hasTerminalSurface: () => false, parkBrowserPage: async () => true,
+      hideLoadingScene: () => {}, refreshTabSurface: () => {}, broadcast: () => {},
+      commitReveal: () => assert.fail("a failed probe must not commit"),
+    });
+    try {
+      await tabs.reveal(host, tab, 1);
+      assert.equal(checks, 1);
+      assert.ok(host.revealRetry);
+      assert.equal(host.pending, tab);
+    } finally { clearTimeout(host.revealRetry); }
+  });
+}
+
 test("pressure changing while a probe is pending rechecks fresh candidates without another timer", async () => {
   const tabs = Object.create(TabManager.prototype);
   let headroom = 3500;
@@ -222,6 +326,45 @@ test("pressure changing while a probe is pending rechecks fresh candidates witho
     assert.equal(tabs.unloadingIdleTabs,false);
   } finally {
     if (saved !== undefined) process.env.BREADBOARD_TAB_PRESSURE = saved;
+  }
+});
+
+test("a background broadcast walks its own window once and remeasures on the next flush", t => {
+  const regions = require("../src/main/notification-visible-region") as typeof import("../src/main/notification-visible-region");
+  const manager = Object.create(TabManager.prototype);
+  const receipts: Array<[number, number, number]> = [];
+  let walks = 0;
+  let moved = 0;
+  const tabs = Array.from({ length: 26 }, (_, id) => ({
+    id, contents: { id, isDestroyed: () => false, isCrashed: () => false, mainFrame: {
+      isDestroyed: () => false,
+      send: (_name: string, state: { notificationVisibleRects: Array<{ x: number; y: number }> }) => {
+        const rect = state.notificationVisibleRects[0]!;
+        receipts.push([id, rect.x, rect.y]);
+      },
+    } },
+  }));
+  const host = { tabs, activeId: 0, presentedId: 0, window: { isDestroyed: () => false } };
+  const other = { ...host, window: { isDestroyed: () => false } };
+  const hostByContents = new Map(tabs.map(tab => [tab.id, tab.id === 25 ? other : host]));
+  t.mock.method(regions, "notificationRegionReader", (window: unknown) => {
+    assert.equal(window, host.window);
+    const y = ++walks;
+    return (contents: { id: number }) => [{ x: contents.id, y, width: 10, height: 10 }];
+  });
+  t.mock.method(regions, "notificationVisibleRects", (window: unknown, contents: { id: number }) => {
+    assert.equal(window, other.window);
+    moved++;
+    return [{ x: contents.id, y: -1, width: 10, height: 10 }];
+  });
+  Object.assign(manager, {
+    hostByContents, rememberSession: () => {}, state: () => ({}), stateForTab: () => ({}),
+  });
+  for (const pulse of [1, 2]) {
+    manager.flushBackgroundBroadcast(host);
+    assert.equal(walks, pulse);
+    assert.equal(moved, pulse);
+    assert.deepEqual(receipts.splice(0), tabs.slice(1).map(({ id }) => [id, id, id === 25 ? -1 : pulse]));
   }
 });
 
@@ -296,6 +439,33 @@ test("coalescing keeps the requesting page informed until its presentation resol
     if (saved === undefined) delete process.env.BREADBOARD_COALESCE_BACKGROUND_TABS;
     else process.env.BREADBOARD_COALESCE_BACKGROUND_TABS = saved;
   }
+});
+
+test("minimize and restore reach the current app panes without waking background tabs", () => {
+  const manager = Object.create(TabManager.prototype);
+  const sent: Array<[number, boolean]> = [];
+  let minimized = true;
+  const host = {
+    window: { isDestroyed: () => false },
+    presentedId: 2,
+    retainedTabControls: new Set(),
+    tabs: [
+      ...[1, 2, 3, 4].map(id => ({ id, contents: { id } })),
+      { id: 5, browser: {}, contents: { id: 5 } },
+      { id: 6, dormantHost: {}, get contents() { return assert.fail("dormant pane was allocated"); } },
+    ],
+  };
+  Object.assign(manager, {
+    state: () => ({ activeId: 1, presentedId: 2, visibleIds: [2, 3, 5, 6], windowMinimized: minimized }),
+    send: (contents: { id: number }, state: { selfId: number; windowMinimized: boolean }) => {
+      assert.equal(contents.id, state.selfId);
+      sent.push([contents.id, state.windowMinimized]);
+    },
+  });
+  manager.refreshPaneVisibility(host);
+  minimized = false;
+  manager.refreshPaneVisibility(host);
+  assert.deepEqual(sent, [[1, true], [2, true], [3, true], [1, false], [2, false], [3, false]]);
 });
 
 test("the hidden browser drops only repeated app selections and refreshes on reveal", () => {

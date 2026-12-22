@@ -38,6 +38,55 @@ function fixture() {
   } };
 }
 
+test("the toolbar gets counters, the card gets five active-first items, and the library stays complete", async () => {
+  const f = fixture();
+  try {
+    const first = f.download("private-in-progress.zip");
+    for (let i = 0; i < 9; i++) f.download("private-" + i).emit("done", {}, "completed");
+    const toolbar = f.store.snapshot("toolbar");
+    assert.deepEqual(toolbar, { items: [], error: null, activity: { progressing: 1, autoOpenSequence: 10 } });
+    assert.doesNotMatch(JSON.stringify(toolbar), /private|example|https/);
+    const all = f.store.snapshot();
+    assert.equal(all.items.length, 10);
+    assert.deepEqual(f.store.snapshot("popover").items,
+      all.items.sort((a, b) => Number(b.active) - Number(a.active) || b.startedAt - a.startedAt).slice(0, 5));
+    const native = f.store.startNative("test", "https://example.org", () => {});
+    assert.deepEqual(f.store.snapshot("toolbar").activity, { progressing: 2, autoOpenSequence: 10 });
+    native.finish("cancelled");
+    first.emit("done", {}, "cancelled");
+    assert.deepEqual(f.store.snapshot("toolbar").activity, { progressing: 0, autoOpenSequence: 10 });
+    assert.deepEqual(new BrowserDownloads(f.dir, f.files).snapshot("toolbar").activity,
+      { progressing: 0, autoOpenSequence: 0 });
+    await f.store.command({ type: "clear" });
+    f.download("after-clear");
+    assert.deepEqual(f.store.snapshot("toolbar").activity, { progressing: 1, autoOpenSequence: 11 });
+  } finally { f.cleanup(); }
+});
+
+test("a closing download does not break terminal recording or the other shutdown callbacks", () => {
+  const f = fixture();
+  try {
+    const fail = (): never => { throw new Error("Object has been destroyed"); };
+    f.session.emit("will-download", {}, { getSavePath: fail });
+    assert.equal(f.store.snapshot().items.length, 0);
+    const closed = f.download();
+    closed.getSavePath = fail;
+    closed.emit("done", {}, "cancelled");
+    closed.emit("updated", {}, "progressing");
+    assert.equal(f.store.snapshot().items[0]?.active, false);
+    assert.equal(f.store.snapshot().items[0]?.state, "cancelled");
+    let cancelled = 0;
+    f.store.startNative("one", "https://example.org/1", fail);
+    f.store.startNative("two", "https://example.org/2", () => { cancelled++; });
+    f.store.prepareForQuit();
+    f.store.prepareForQuit();
+    f.download("late");
+    assert.equal(cancelled, 1);
+    assert.deepEqual(new BrowserDownloads(f.dir, f.files).snapshot().items.map(item => item.state),
+      ["interrupted", "interrupted", "cancelled"]);
+  } finally { f.cleanup(); }
+});
+
 test("download progress and completion persist; restarted active transfers become interrupted", () => {
   const f = fixture();
   try {
@@ -149,6 +198,9 @@ test("download bridge forwards bounded actions by ID, never a renderer-supplied 
     return channel === IPC_CHANNELS.getBrowserDownloads ? { items: [], error: null } : { ok: true };
   } });
   assert.deepEqual(await api.getBrowserDownloads(), { items: [], error: null });
+  await api.getBrowserDownloads("toolbar");
+  await api.getBrowserDownloads("popover");
   assert.deepEqual(await api.browserDownloadCommand({ type: "show", id: "known" }), { ok: true });
-  assert.deepEqual(calls, [[IPC_CHANNELS.getBrowserDownloads], [IPC_CHANNELS.browserDownloadCommand, { type: "show", id: "known" }]]);
+  assert.deepEqual(calls, [[IPC_CHANNELS.getBrowserDownloads], [IPC_CHANNELS.getBrowserDownloads, "toolbar"],
+    [IPC_CHANNELS.getBrowserDownloads, "popover"], [IPC_CHANNELS.browserDownloadCommand, { type: "show", id: "known" }]]);
 });

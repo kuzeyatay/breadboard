@@ -202,7 +202,16 @@ fn release_free_pages(connection: &rusqlite::Connection, share: Duration) -> Res
         if free == 0 || started.elapsed() >= share {
             return Ok(released);
         }
-        connection.execute_batch(&format!("PRAGMA incremental_vacuum({VACUUM_PAGES_PER_STEP})"))?;
+        // SQLite yields after each page. execute_batch stops at the first
+        // row, turning a 1024-page step into a separate commit per page.
+        // Drain this step while time remains, then release the statement
+        // (and its write lock) before measuring the resulting free list.
+        {
+            let mut statement = connection
+                .prepare_cached(&format!("PRAGMA incremental_vacuum({VACUUM_PAGES_PER_STEP})"))?;
+            let mut pages = statement.query([])?;
+            while started.elapsed() < share && pages.next()?.is_some() {}
+        }
         let left: i64 = connection.query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
         if left >= free {
             return Ok(released);
@@ -706,6 +715,34 @@ mod tests {
         assert_eq!(bytes as usize, length);
         assert_eq!(unpack_archived_events(&compressed, bytes).unwrap(), events);
     }
+    #[test]
+    fn incremental_vacuum_commits_in_bounded_steps_instead_of_once_per_page() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "PRAGMA page_size=4096; PRAGMA auto_vacuum=INCREMENTAL;
+             CREATE TABLE ballast(data BLOB);
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2300)
+             INSERT INTO ballast SELECT zeroblob(4096) FROM n;
+             DELETE FROM ballast;",
+        ).unwrap();
+        let before: i64 = db.query_row("PRAGMA freelist_count", [], |row| row.get(0)).unwrap();
+        assert!(before > VACUUM_PAGES_PER_STEP * 2);
+        let commits = Arc::new(AtomicUsize::new(0));
+        let counter = commits.clone();
+        db.commit_hook(Some(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+            false
+        }));
+        assert_eq!(release_free_pages(&db, Duration::ZERO).unwrap(), 0);
+        assert_eq!(commits.load(Ordering::Relaxed), 0);
+        assert_eq!(release_free_pages(&db, Duration::from_secs(10)).unwrap(), before);
+        let expected = (before + VACUUM_PAGES_PER_STEP - 1) / VACUUM_PAGES_PER_STEP;
+        assert_eq!(commits.load(Ordering::Relaxed) as i64, expected);
+    }
+
     #[test]
     fn free_pages_are_released_without_changing_history() {
         let (_directory, store, paths) = fixture();

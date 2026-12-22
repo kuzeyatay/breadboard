@@ -329,7 +329,9 @@ async function latestVersion(): Promise<string> {
 function extract(archivePath: string, archiveType: "zip" | "tar", destination: string): void {
   fs.mkdirSync(destination, { recursive: true });
   const run = (command: string, args: string[]): number =>
-    spawnSync(command, args, { stdio: "ignore" }).status ?? 1;
+    // The main process has no console: without windowsHide, PowerShell gets a
+    // new, visible one for the whole extraction.
+    spawnSync(command, args, { stdio: "ignore", windowsHide: true }).status ?? 1;
 
   const status =
     archiveType === "zip" && process.platform === "win32"

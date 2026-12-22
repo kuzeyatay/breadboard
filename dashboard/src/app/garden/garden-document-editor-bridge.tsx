@@ -5,6 +5,7 @@ import { exportMarkdownPage } from "@/lib/markdown-page-export";
 import { canonicalQuartzSlug } from "./use-canonical-quartz-document";
 import { installTextHighlightBridge } from "@/lib/text-highlight-transport";
 import { quartzImageSources } from "@/lib/quartz-image-sources";
+import { requestGardenDocumentWrite } from "@/lib/garden-document-request";
 
 /** The sole authenticated transport for the editor in every garden reader. */
 export default function GardenDocumentEditorBridge({ iframeRef, quartzOrigin }: {
@@ -61,7 +62,7 @@ export default function GardenDocumentEditorBridge({ iframeRef, quartzOrigin }: 
               if (response.status === 404 && data.payload?.render === true) response = await getFolder();
             }
             break;
-          case "delete": response = await fetch(endpoint, { method: "DELETE", signal: controller.signal }); break;
+          case "delete": response = await requestGardenDocumentWrite(endpoint, { method: "DELETE", signal: controller.signal }); break;
           case "save":
             if (typeof data.payload?.baseRevision !== "string") throw new Error("Reload the page before saving.");
             response = await send(endpoint, "PATCH", data.payload); break;

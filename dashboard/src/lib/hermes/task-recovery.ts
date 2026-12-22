@@ -326,6 +326,7 @@ export async function runCompletionAudit(conversationId: number, sourceRunId: st
     .map(row => row.content).filter(text => text.trim()).reverse();
   const verdict = conversation && answer
     ? await auditTurnCompletion({ userId: conversation.user_id, request: state.request, answer: answer.content,
+      turnModel: dispatch.modelIdentity?.modelID ?? dispatch.model?.modelID,
       tools: state.completionAudit.tools, earlier, call })
     : { status: "done" as const };
   // Stop, a newer message or another worker may have changed the run during the call.

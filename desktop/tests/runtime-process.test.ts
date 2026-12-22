@@ -356,6 +356,32 @@ test("discards partial startup output instead of forwarding its tail after readi
   assert.deepEqual(lines, [{ source: "stderr", line: "safe post-ready line" }]);
 });
 
+test("native evidence spans split writes, discards oversized lines and flushes at EOF", async () => {
+  const categories: string[] = [];
+  const lines: string[] = [];
+  const harness = createHarness(undefined, (_source, line) => lines.push(line),
+    undefined, undefined, 1_000, undefined, category => categories.push(category));
+  const started = harness.runtime.start();
+  const stderr = harness.child.stderr;
+  stderr.write("memory alloca");
+  stderr.write("tion of 4096 bytes failed\r");
+  stderr.write("\n[worker-dispatcher] input cleanup: file IO\n" + "private".repeat(4_000));
+  stderr.write("[worker-dispatcher] exit snapshot: stale worker\n");
+  stderr.write("[worker-dispatcher] worker lane private-name ended the generation: retained tree-");
+  stderr.write("exit authority\n");
+  sendReady(harness.child);
+  await started;
+  harness.child.exit(70);
+  stderr.write("[worker-dispatcher] event persistence: data");
+  stderr.end("base busy");
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(categories, [
+    "Memory allocation failed for 4096 bytes", "Worker input cleanup failed (file IO)",
+    "Worker retained tree-exit authority", "Worker event persistence failed (database busy)",
+  ]);
+  assert.deepEqual(lines, []);
+});
+
 test("rejects duplicate starts instead of spawning a second owner or legacy fallback", async () => {
   const harness = createHarness();
   const started = harness.runtime.start();
@@ -800,10 +826,16 @@ test("service retry is lifecycle-authenticated, closed, and exact-response valid
 test("an acknowledged shutdown preserves a subsequent nonzero runtime exit", async (t) => {
   for (const timing of ["during-ack", "during-wait", "before-stop"] as const) {
     await t.test(timing, async () => {
+      const failures: string[] = [];
+      const before = Date.now();
       const { runtime, child } = createHarness(async () => {
         if (timing === "during-ack") child.exit(70);
         if (timing === "during-wait") setImmediate(() => child.exit(70));
         return Response.json({ ok: true });
+      }, undefined, undefined, undefined, 1_000, (pid, phase, exit, startedAtMs) => {
+        if (pid === RUNTIME_PID && startedAtMs >= before && startedAtMs <= Date.now()) {
+          failures.push(phase + " " + exit.code);
+        }
       });
       const started = runtime.start();
       sendReady(child);
@@ -814,6 +846,7 @@ test("an acknowledged shutdown preserves a subsequent nonzero runtime exit", asy
       }
       assert.deepEqual(await runtime.stop(), { graceful: false, forced: false, exited: true });
       assert.deepEqual(child.killSignals, []);
+      assert.deepEqual(failures, ["stopping 70"]);
     });
   }
 });
@@ -822,7 +855,8 @@ test("signals only the runtime root when authenticated shutdown cannot be reques
   const fetchImpl: typeof fetch = async () => {
     throw new Error("control listener unavailable");
   };
-  const harness = createHarness(fetchImpl);
+  let failures = 0;
+  const harness = createHarness(fetchImpl, undefined, undefined, undefined, 1_000, () => { failures++; });
   const started = harness.runtime.start();
   sendReady(harness.child);
   await started;
@@ -830,6 +864,7 @@ test("signals only the runtime root when authenticated shutdown cannot be reques
   const stopped = await harness.runtime.stop();
   assert.deepEqual(stopped, { graceful: false, forced: true, exited: true });
   assert.deepEqual(harness.child.killSignals, ["SIGKILL"]);
+  assert.equal(failures, 0);
   assert.equal(harness.spawnCalls.length, 1);
   assert.equal(harness.runtime.state, "stopped");
 });

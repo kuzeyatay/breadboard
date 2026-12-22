@@ -18,7 +18,7 @@ test('navbar sway and shooting stars survive idle and keep their phase across ta
   const page=await context.newPage();
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.setContent(`<!doctype html><html data-theme="dark"><style>body{margin:0;background:#0f1210}${css}</style><div id="root"></div><script>
-   window.state={enabled:true,selfId:1,activeId:1,visibleId:1,presentedId:1,presentationStatus:'presented',preparingNewTab:false,windowFocused:true,tabs:[{id:1,url:'/new-tab',title:'Terminal',loading:false},{id:2,url:'/new-tab',title:'Terminal',loading:false}]};
+   window.state={enabled:true,selfId:1,activeId:1,visibleId:1,presentedId:1,presentationStatus:'presented',preparingNewTab:false,windowFocused:true,tabs:[{id:1,url:'/terminal',title:'Terminal',loading:false},{id:2,url:'/terminal',title:'Terminal',loading:false}]};
    const listeners=new Set();window.breadboardDesktop={getTabsState:async()=>window.state,onTabsState:f=>{listeners.add(f);return()=>listeners.delete(f)},tabs:async()=>true};
    window.updateTabs=patch=>{window.state={...window.state,...patch};listeners.forEach(f=>f(window.state))};
    Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>window.testHidden?'hidden':'visible'});

@@ -14,7 +14,7 @@ import { usePersonalize } from '@/app/components/use-personalize';
 import { useHumanizerMode } from '@/app/components/use-humanizer-mode';
 import { useYoloMode } from '@/app/components/use-yolo-mode';
 import { useAgentMode, useSuperAgent } from '@/app/components/use-agent-mode';
-import { formatAssistantModelName, groupAssistantModels } from '@/lib/ai-models';
+import { DECISIONS_MODEL, formatAssistantModelName, groupAssistantModels } from '@/lib/ai-models';
 import type { IntelligenceMode } from '@/lib/intelligence-modes';
 import type { AssistantReasoningEffort } from '@/lib/assistant-reasoning';
 import { preloadSettingsOverview } from '@/lib/settings-client-cache';
@@ -140,7 +140,11 @@ export function AssistantIntelligenceMenu({
     <>
       <div className={`min-h-0 flex-1 overflow-y-auto${viewportBounded ? ' overscroll-contain' : ''}`}>
         <div className="px-2.5 pb-1.5 pt-1 text-sm text-[var(--ink-muted)]">Intelligence</div>
-        {effortOptions.map((option) => (
+        {model === DECISIONS_MODEL ? (
+          <p className="px-2.5 pb-1 text-xs leading-5 text-[var(--ink-muted)]">
+            Ask a question or attach images. Decisions v1 uses GPT-6 Luna to compare options, estimate probabilities and score evidence. Agent tools stay off for this model.
+          </p>
+        ) : effortOptions.map((option) => (
           <button
             key={option.value}
             type="button"

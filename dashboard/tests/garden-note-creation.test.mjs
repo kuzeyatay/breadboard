@@ -27,7 +27,7 @@ async function fixture() {
     export const routeErrorResponse=e=>Response.json({error:e.message},{status:e.status||500});`,
     "./knowledge.ts": `export const slugify=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
       export const normalizeTopicTags=tags=>tags;export const refreshClusterIndex=()=>{};export const walkClusterMarkdown=()=>[];`,
-    "@/lib/knowledge": "export const listClusterFolders=()=>[];export const scanClusterKnowledgeCooperatively=async()=>({nodes:[],edges:[],stats:{}});",
+    "@/lib/knowledge": "export const scanClusterListingCooperatively=async()=>({knowledge:{nodes:[],edges:[],stats:{}},folders:[]});",
     "./quartz-publish.ts": `export async function publishQuartzAfterMutation(){
       const state=globalThis.__noteFixture;assertReleased();state.publications++;
       if(state.failPublication) throw Error('Static build failed');return new Promise(()=>{});

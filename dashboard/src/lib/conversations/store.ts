@@ -3,6 +3,7 @@ import { externalizePdfViewCaptures } from "./pdf-view-captures.ts";
 import crypto from "node:crypto";
 import type Database from "better-sqlite3";
 import { isChatHighlight } from "./highlights.ts";
+import { findOwnedConversation, findOwnedGardenConversation } from "./owned-lookup.ts";
 import { PRIMARY_ORIGIN_LABEL } from "./origin-label.ts";
 import { queuePrimaryTurn } from "./primary-mirror.ts";
 import { primaryAcknowledgment } from "./primary-acknowledgment.ts";
@@ -16,6 +17,7 @@ import db from "../db.ts";
 import { assertConversationSwarmStopped } from "../swarm/activity.ts";
 import { scrubbed } from "../watermarks/scrub-text.ts";
 import { stripEchoedAskHereWrapper } from "./message-context.ts";
+import { pendingAnswerAtStop } from "../hermes/detached-event-pump.ts";
 import type { HermesSurface } from "../hermes/config.ts";
 import type { ChatMessageAttachment } from "../chat-attachments.ts";
 import { normalizeChatTextSelectionReference, type ChatTextSelectionReference } from "../chat-text-selection.ts";
@@ -251,9 +253,7 @@ export function getConversationForUser(
   userId: number,
   database: Database.Database = db,
 ): ConversationRow {
-  const row = database.prepare(`
-    SELECT * FROM conversations WHERE public_id = ? AND user_id = ?
-  `).get(publicId, userId) as ConversationRow | undefined;
+  const row = findOwnedConversation(database, publicId, userId);
   if (!row) {
     // Intentionally identical for missing and foreign conversations.
     throw new ConversationStoreError(404, "conversation_not_found", "Conversation not found.");
@@ -266,11 +266,7 @@ export function getConversationForLegacyChatSession(
   userId: number,
   database: Database.Database = db,
 ): ConversationRow {
-  const row = database.prepare(`
-    SELECT c.* FROM conversations c
-    JOIN chat_sessions cs ON cs.conversation_id = c.id
-    WHERE cs.id = ? AND cs.user_id = ? AND c.user_id = ? AND c.surface = 'garden_chat'
-  `).get(chatSessionId, userId, userId) as ConversationRow | undefined;
+  const row = findOwnedGardenConversation(database, chatSessionId, userId);
   if (!row) throw new ConversationStoreError(404, "conversation_not_found", "Conversation not found.");
   return row;
 }
@@ -928,7 +924,7 @@ export function reserveConversationTurn(input: {
     };
   });
   const reserved = reserve.immediate();
-  if (database === db && reserved.isNew) {
+  if (database === db && reserved.isNew && input.metadata?.decisionTurn !== true) {
     // Routing for an interactive companion starts with the question, so a
     // gadget can be built while the agent answers. Loaded after the commit.
     void import("../generative-ui/interactive-answers.ts")
@@ -1081,10 +1077,14 @@ export function completeAssistantMessage(input: {
   if (database === db && completed.status === "complete") {
     // Saving text must unblock the stream immediately. Completion consumers,
     // including automation, wait for the final companion decision.
-    void import("../generative-ui/interactive-answers.ts")
+    // A decision is already a complete answer. Avoid a second model pass for
+    // a companion or map embedding, while keeping configured completion hooks.
+    const decisionTurn = input.metadata?.decisionTurn === true;
+    const companion = decisionTurn ? Promise.resolve() : import("../generative-ui/interactive-answers.ts")
       .then(({ scheduleInteractiveAnswer }) => scheduleInteractiveAnswer({
         conversationId: completed.conversation_id, clientMessageId: completed.client_message_id,
-      }))
+      }));
+    void companion
       .catch((error) => {
         console.error("[interactive-answers] scheduler failed", error);
         if (database.open) database.prepare(`
@@ -1099,7 +1099,7 @@ export function completeAssistantMessage(input: {
       .catch((error) => console.error("[hooks] chat completion hook loader failed", error));
     // A Garden chat's new turn gets its Thought Topology vector now, so the
     // map shows the chat beside its pages without embedding on page load.
-    void import("../thought-topology/chat-nodes.ts")
+    if (!decisionTurn) void import("../thought-topology/chat-nodes.ts")
       .then(({ embedGardenChatAfterAnswer }) => embedGardenChatAfterAnswer(input.conversationId))
       .catch((error) => {
         console.error("[topology-chats] embedding hook loader failed", error);
@@ -1123,7 +1123,7 @@ export function failAssistantMessage(input: {
    */
   tokenUsage?: unknown;
 }, database: Database.Database = db): ConversationMessageRow {
-  return finishAssistantMessage({
+  const finished = finishAssistantMessage({
     conversationId: input.conversationId,
     clientMessageId: input.clientMessageId,
     status: input.status,
@@ -1131,6 +1131,16 @@ export function failAssistantMessage(input: {
     metadata: { ...input.metadata, ...(input.error ? { error: input.error } : {}) },
     ...(input.tokenUsage === undefined ? {} : { tokenUsage: input.tokenUsage }),
   }, database);
+  // No normal completion callback will wake a waiting companion. A late
+  // failure can race a successful save, so check the persisted outcome.
+  if (database === db && (finished.status === "failed" || finished.status === "aborted")) {
+    void import("../generative-ui/interactive-answers.ts")
+      .then(({ stopInteractiveAnswer }) => stopInteractiveAnswer({
+        conversationId: finished.conversation_id, clientMessageId: finished.client_message_id,
+      }))
+      .catch((error) => console.error("[interactive-answers] stop failed", error));
+  }
+  return finished;
 }
 
 /** True when Stop, rather than a transport failure, owns this turn's end. */
@@ -1590,14 +1600,15 @@ function finishAssistantMessage(input: {
       // still-empty Stop-sealed row once; it stays aborted by the user.
       const existingMetadata = parseObject(row.metadata);
       const incomingMetadata = input.metadata ?? {};
-      const carriesWork = Boolean(input.content.trim()) ||
+      const stoppedMarker = (text: string) => /^(?:\(stopped\)|Stopped\.)$/.test(text.trim());
+      const carriesWork = (Boolean(input.content.trim()) && !stoppedMarker(input.content)) ||
         (Array.isArray(incomingMetadata.toolCalls) && incomingMetadata.toolCalls.length > 0) ||
         (Array.isArray(incomingMetadata.progressNotes) && incomingMetadata.progressNotes.length > 0);
       if (
         row.status === "aborted" &&
         existingMetadata.error === "cancelled_by_user" &&
-        existingMetadata.stoppedWorkRecovered !== true &&
-        !row.content.trim() &&
+        (existingMetadata.stoppedWorkRecovered !== true || input.status === "aborted") &&
+        (!row.content.trim() || stoppedMarker(row.content)) &&
         carriesWork
       ) {
         database.prepare(`
@@ -1652,7 +1663,11 @@ function finishAssistantMessage(input: {
     // Only invisible characters are removed; the wording is untouched. The one
     // exception is an Ask here history note the model copied into its answer,
     // which is not wording of its own.
-    const content = scrubbed(stripEchoedAskHereWrapper(input.content));
+    const stopping = input.status === "aborted" && input.metadata?.error === "cancelled_by_user";
+    const answer = stopping && !input.content.trim() && database === db
+      ? pendingAnswerAtStop(row.conversation_id, row.client_message_id)
+      : input.content;
+    const content = scrubbed(stripEchoedAskHereWrapper(answer));
     if (
       mergedMetadata.delegatedAgentRun === true &&
       !(typeof mergedMetadata.delegatedAgentPreamble === "string" &&

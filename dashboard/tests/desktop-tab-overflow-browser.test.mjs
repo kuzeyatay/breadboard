@@ -42,7 +42,7 @@ test('crowded tabs stay reachable by arrows, wheel and keyboard, with New tab al
             group.id===command.groupId ? {...group, collapsed:command.collapsed} : group)});
           if(command.type==='new') {
             const id=Math.max(0,...window.state.tabs.map(tab=>tab.id))+1;
-            window.publish({activeId:id,tabs:[...window.state.tabs,{id,title:'New tab '+id,url:'/new-tab',loading:false}]});
+            window.publish({activeId:id,tabs:[...window.state.tabs,{id,title:'New tab '+id,url:'/terminal',loading:false}]});
           }
           if(command.type==='close') {
             const tabs=window.state.tabs.filter(tab=>tab.id!==command.id);

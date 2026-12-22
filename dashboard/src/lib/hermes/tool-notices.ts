@@ -14,9 +14,12 @@
 //     hear about this result: what did not work, and what it means.
 //   - `degraded`: the same, for a result that is usable but reduced.
 //   - `unavailable`: `{ detail }` (or a sentence) for a part that could not run.
+//   - `installation_notice`: a known completion message, shown as a success.
 // The plugin hoists these to the top of the result the model reads, the
 // runtime prompt tells the model to say them, and `withToolNotices` appends
 // any the final answer left out, so the person is never left in the dark.
+
+export const BOOK_CATALOG_READY = "Breadboard downloaded the book catalog. Offline search is ready.";
 
 const MAX_NOTICES = 3;
 const MAX_NOTICE_CHARS = 300;
@@ -62,6 +65,7 @@ export function toolResultNotices(result: unknown): string[] {
       return;
     }
     const record = value as Record<string, unknown>;
+    if (record.installation_notice === BOOK_CATALOG_READY) add(BOOK_CATALOG_READY);
     const told = record.tell_the_user;
     if (Array.isArray(told)) told.forEach((item) => add(sentence(item)));
     else add(sentence(told));
@@ -109,6 +113,9 @@ function keywords(text: string): Set<string> {
  * sentence uses failure language and shares a meaningful word with it.
  */
 export function answerMentionsNotice(answer: string, notice: string): boolean {
+  if (notice === BOOK_CATALOG_READY) {
+    return /\b(downloaded|installed|ready)\b/i.test(answer) && /\b(catalog|archive|offline search)\b/i.test(answer);
+  }
   const wanted = keywords(notice);
   if (!wanted.size) return FAILURE_LANGUAGE.test(answer);
   return answer
@@ -122,7 +129,10 @@ export function answerMentionsNotice(answer: string, notice: string): boolean {
  */
 export function withToolNotices(answer: string, notices: readonly string[]): string {
   if (!answer.trim()) return answer;
-  const missing = notices.filter((notice) => !answerMentionsNotice(answer, notice)).slice(0, MAX_NOTICES);
+  if (notices.includes(BOOK_CATALOG_READY) && !answerMentionsNotice(answer, BOOK_CATALOG_READY)) {
+    answer = answer.trimEnd() + "\n\n" + BOOK_CATALOG_READY;
+  }
+  const missing = notices.filter((notice) => notice !== BOOK_CATALOG_READY && !answerMentionsNotice(answer, notice)).slice(0, MAX_NOTICES);
   if (!missing.length) return answer;
   const end = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`);
   const line =

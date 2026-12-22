@@ -76,7 +76,7 @@ import { isUsageLimitFailure, isUsageLimitNotice, planUsageLimitWait, usageLimit
   type UsageLimitWait } from "./usage-limit-wait.ts";
 import { readUsageLimitMeter } from "./usage-limit-meter.ts";
 import { recordGoalUsageLimitWait } from "../goal-usage-limit.ts";
-import { recoveryToolFailure, toolOperation } from "./task-recovery-policy.ts";
+import { recoveryToolFailure, recoveryOperation } from "./task-recovery-policy.ts";
 import { missingRunArtifact } from "./artifact-completion.ts";
 import { scheduleDurableExtractionForConversation } from "../mem0/conversation-extraction.ts";
 import { scheduleMemoryProfileSynthesisForConversation } from "../conversations/memory-profile.ts";
@@ -305,10 +305,18 @@ function driveSessionEventPump(
   // event from its previous turn. Bind lazily to the first durable run created
   // after the stream opens and do not let a zero-output idle event finalize it.
   let streamRun = getActiveRuntimeRun(session.row.id);
+  sink.answerOnStop((conversationId, id) => {
+    if (!streamRun || lostRunOwnership || persisted || !assistantText || session.row.conversation_id !== conversationId) return;
+    if (parseRuntimeRunDispatch(streamRun).clientMessageId === id && getRuntimeRun(streamRun.id)?.status === "active") {
+      return assistantText;
+    }
+  });
   // Persistence can seal a turn before its upstream terminal event arrives.
   // A voice follow-up opens SSE before submitting its next turn. Reusing this
   // pump in that gap replays the old answer and strands the new listener.
   sink.reuseWhile(() => !streamRun || getActiveRuntimeRun(session.row.id)?.id === streamRun.id);
+  // Undefined until a run has been bound. Null means a typed turn.
+  let voiceStatus: import("better-sqlite3").Statement<[string]> | null | undefined;
   const activeRunReference = () => {
     // The SSE connection is established before the prompt POST. Re-read the
     // durable run lazily so Hermes recovery receives the turn identity even
@@ -320,6 +328,14 @@ function driveSessionEventPump(
     // contexts still share that proof through SQLite.
     streamRun = getRuntimeRun(streamRun.id) ?? streamRun;
     const dispatch = parseRuntimeRunDispatch(streamRun);
+    // The row snapshot changes here, not on every word. Keep the durable
+    // cancellation check live without transferring the prompt and dispatch
+    // JSON through SQLite and parsing them again for each delta.
+    if (dispatch.voice === true) {
+      voiceStatus ??= db.prepare<[string]>("SELECT 1 FROM hermes_runs WHERE id = ? AND status = 'active'");
+    } else {
+      voiceStatus = null;
+    }
     return {
       messageId: dispatch.clientMessageId
         ? hermesMessageId(dispatch.clientMessageId)
@@ -327,6 +343,7 @@ function driveSessionEventPump(
       instruction: dispatch.runtimeText ?? streamRun.instruction,
       submitted: Boolean(dispatch.submittedAt),
       submittedAt: dispatch.submittedAt,
+      takenOver: Boolean(dispatch.takenOverAt),
     };
   };
   // A pump can take over a run that another pump started: Breadboard was
@@ -595,6 +612,7 @@ function driveSessionEventPump(
     let goalContinues = false;
     const emit = (
       event: NormalizedAgentEvent | { type: string; [k: string]: unknown },
+      voiceSnapshot?: string,
     ) => {
       if (event.type === "error") {
         const payload = event.payload as { code?: string; message?: string; recoverable?: boolean } | undefined;
@@ -604,7 +622,16 @@ function driveSessionEventPump(
       const viewed = event.type === "verification.updated"
         ? { ...event, payload: compactVerificationForTranscript(event.payload) }
         : event;
-      sink.emit(encoder.encode(encodeSseEvent(viewed.type === "done" && goalContinues ? { ...viewed, goalContinues: true } : viewed)));
+      if (voiceSnapshot) {
+        // This event owns an immutable snapshot of public words. A detached
+        // or blocked viewer may need only the last snapshot in this segment.
+        sink.emit(() => encoder.encode(encodeSseEvent(viewed)), { voiceSnapshot });
+      } else {
+        sink.emit(
+          encoder.encode(encodeSseEvent(viewed.type === "done" && goalContinues ? { ...viewed, goalContinues: true } : viewed)),
+          event.type === "assistant.delta" ? "draft" : undefined,
+        );
+      }
       // The turn is complete even while the upstream iterator is unwinding.
       // Retire its replay buffer now so a quick spoken follow-up cannot attach
       // to the previous answer. The pump still owns its asynchronous cleanup.
@@ -705,6 +732,7 @@ function driveSessionEventPump(
           lastRuntimeEventAt,
         }),
         awaitingPermission,
+        takenOver: active.takenOver === true,
         finalized: persisted,
         timedOut: silentStreamTimedOut,
         runAgeMs: streamRun ? now - Date.parse(streamRun.started_at) : undefined,
@@ -716,13 +744,20 @@ function driveSessionEventPump(
         return;
       }
       silentStreamTimedOut = true;
+      // "Never sent any output" describes only what this pump heard. A pump
+      // that took the run over (Breadboard restarted mid-turn) starts deaf, so
+      // a turn that had already run tools and drafted an answer for 25 minutes
+      // was reported as silent (2026-12-16). Judge by what the turn showed.
+      if (decision.kind === "silent_timeout") adoptSavedProgress();
+      const partway = decision.kind === "inactivity_timeout" ||
+        (decision.kind === "silent_timeout" && sawTurnOutput);
       emit({
         type: "error",
         sessionId: session.hermesSessionId,
         timestamp: new Date().toISOString(),
         payload: {
           code:
-            decision.kind === "inactivity_timeout"
+            partway
               ? "runtime_stream_stalled"
               : decision.kind === "dispatch_timeout"
                 ? "runtime_dispatch_stalled"
@@ -730,9 +765,11 @@ function driveSessionEventPump(
           message:
             decision.kind === "inactivity_timeout"
               ? "The agent stopped responding partway through this turn. The turn was stopped so you can try again."
-              : decision.kind === "dispatch_timeout"
-                ? "The agent could not be reached to start this turn. The turn was stopped so you can try again."
-                : "The agent accepted this turn but never sent any output. The turn was stopped so you can try again.",
+              : partway
+                ? "The agent lost this turn partway through, after Breadboard restarted or its connection dropped. The turn was stopped so you can try again."
+                : decision.kind === "dispatch_timeout"
+                  ? "The agent could not be reached to start this turn. The turn was stopped so you can try again."
+                  : "The agent accepted this turn but never sent any output. The turn was stopped so you can try again.",
           recoverable: true,
         },
       });
@@ -821,7 +858,7 @@ function driveSessionEventPump(
           toolName: event.payload.toolName,
           success: event.payload.success,
           summary: event.payload.summary,
-          operation: toolOperation(event.payload.details),
+          ...recoveryOperation(event.payload.toolName, event.payload.details),
           spotifyPlaybackPrepared: event.payload.spotifyPlaybackPrepared,
           ...(event.payload.success ? {} : { failure: recoveryToolFailure(event.payload) }),
           completedAt: event.timestamp,
@@ -1365,8 +1402,8 @@ function driveSessionEventPump(
             event.type === "permission.requested" ||
             event.type === "clarify.requested";
           if (!streamRun) {
-            streamRun = getActiveRuntimeRun(session.row.id);
-            assistantMessageId ??= activeRunReference().messageId;
+            const active = activeRunReference();
+            assistantMessageId ??= active.messageId;
           }
           hydrateGardenGrounding();
           hydrateProductSearch();
@@ -1378,11 +1415,14 @@ function driveSessionEventPump(
           if (!streamRun) continue;
           adoptSavedProgress();
 
-          // Save live metadata for headless turns and viewers opening mid-run.
-          // Never update a terminal row or allow a late event to revive a stop.
-          if (session.row.conversation_id && ["permission.requested", "clarify.requested", "tool.started",
-            "tool.completed", "reasoning.status", "assistant.usage"].includes(event.type) &&
-            (!("messageId" in event) || !event.messageId || !assistantMessageId || event.messageId === assistantMessageId) &&
+          // Keep the label and text durable before the event reaches viewers.
+          // A reasoning detail uses the same checkpoint for both fields below.
+          const matchesAssistant = !("messageId" in event) || !event.messageId ||
+            !assistantMessageId || event.messageId === assistantMessageId;
+          const thinkingDetail = event.type === "reasoning.status" && Boolean(event.payload.detail);
+          if (session.row.conversation_id && matchesAssistant && !thinkingDetail &&
+            ["permission.requested", "clarify.requested", "tool.started",
+              "tool.completed", "reasoning.status", "assistant.usage"].includes(event.type) &&
             getRuntimeRun(streamRun.id)?.status === "active") {
             const label = event.type === "permission.requested" ? "Waiting for permission"
               : event.type === "clarify.requested" ? "Waiting for your answer"
@@ -1428,15 +1468,17 @@ function driveSessionEventPump(
             // separate channel: the chat bubble still waits for classification,
             // and private reasoning never enters the speech stream. A segment
             // index lets playback continue after tools without repeating prose.
-            if (parseRuntimeRunDispatch(streamRun).voice === true &&
-                getRuntimeRun(streamRun.id)?.status === "active") {
+            // The dispatch deadline can discover a new run before the first
+            // upstream event. Bind that snapshot on demand as well.
+            if (voiceStatus === undefined) activeRunReference();
+            if (voiceStatus?.get(streamRun.id)) {
               emit({
                 type: "assistant.voice.delta",
                 sessionId: event.sessionId,
                 messageId: event.messageId,
                 timestamp: event.timestamp,
                 payload: { text: assistantText, segment: narrationSegments.length },
-              });
+              }, JSON.stringify([streamRun.id, event.sessionId, event.messageId, narrationSegments.length]));
             }
           } else if (event.type === "assistant.segment") {
             if (
@@ -1668,7 +1710,9 @@ function driveSessionEventPump(
               persistAssistantProgress({
                 conversationId,
                 clientMessageId: parseRuntimeRunDispatch(run).clientMessageId ?? "",
-                ...(event.type === "reasoning.status" ? { reasoning } : { progressNotes: narrationSegments }),
+                ...(event.type === "reasoning.status"
+                  ? { reasoning, activityLabel: matchesAssistant && event.payload.label ? event.payload.label : undefined }
+                  : { progressNotes: narrationSegments }),
               });
             });
           }

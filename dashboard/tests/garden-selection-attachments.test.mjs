@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
+import { DECISIONS_MODEL } from '../src/lib/ai-models.ts';
 import { normalizeUnifiedWorkflowDispatch, parseUnifiedWorkflowCommand } from '../src/lib/workflows/unified-command.ts';
 import { videoCapabilityRoute } from '../src/lib/hermes/video-capability.ts';
 import { markMessageSent } from '../src/lib/sent-message-entrance.ts';
+import { appendMessageReply, normalizeChatTextSelectionReference, wholeMessageReply } from '../src/lib/chat-text-selection.ts';
 import {
   attachmentOnlyMessageText,
   chatMessageAttachments,
@@ -44,6 +46,7 @@ function harness({ mode = 'chat', active = false, failSave = false } = {}) {
     performance, crypto, chatMessageAttachments, attachmentOnlyMessageText, markMessageSent,
     normalizeUnifiedWorkflowDispatch, parseUnifiedWorkflowCommand, videoCapabilityRoute,
     setExternalAgentStatus: status => assert.fail(status),
+    model: 'chat', DECISIONS_MODEL,
     input: question, chatAttachments: [{ ...document }],
     composerSelection: { id: 'selection:12345678', mode, sourceMessageId: 'msg_source', start: 0, end: 7, quote: 'passage' },
     canAskSelection: true, chatContentLoading: false,
@@ -101,6 +104,18 @@ for (const mode of ['chat']) {
     assert.equal(context.transcript[0].attachments[0].blobId, document.blobId);
   });
 }
+
+test('a Garden reply stack survives both the turn checkpoint and a failed save with the PDF', async () => {
+  const replies = appendMessageReply(wholeMessageReply('msg_2', 'First answer'), wholeMessageReply('msg_8', 'Second answer'));
+  const context = harness({ failSave: true });
+  context.composerSelection = replies;
+  vm.runInContext('submitComposer()', context);
+  await context.lastDispatch;
+  assert.deepEqual(normalizeChatTextSelectionReference(context.checkpoint.textSelection), replies);
+  assert.deepEqual(context.composerSelection, replies);
+  assert.equal(context.input, question);
+  assert.equal(context.chatAttachments[0].blobId, document.blobId);
+});
 
 test('a PDF-only reply to an active answer steers with both the file and quote', () => {
   const context = harness({ active: true });

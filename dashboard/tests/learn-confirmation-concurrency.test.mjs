@@ -272,7 +272,7 @@ describe("Learn confirmation concurrency guard", () => {
   test("the route rejects a changed selected model before confirmation or spawn", () => {
     assert.match(
       confirmRouteSource,
-      /const model = selectedModelForUser\(userId\);\s*const expectedModel = requireExpectedLearnModel\(body, model\)/,
+      /const model = resolveLearnRequestModel\(body, selectedModelForUser\(userId\)\);\s*const expectedModel = requireExpectedLearnModel\(body, model\)/,
     );
     const modelGuard = confirmRouteSource.indexOf(
       "const expectedModel = requireExpectedLearnModel(body, model)",

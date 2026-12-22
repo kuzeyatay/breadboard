@@ -10,6 +10,7 @@ import { build } from "esbuild";
 import ts from "typescript";
 import { chromium } from "playwright";
 import { teachingReviewHash } from "../src/lib/teaching-plan.ts";
+import { createHermesEventNormalizationState, normalizeHermesEvent } from "../src/lib/agent-runtime/hermes-events.ts";
 import { gardenProposalDecisionFixture } from "./helpers/garden-proposal-decision-fixture.mjs";
 
 // The standalone build generates this bundle too; a clean test checkout must
@@ -21,7 +22,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const original = '---\ntitle: Fields\nknowledge_type: learning-page\n---\n\n# Fields\n\nOld introduction.\n\n## Mathematics\n\n$E = F/q$\n\n[[other|Related page]]\n';
 const replacement = original.replace('knowledge_type: learning-page\n', 'knowledge_type: learning-page\nauthorship: "ai-written"\nauthorship_chars: "typed 0, pasted 0, ai 131"\n').replace("Old introduction.", "The word **electromagnetic** combines electric and magnetic fields.");
 
-test("Apply saves and updates the real reader before publication, including reload and retry", { timeout: 60000 }, async () => {
+test("reviewed and YOLO saves update the real Quartz reader before publication, including reload and retry", { timeout: 60000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "quartz-live-revision-"));
   const contentRoot = path.join(dir, "content"), garden = path.join(contentRoot, "physics");
   fs.mkdirSync(path.join(garden, "unit"), { recursive: true });
@@ -87,8 +88,11 @@ test("Apply saves and updates the real reader before publication, including relo
     const ui = await build({ stdin: { resolveDir: root, loader: "tsx", contents: `
       import React,{useRef,useState}from'react';import{createRoot}from'react-dom/client';
       import Cards,{InlineProposalCardsProvider}from'./src/app/components/hermes/inline-proposal-cards';
+      import{useLegacyAgentActivity}from'./src/app/components/hermes/use-legacy-agent-activity';
       import{useCanonicalQuartzDocument}from'./src/app/garden/use-canonical-quartz-document';
       function App(){const frame=useRef(null),[active,setActive]=useState({cluster:'physics',slug:'unit/fields'});
+        const activity=useLegacyAgentActivity();
+        window.handleChatEvent=activity.handleEvent;
         const reader=useCanonicalQuartzDocument(frame,${JSON.stringify(frameOrigin)},active,setActive);
         return <><iframe title="Garden" ref={frame} src=${JSON.stringify(frameOrigin)} style={{width:700,height:500}}/>
           {reader.error&&<p role="alert">{reader.error}<button onClick={reader.retry}>Retry reader</button></p>}
@@ -219,6 +223,37 @@ test("Apply saves and updates the real reader before publication, including relo
     const artifacts = path.join(root, ".tmp-garden-proposal-review"); fs.mkdirSync(artifacts, { recursive: true });
     await page.screenshot({ path: path.join(artifacts, "revision-applied-live-reader.png") });
     console.log(`Apply → saved file + visible revised article: ${elapsedMs} ms; publication still stalled; reload passed.`);
+
+    // The Garden chat tool completes without a proposal or a click. A stale
+    // static site must not mask this save while the publisher is still busy.
+    const saved = await module.exports.reviseGardenDocument({
+      userId: 1, clusterSlug: "physics", pageSlug: "unit/fields",
+      originalText: "A worked example.", patchOrReplacement: "A **directly saved** example.",
+    });
+    const state = createHermesEventNormalizationState();
+    const complete = async result => {
+      const [event] = normalizeHermesEvent({ type: "tool.complete", session_id: "reader",
+        payload: { name: "garden_propose_page_revision", tool_id: "edit", result },
+      }, "reader", "reader", state);
+      assert.equal(event.type, "tool.completed");
+      await page.evaluate(payload => window.handleChatEvent({ type: "tool", status: payload.success ? "completed" : "failed", ...payload }), event.payload);
+    };
+    await page.evaluate(() => {
+      window.pageChanges = [];
+      window.addEventListener("breadboard:garden-documents-changed", event => window.pageChanges.push(event.detail));
+    });
+    const result = { status: "applied", saved: true, gardenId: "physics", slug: saved.slug, relPath: saved.relPath, folder: saved.folder };
+    await complete({ ...result, status: "pending", saved: false });
+    await complete({ error: "Edit failed" });
+    assert.deepEqual(await page.evaluate(() => window.pageChanges), []);
+    await complete(result);
+    await reader.getByText("directly saved", { exact: true }).waitFor({ timeout: 5000 });
+    assert.deepEqual(await page.evaluate(() => window.pageChanges), [{ gardenId: "physics", slug: "unit/fields", folder: "unit" }]);
+    assert.equal(await page.locator("[data-proposal-id]").count(), 0);
+    await page.reload();
+    await reader.getByText("directly saved", { exact: true }).waitFor({ timeout: 5000 });
+    assert.equal(await page.getByRole("button", { name: "Apply revision" }).count(), 0);
+    assert.deepEqual(errors, []);
   } finally {
     await browser?.close();
     if (appServer) await new Promise(resolve => appServer.close(resolve));

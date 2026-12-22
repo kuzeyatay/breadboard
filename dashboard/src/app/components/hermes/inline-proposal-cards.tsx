@@ -68,7 +68,7 @@ function needsFreshRevision(error: ProposalError | null): boolean {
 function revisionRecoveryPrompt(proposal: PendingProposal): string {
   return [
     `Create a fresh revision proposal for page ${JSON.stringify(proposal.pageSlug)} in Garden ${JSON.stringify(proposal.gardenId)}. Proposal #${proposal.id} could not be applied because its source text does not match the current page.`,
-    "Read the current Markdown with garden_get_page, following nextOffset as needed. Recreate the same requested change against that exact source, preserving everything else. For a passage replacement, copy originalText verbatim and include enough context to match once. For a diff, copy complete source lines, including blank lines and punctuation. Validate the proposal before offering it. Leave the new revision pending for my review; do not apply it automatically.",
+    "Read the current Markdown with garden_get_page, following nextOffset as needed. Recreate the same requested change against that exact source, preserving everything else. For a passage replacement, copy originalText verbatim and include enough context to match once. For a diff, copy complete source lines, including blank lines and punctuation. Set reviewOnly to true to leave the new revision pending for my review and do not apply it automatically.",
     proposal.rationale ? `Requested change: ${proposal.rationale}` : "",
     "Previous proposal for reference only; its original passages must be read again:",
     JSON.stringify({ originalText: proposal.originalText ?? undefined, patchOrReplacement: proposal.content ?? "" }, null, 2),

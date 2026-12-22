@@ -6,8 +6,8 @@ import {
   normalizeAssistantReasoningEffort,
 } from '../src/lib/assistant-reasoning.ts';
 
-test('assistant reasoning defaults to high effort', () => {
-  assert.equal(DEFAULT_ASSISTANT_REASONING_EFFORT, 'high');
+test('assistant reasoning defaults to medium effort', () => {
+  assert.equal(DEFAULT_ASSISTANT_REASONING_EFFORT, 'medium');
 });
 
 test('assistant reasoning accepts every composer effort option', () => {

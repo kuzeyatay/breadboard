@@ -29,6 +29,8 @@ export interface LaunchBreadboardOptions {
   mockNativeDialogs?: boolean;
   executablePath?: string;
   packaged?: boolean;
+  /** Match the regular full-color GPU launch for the isolated session benchmark. */
+  measureSession?: boolean;
 }
 
 export interface BreadboardElectron {
@@ -65,6 +67,7 @@ export async function launchBreadboard(
   const packaged = options.packaged === true;
   const shell = run.env["BREADBOARD_QA_RESIDENCY_SHELL"];
   const developmentApp = run.env["BREADBOARD_QA_REPO_DESKTOP"] === "1";
+  const repoSession = developmentApp && run.env["BREADBOARD_QA_MEASURE_UI"] === "1";
   if (developmentApp && (packaged || shell || options.executablePath ||
       run.env["BREADBOARD_QA_MODE"] !== "1" || !run.electronArgs.includes("--breadboard-dev") ||
       !run.electronArgs.includes("--breadboard-qa") ||
@@ -76,12 +79,17 @@ export async function launchBreadboard(
   if (shell && (packaged || !/^\.tmp-qa-shell-[a-zA-Z0-9]{6}$/.test(shell))) {
     throw Error("The residency shell must be a local isolated desktop build");
   }
+  if (options.measureSession && (!packaged || !options.executablePath || options.mockNativeDialogs !== false)) {
+    throw Error("Session measurements require an explicit packaged executable and native dialogs");
+  }
   const args = packaged
-    ? ["--disable-gpu", `--breadboard-user-data-dir=${run.paths.userDataDir}`]
+    ? [...(options.measureSession ? [] : ["--disable-gpu"]), `--breadboard-user-data-dir=${run.paths.userDataDir}`]
     : [shell ? path.join(desktopRoot, shell) : desktopRoot, ...(run.env["BREADBOARD_QA_NATIVE_GPU"] === "1" ? [] : ["--disable-gpu"]), ...run.electronArgs];
 
   let launchArgs = args;
-  if (developmentApp && run.env["BREADBOARD_QA_MANUAL_RENDERER_POLICY"] !== "1") {
+  if (options.measureSession || (developmentApp && run.env["BREADBOARD_QA_MANUAL_RENDERER_POLICY"] !== "1")) {
+    // Apply the same first-launch switches before Electron starts. Otherwise
+    // Memory Saver relaunches the process and disconnects Playwright.
     const { MemorySaver } = createRequire(__filename)(path.join(desktopRoot, "dist/main/memory-saver.js"));
     launchArgs = new MemorySaver(run.paths.userDataDir, args).launchArgs();
   }
@@ -179,9 +187,9 @@ export async function launchBreadboard(
         if (Date.now() >= deadline) throw new Error("Startup view did not retire after Continue");
         await new Promise(resolve => setTimeout(resolve, 50));
       }
-      return waitForDashboardWindow(application, 90_000, dashboardOrigin(run));
+      return waitForDashboardWindow(application, 90_000, dashboardOrigin(run), repoSession || options.measureSession);
     },
-    dashboardPage: () => waitForDashboardWindow(application, 90_000, dashboardOrigin(run)),
+    dashboardPage: () => waitForDashboardWindow(application, 90_000, dashboardOrigin(run), options.measureSession),
     setDialogPlan: (plan) => installNativeDialogPlan(application, plan),
     externalOpenAttempts: () => readExternalOpenAttempts(application),
     securitySnapshot: () =>
@@ -269,6 +277,7 @@ export async function waitForDashboardWindow(
   application: ElectronApplication,
   timeoutMs = 90_000,
   origin?: string,
+  allowAuthenticatedTerminal = false,
 ): Promise<Page> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -279,7 +288,8 @@ export async function waitForDashboardWindow(
         if (page.isClosed() || !/^http:\/\/127\.0\.0\.1:\d+\//.test(page.url())) return false;
         const url = new URL(page.url());
         if (origin && url.origin !== origin) return false;
-        return /^\/(?:auth\/login|dashboard|new-tab)(?:\/|$)/.test(url.pathname);
+        return (allowAuthenticatedTerminal && url.pathname === "/terminal") ||
+          /^\/(?:auth\/login|dashboard|new-tab)(?:\/|$)/.test(url.pathname);
       });
     if (candidate) {
       await candidate.waitForLoadState("domcontentloaded", { timeout: 30_000 }).catch(() => {});

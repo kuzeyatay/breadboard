@@ -159,13 +159,9 @@ test("the Learning Map refreshes from server state even when the workspace is id
   assert.match(graph, /publishedRevision !== 'pending'/);
   assert.match(previewRoute, /asset === 'revision'/);
   assert.match(previewRoute, /publishedQuartzRevision/);
-  assert.match(graph, /window\.setInterval\(checkFreshness/);
-  assert.match(graph, /window\.addEventListener\('focus', checkFreshness\)/);
+  assert.match(graph, /presentedInterval\(checkFreshness, MAP_PREVIEW_FRESHNESS_POLL_MS, \{\s*deferCovered: true, focus: true/);
+  assert.match(graph, /poll\.stop\(\)/);
   assert.match(graph, /window\.addEventListener\('online', checkFreshness\)/);
-  assert.match(
-    graph,
-    /document\.addEventListener\('visibilitychange', checkWhenVisible\)/,
-  );
   assert.match(
     graph,
     /refresh: hashString\(`\$\{refreshKey\}:\$\{serverRefreshKey\}`\)/,

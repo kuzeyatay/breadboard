@@ -911,7 +911,7 @@ test("a human message ends the chain on both surfaces", () => {
 // belongs to a run that queued no launch and called no tool. Without carrying
 // the delegation across that seam, the one turn anybody opens the evidence
 // panel on showed no trace of the agent whose work the whole answer is.
-test("the hand-back turn carries the delegation into its own evidence", () => {
+test("the hand-back turn carries the delegation into its own evidence", async () => {
   for (const [name, text] of [
     ["terminal", conversationTurns],
     ["garden", gardenAdapter],
@@ -923,7 +923,9 @@ test("the hand-back turn carries the delegation into its own evidence", () => {
     assert.match(text, /carriedExternalAgentsForContinuation\(/, name);
     assert.match(text, /delegatedAgents: carriedDelegations/, name);
   }
-  assert.match(delegatedProvenance, /agent-launch-result:/);
+  const { agentLaunchContinuationIds } = await import("../src/lib/conversations/delegated-agent-provenance.ts");
+  assert.deepEqual(agentLaunchContinuationIds("<!-- agent-launch-result:worker-3 -->"), ["worker-3"]);
+  assert.deepEqual(agentLaunchContinuationIds("agent-launch-result:worker-3"), []);
   assert.match(delegatedProvenance, /carried: true/);
   // Only a hand-back carries one. An ordinary turn that happens to follow a
   // delegated run must not claim the worker as its own provenance.

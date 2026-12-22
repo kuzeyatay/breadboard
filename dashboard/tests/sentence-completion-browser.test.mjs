@@ -53,7 +53,7 @@ test('typed predictions append with Tab, cancel safely, and wrap with the real c
         const menuSearch=null,setMenuSearch=()=>{};
         const setSlashQuery=()=>{},setShowSlashCommands=()=>{},setShowCommandHub=()=>{},slashQueryAt=()=>null;
         const onKeyDown=undefined,walkMessageHistory=()=>false,queueHeld=false;
-        const uploadQueued=null,uploadQueuedRef=useRef(null),isAddingDocuments=false;
+        const isAddingDocuments=false, waitingForFiles=false, presentUploadTurn=()=>false;
         const canSubmit=Boolean(value.trim()),isSending=false,disabled=false;
         const submitMessage=()=>{window.sent.push(value);onChange('');};
         const handlePaste=()=>{},textareaStyle=undefined,placeholder='Ask anything';

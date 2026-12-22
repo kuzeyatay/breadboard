@@ -51,7 +51,7 @@ test("Learn humanization is a validated post-build pass, never a page-generation
   const publishStarts = learn.indexOf("mergeLearnEventLedgers(repositoryGardenDir, clusterDir)");
   assert.ok(criticFinished > learn.indexOf("learn_critic_loop_completed"));
   assert.ok(criticFinished < publishStarts);
-  assert.match(learn, /validate: \(\) => \{[\s\S]{0,500}verifyFinalArtifactNoMutation/);
+  assert.match(learn, /validate: (?:async )?\(\) => \{[\s\S]{0,500}verifyFinalArtifactNoMutation/);
   assert.match(postBuild, /path\.join\(gardenDir, "learning"\)/);
   assert.match(postBuild, /restoreOriginals\(originals\)/);
   assert.match(postBuild, /storedLearnTextHumanizerForUser/);

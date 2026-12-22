@@ -28,6 +28,7 @@ import { usePersonalize } from "./use-personalize";
 import { AUTH_CHANGED_EVENT } from "@/lib/auth-events";
 import { RECOMMENDATION_REFRESH_EVENT } from "@/lib/recommendations/types";
 import { RECALL_SETTINGS_CHANGED_EVENT } from "./recall-autostart-lifecycle";
+import { useAttachmentPreparation } from "./use-attachment-preparation";
 import { useChatDraft } from "./hermes/use-chat-draft";
 import {
   ChatSelectionMenu,
@@ -170,8 +171,9 @@ export default function PdfAssistant({
   const [chatQuestionTarget, setChatQuestionTarget] = useState<StarredMessageTarget | null>(null);
   const [input, setInput] = useState("");
   const [chatAttachments, setChatAttachments] = useState<ChatAttachment[]>([]);
-  const [addingAttachments, setAddingAttachments] = useState(false);
-  const [attachmentUploadError, setAttachmentUploadError] = useState('');
+  const [attachmentDraft, setAttachmentDraft] = useState(0);
+  const attachmentPreparation = useAttachmentPreparation(`${documentKey}:${attachmentDraft}`);
+  const { begin: beginAttachmentPreparation, busy: addingAttachments } = attachmentPreparation;
   const [preparing, setPreparing] = useState(false);
   const [preparationLabel, setPreparationLabel] = useState<string | undefined>();
   const [error, setError] = useState<string | null>(null);
@@ -198,8 +200,6 @@ export default function PdfAssistant({
   const [panelWidth, setPanelWidth] = useState(420);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
-  const attachmentDraftGenerationRef = useRef(0);
-  const pendingAttachmentsRef = useRef(0);
   const preparingRef = useRef(false);
   const sendGenerationRef = useRef(0);
   const mountedRef = useRef(true);
@@ -338,40 +338,29 @@ export default function PdfAssistant({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      attachmentDraftGenerationRef.current += 1;
     };
   }, [documentKey]);
 
   function resetAttachmentDraft() {
-    attachmentDraftGenerationRef.current += 1;
-    pendingAttachmentsRef.current = 0;
+    setAttachmentDraft(previous => previous + 1);
     setChatAttachments([]);
-    setAddingAttachments(false);
-    setAttachmentUploadError('');
   }
 
   async function addAttachmentFiles(files: File[]) {
     if (!files.length || loading || session.loadingSession) return;
-    const generation = attachmentDraftGenerationRef.current;
-    if (pendingAttachmentsRef.current === 0) setAttachmentUploadError('');
-    pendingAttachmentsRef.current += 1;
-    setAddingAttachments(true);
+    const preparation = beginAttachmentPreparation(files);
+    let errors: string[] = [];
     setError(null);
     try {
       const result = await extractChatAttachments(files);
-      if (!mountedRef.current || generation !== attachmentDraftGenerationRef.current) return;
+      if (!preparation.isCurrent()) return;
       setChatAttachments(current => [...current, ...result.attachments]);
-      if (result.errors.length) setAttachmentUploadError(current => [current, ...result.errors].filter(Boolean).join(' · '));
+      errors = result.errors;
       setError(result.warnings.join(" · ") || null);
     } catch (failure) {
-      if (!mountedRef.current || generation !== attachmentDraftGenerationRef.current) return;
-      const message = failure instanceof Error ? failure.message : "The files could not be attached. Try again.";
-      setAttachmentUploadError(current => [current, message].filter(Boolean).join(' · '));
+      errors = [failure instanceof Error ? failure.message : "The files could not be attached. Try again."];
     } finally {
-      if (mountedRef.current && generation === attachmentDraftGenerationRef.current) {
-        pendingAttachmentsRef.current -= 1;
-        setAddingAttachments(pendingAttachmentsRef.current > 0);
-      }
+      preparation.finish(errors);
     }
   }
 
@@ -614,6 +603,7 @@ export default function PdfAssistant({
       documentAttachment = saved?.type === "document" && pdfReadingCovers(saved.text, {
         wholeDocument: readWholeDocument,
         page: snapshot ? undefined : currentPage,
+        viewPage: currentPage,
       }) ? saved : undefined;
       if (!documentAttachment) {
         const attachment = await step("Reading the PDF", (stepSignal) =>
@@ -622,6 +612,7 @@ export default function PdfAssistant({
             /\.pdf$/i.test(fileName) ? fileName : `${fileName}.pdf`,
             stepSignal,
             ocrPages,
+            currentPage,
           ),
           pdfUploadTimeoutMs(0, pdf.numPages, readWholeDocument),
         );
@@ -663,10 +654,14 @@ export default function PdfAssistant({
           byte.toString(16).padStart(2, "0"),
         ).join("");
         const ocrPages = readWholeDocument ? undefined : snapshot ? [] : [currentPage];
-        const saved = pdfReadings.get(hash);
+        // The same PDF can have different course-specific conversions. Never
+        // carry a reading from one source (or an unrelated upload) to another.
+        const readingKey = `${sourceUrl || ""}:${hash}`;
+        const saved = pdfReadings.get(readingKey);
         documentAttachment = saved?.type === "document" && pdfReadingCovers(saved.text, {
           wholeDocument: readWholeDocument,
           page: snapshot ? undefined : currentPage,
+          viewPage: currentPage,
         }) ? saved : undefined;
         if (!documentAttachment) {
           // Keep every byte and all embedded text, but do not make a page question
@@ -684,11 +679,12 @@ export default function PdfAssistant({
               false,
               ocrPages,
               sourceUrl,
+              currentPage,
             ),
             pdfUploadTimeoutMs(ownedBytes.byteLength, pdf.numPages, readWholeDocument),
           );
           signal.throwIfAborted();
-          rememberPdfReading(hash, attachment);
+          rememberPdfReading(readingKey, attachment);
           documentAttachment = attachment;
         }
       }
@@ -697,6 +693,7 @@ export default function PdfAssistant({
     return [
       pdfViewContext({
         title,
+        wholeDocument: readWholeDocument,
         pageCount: pdf.numPages,
         pageNumber: currentPage,
         pages: snapshot?.pages ?? [currentPage],
@@ -773,7 +770,7 @@ export default function PdfAssistant({
       !question.trim() ||
       (!selection && (busy || preparingRef.current)) ||
       session.loadingSession ||
-      (source === "draft" && pendingAttachmentsRef.current > 0) ||
+      (source === "draft" && addingAttachments) ||
       loading
     ) {
       if (source === "queued") throw new Error("The PDF chat is not ready to send yet.");
@@ -1080,8 +1077,7 @@ export default function PdfAssistant({
           onInputChange={setInput}
           onAddDocuments={() => attachmentInputRef.current?.click()}
           onPasteFiles={addAttachmentFiles}
-          isAddingDocuments={addingAttachments}
-          attachmentUploadError={attachmentUploadError}
+          attachmentPreparation={attachmentPreparation}
           attachments={chatAttachments}
           onRemoveAttachment={index => setChatAttachments(current => current.filter((_, position) => position !== index))}
           onReplaceAttachment={(index, attachment) => setChatAttachments(current => current.map((item, position) => position === index ? attachment : item))}
@@ -1162,7 +1158,7 @@ export default function PdfAssistant({
                   {(input.trim() || chatAttachments.length > 0) && (
                     <button
                       type="button"
-                      disabled={busy || disabled}
+                      disabled={busy || disabled || addingAttachments}
                       onClick={() =>
                         void send(input, composerSelection ?? undefined, { attachments: [...chatAttachments] })
                       }

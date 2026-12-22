@@ -678,8 +678,11 @@ async function fakeAdapterRun({ abort = false, reportWrite = true } = {}) {
 test("the adapter projects completion and turns Runtime cancellation into local abort", async () => {
   const unrelated = await fakeAdapterRun({reportWrite:false});
   assert.equal(unrelated.outcome.edits, null, "an unclaimed file change does not belong to this chat");
+  assert.ok(unrelated.updates.every(update => update.events.every(event => !event.payload.liveCodeChanges)));
   const completed = await fakeAdapterRun();
   assert.equal(completed.outcome.status, "completed");
+  const live = completed.updates.flatMap(update => update.events).find(event => event.type === "tool.completed");
+  assert.deepEqual(live?.payload.liveCodeChanges, { filesChanged: 1, additions: 1, deletions: 0 });
   assert.ok(completed.updates.flatMap((update) => update.events)
     .some((event) => event.type === "run.completed"));
   const completedTerminal = completed.updates.flatMap((update) => update.events)

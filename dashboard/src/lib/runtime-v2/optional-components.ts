@@ -1,4 +1,5 @@
 import "server-only";
+import { ARCHIVE_DOWNLOAD, bookCatalog } from "./book-archive.ts";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -27,6 +28,12 @@ import { managedPayloadFilesPresent } from "../../../scripts/runtime-v2-bulk-pat
  * installed.
  */
 export const OPTIONAL_COMPONENTS = Object.freeze([
+  {
+    id: "swarmholler",
+    name: "Offline book search (Swarmholler)",
+    detail: ARCHIVE_DOWNLOAD,
+    probe: "runtime-v2/toolchains/swarmholler/swarmholler.db",
+  },
   {
     id: "vlm-ocr",
     name: "Local OCR model",
@@ -91,10 +98,13 @@ export interface OptionalComponentState {
   name: string;
   detail: string;
   installed: boolean;
+  linked?: boolean;
+  unavailable?: boolean;
 }
 
 /** Whether managed setup has finished installing this component. */
 export function optionalComponentInstalled(id: OptionalComponentId): boolean {
+  if (id === "swarmholler") return bookCatalog().installed;
   return probeInstalled(OPTIONAL_COMPONENTS.find((component) => component.id === id)!.probe);
 }
 
@@ -112,12 +122,19 @@ function probeInstalled(probe: string): boolean {
 }
 
 export async function readOptionalComponentStates(): Promise<OptionalComponentState[]> {
-  return OPTIONAL_COMPONENTS.map((component) => ({
-    id: component.id,
-    name: component.name,
-    detail: component.detail,
-    installed: probeInstalled(component.probe),
-  }));
+  return OPTIONAL_COMPONENTS.map(({ id, name, detail }) => {
+    if (id === "swarmholler") {
+      const { linked, installed, directory, problem } = bookCatalog();
+      if (problem) return { id, name, installed, unavailable: true, detail: problem };
+      if (linked) return {
+        id, name, linked, installed,
+        detail: installed ? "Searching the existing catalog in " + directory + " (read only)."
+          : "Reconnect the catalog drive or check config/swarmholler.json.",
+      };
+      return { id, name, detail, installed };
+    }
+    return { id, name, detail, installed: optionalComponentInstalled(id) };
+  });
 }
 
 function authority(userId: number): RuntimeJobAuthority {
@@ -131,6 +148,11 @@ export async function startOptionalComponentJob(
   action: OptionalComponentAction,
   signal?: AbortSignal,
 ): Promise<string> {
+  if (id === "swarmholler") {
+    const { linked, problem } = bookCatalog();
+    if (problem) throw new ManagedSetupExecutionError(409, "catalog_unavailable", problem);
+    if (linked) throw new ManagedSetupExecutionError(409, "catalog_linked", "The linked book catalog is managed outside Breadboard.");
+  }
   const snapshot = await submitManagedSetupJob({ userId, serviceId: id, action, signal });
   return snapshot.jobId;
 }

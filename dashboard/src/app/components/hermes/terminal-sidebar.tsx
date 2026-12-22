@@ -15,6 +15,7 @@ import { useLoadingTextReveal } from "../loading-text-reveal";
 import ReloadableFetchError from "../reloadable-fetch-error";
 import { ArtifactArchiveIcon } from "./artifact-panel";
 import RailDivider from "./rail-divider";
+import { useProgressiveRows, useStableRows } from "./progressive-rows";
 import type { RailResize } from "./use-rail-resize";
 import { CHAT_HIGHLIGHTS, chatHighlight } from "@/lib/conversations/highlights";
 import { conversationDisplayTitle, PRIMARY_ORIGIN_LABEL } from "@/lib/conversations/origin-label";
@@ -1380,7 +1381,7 @@ function SelectionBar({
 }
 
 export default function TerminalSidebar({
-  chats,
+  chats: listedChats,
   loading,
   error,
   onReloadHistory,
@@ -1410,6 +1411,9 @@ export default function TerminalSidebar({
   onToggleCollapsed,
   resize,
 }: Props) {
+  // Hosts rebuild every row object whenever any chat changes. Rows whose
+  // fields did not change keep their old object, so the memoized rows bail.
+  const chats = useStableRows(listedChats);
   // The rail only mounts once the dock is open, so reading the stored state
   // during the first render cannot desynchronize from server HTML.
   const [sections, setSections] = useState(readSectionState);
@@ -1462,6 +1466,23 @@ export default function TerminalSidebar({
       if (scheduledIds.has(chats[index].id)) chats.splice(index, 1);
     }
   }
+
+  // Recents is drawn progressively (see progressive-rows). Rows the rail must
+  // keep drawn wherever they sit: the open chat, the one whose menu is open,
+  // and the one being renamed.
+  let keepRecentIndex = -1;
+  recents.forEach((chat, index) => {
+    if (chat.id === activeChatId || chat.id === menuChatId || chat.id === frozen?.chatId) keepRecentIndex = index;
+  });
+  const {
+    shown: shownRecentCount,
+    scroller: recentsScroller,
+    spacer: recentsSpacer,
+  } = useProgressiveRows({
+    total: recents.length,
+    keepIndex: keepRecentIndex,
+  });
+  const shownRecents = shownRecentCount < recents.length ? recents.slice(0, shownRecentCount) : recents;
 
   const stopWorking = useCallback(() => {
     setMode("idle");
@@ -1712,6 +1733,7 @@ export default function TerminalSidebar({
           // clipped chat names would be noise, and hiding it keeps the rows out
           // of the tab order while the rail is shut.
           hidden={collapsed}
+          ref={recentsScroller}
           className="min-h-0 flex-1 overflow-y-auto px-2 pb-3"
         >
           {error && onReloadHistory ? (
@@ -1840,7 +1862,9 @@ export default function TerminalSidebar({
                   {mode === "highlighting" ? (
                     <HighlightBar pen={pen} onPickPen={setPen} onDone={stopWorking} />
                   ) : null}
-                  <ul ref={recentsReveal} className="space-y-0.5">{recents.map((chat) => renderRow(chat, true))}</ul>
+                  <ul ref={recentsReveal} className="space-y-0.5">{shownRecents.map((chat) => renderRow(chat, true))}</ul>
+                  {/* As tall as the undrawn rows, so the scrollbar matches the full list. */}
+                  {shownRecents.length < recents.length ? <div ref={recentsSpacer} aria-hidden="true" /> : null}
                 </>
               )
             ) : null}

@@ -237,17 +237,20 @@ export async function runRuntimeV2BackgroundWorker() {
   const abort = new AbortController();
   let fault = null;
   let heartbeat = null;
-  let acknowledged = false;
   const acknowledge = () => {
-    if (!acknowledged) { acknowledged = true; events.cancellationAcknowledged(); }
+    events.cancellationAcknowledged();
     abort.abort(new DOMException("Runtime cancellation requested", "AbortError"));
   };
-  const stop = startStopInput(acknowledge, (error) => { fault = error; acknowledge(); });
+  const stop = startStopInput(acknowledge, (error) => { fault = error; abort.abort(error); });
   try {
     events.ready();
-    if (stop.requested()) return;
     heartbeat = events.startHeartbeat();
     await heartbeat.ready;
+    // A cold start can outlast the native ready deadline. Let queued stdin
+    // reach the stop listener before importing any task with side effects.
+    await new Promise((resolve) => setImmediate(resolve));
+    if (fault) throw fault;
+    if (stop.requested()) return;
     const result = await executeRuntimeV2BackgroundRequest({
       request: launch.request,
       executionScope: launch.executionScope,
@@ -269,8 +272,8 @@ export async function runRuntimeV2BackgroundWorker() {
       console.error("[runtime-v2-background-worker] Execution failed:", error);
     }
   } finally {
-    try { await heartbeat?.stop(); } catch { process.exitCode = 1; }
     stop.close();
+    try { await heartbeat?.stop(); } catch { process.exitCode = 1; }
   }
 }
 

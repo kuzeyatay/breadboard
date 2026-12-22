@@ -1,9 +1,5 @@
 # geographic_grounding
 
-Use OpenStreetMap tools for facts about real places, addresses, coordinates, opening hours, proximity, distances and travel. General explanations need no lookup. Never invent facts or estimate time from distance.
+Use OpenStreetMap for real places, addresses, coordinates, hours, proximity, distances and travel. Skip general explanations. Resolve names once with map_search, coordinates with map_reverse, details with map_place_details. For local recommendations resolve the area then call map_nearby. Pass stable IDs or references to map_nearby and map_route. Directions require includeSteps: true and mode: "auto" (walk short routes, drive longer ones) unless walking, driving or cycling is specified. Quote distanceText and durationText exactly. Never invent facts or estimate time from distance.
 
-Resolve names once with `map_search`. Use `map_reverse` for coordinates and `map_place_details` for details. Pass only stable IDs or references to `map_nearby` (required for local recommendations after resolving the area) and `map_route`. For directions set `includeSteps: true` and `mode: "auto"` (walk short routes, drive longer ones) unless the user specifies walking, driving or cycling. Quote `distanceText` and `durationText` exactly.
-
-Resolve follow-ups via `map_get_selected_place`. Use `map_get_current_location`, `map_get_viewport`, prior results or active route as needed. If still ambiguous, ask the user. Only tools change map state. Recheck disputed values with the tool.
-
-If empty, say the information could not be verified from available map data and stop. Never silently widen or substitute. Name failed lookups.
+Resolve follow-ups via map_get_selected_place, map_get_current_location, map_get_viewport, prior results or active route. If still ambiguous, ask the user. Only tools change map state. Recheck disputed values. Name failed lookups. On empty results state what could not be verified from map data and stop. Never silently widen or substitute.

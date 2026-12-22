@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Settings, X } from "lucide-react";
 import NavigationLink from "@/app/components/navigation-link";
-import { useDesktopTabs } from "@/app/components/use-desktop-tabs";
+import { useDesktopTabFlag, useDesktopTabsForAction } from "@/app/components/use-desktop-tabs";
 import BrowserDownloadsButton from "@/app/browser/browser-downloads-button";
 import BrowserMenuControls from "@/app/browser/browser-menu-controls";
 import BrowserDownloadsPanel from "@/app/browser/browser-downloads";
@@ -20,15 +20,18 @@ import styles from "./terminal-browser-controls.module.css";
 export type Panel = "history" | "visited-pages" | "starred" | "downloads";
 
 export default function TerminalBrowserControls({ ownerKey }: { ownerKey: string }) {
-  const tabs = useDesktopTabs();
-  const current = tabs?.tabs.find(tab => tab.id === tabs.selfId);
-  const active = Boolean(current && current.id === tabs?.activeId);
+  const active = useDesktopTabFlag((tabs, selfId) => selfId === tabs.activeId && tabs.tabs.some(tab => tab.id === selfId));
+  const browsing = useDesktopTabFlag((tabs, selfId) => tabs.tabs.find(tab => tab.id === selfId)?.browser?.terminalOrigin === true);
+  const downloadsOpen = useDesktopTabFlag((tabs, selfId) => {
+    const current = tabs.tabs.find(tab => tab.id === selfId);
+    return current?.downloadsOpen ?? current?.browser?.downloadsOpen ?? false;
+  });
   const [panel, setPanel] = useState<Panel | null>(null);
-  if (current?.browser?.terminalOrigin) return null;
+  if (browsing) return null;
   return <>
     <div className={styles.controls}>
-      {tabs && <>
-        <BrowserDownloadsButton active={active} open={current?.downloadsOpen ?? current?.browser?.downloadsOpen ?? false} />
+      {active !== null && <>
+        <BrowserDownloadsButton active={active} open={downloadsOpen ?? false} />
         <BrowserMenuControls profileLabel={ownerKey} onPanel={setPanel} />
       </>}
       <NavigationLink href="/settings" label="Settings" aria-label="Settings" title="Settings" className="browser-toolbar-button" prefetch={false}>
@@ -41,13 +44,13 @@ export default function TerminalBrowserControls({ ownerKey }: { ownerKey: string
 
 export function TerminalLibrary({ panel, ownerKey, close }: { panel: Panel; ownerKey: string; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const tabs = useDesktopTabs();
+  const readTabs = useDesktopTabsForAction();
   const searches = useBrowserRecentSearches(ownerKey);
   const bookmarks = useBrowserSavedItems(ownerKey, bookmarksKey(ownerKey), browserBookmarksControl, normalizeBookmarks);
   const [error, setError] = useState("");
   useEffect(() => { dialog.current?.showModal(); }, []);
   async function navigate(input: string) {
-    if (await navigateBrowserFromHome(webDestinationUrl(input), tabs).catch(() => false)) close();
+    if (await navigateBrowserFromHome(webDestinationUrl(input), readTabs()).catch(() => false)) close();
     else setError("Couldn’t open this page. Try again.");
   }
   const closeButton = <button type="button" className="browser-terminal-close" aria-label="Close browser library" onClick={close}><X size={18} /></button>;

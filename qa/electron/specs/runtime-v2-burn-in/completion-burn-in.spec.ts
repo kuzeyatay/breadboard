@@ -172,7 +172,7 @@ test("actual Electron Runtime V2 completion burn-in", async ({ qa }, testInfo) =
         if (health.model?.id !== result.model.id || health.model?.revision !== result.model.revision ||
             health.model?.loaded !== true) throw new Error("The running Humanizer model did not match the rewrite.");
       });
-      await page.goto(new URL("/dashboard", page.url()).toString(), {
+      await page.goto(new URL("/terminal", page.url()).toString(), {
         waitUntil: "domcontentloaded",
         timeout: 180_000,
       });

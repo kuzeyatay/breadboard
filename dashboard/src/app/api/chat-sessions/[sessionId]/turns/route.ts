@@ -106,6 +106,7 @@ export async function POST(
       content,
       metadata: {
         gardenPreDispatch: true,
+        ...(body.decisionTurn === true ? { decisionTurn: true } : {}),
         responseStartedAt: createdAt,
         ...(branchGroupId ? { branchGroupId } : {}),
         ...(body.internalAgentContinuation === true

@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import esbuild from "esbuild";
 import AdmZip from "adm-zip";
+import { appendMessageReply, wholeMessageReply } from "../src/lib/chat-text-selection.ts";
 
 const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-steering-"));
 process.env.BREADBOARD_DATA_DIR = dataRoot;
@@ -363,6 +364,20 @@ test("a quoted correction reaches the runtime as scoped data and survives transc
   assert.equal((await (await request("quoted-correction", text, [], textSelection)).json()).deduplicated, true);
   const changed = { ...textSelection, sourceMessageId: "answer:other" };
   assert.equal((await (await request("quoted-correction", text, [], changed)).json()).code, "client_request_conflict");
+  assert.equal(state.calls.length, 1);
+});
+
+test("a stacked reply reaches the runtime and saved transcript in order as one correction", async () => {
+  const first = wholeMessageReply("answer:one", "The first answer.");
+  const second = wholeMessageReply("answer:two", "The second answer.");
+  const replies = appendMessageReply(first, second);
+  const text = "Compare these answers";
+  assert.equal((await request("reply-stack", text, [], replies)).status, 200);
+  assert.ok(state.calls[0].text.includes(JSON.stringify([first.quote, second.quote])));
+  const correction = conversations.listConversationMessages(state.session.row.conversation_id)[1];
+  assert.equal(correction.content, text);
+  assert.deepEqual(JSON.parse(correction.metadata).textSelection, JSON.parse(JSON.stringify(replies)));
+  assert.equal((await (await request("reply-stack", text, [], first)).json()).code, "client_request_conflict");
   assert.equal(state.calls.length, 1);
 });
 

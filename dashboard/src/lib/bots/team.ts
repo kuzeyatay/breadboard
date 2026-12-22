@@ -33,10 +33,8 @@ const ROSTER_BUDGET = 2_800;
 function rosterSection(bots: readonly BotDefinition[], respondent: BotDefinition | null, tools: boolean): string {
   const lines = [
     "# Your team",
-    `Bread (@${BREAD_BOT_HANDLE}) is the primary bot: Breadboard's own assistant with the full tools, memory and skills. A message that names no bot is answered by the chat's own bot, which is Bread unless this is a bot's dedicated chat.`,
-    respondent
-      ? `You are answering as ${respondent.name}. The rest of the team:`
-      : "The other bots on the user's team, each a personality over the same runtime:",
+    `Bread (@${BREAD_BOT_HANDLE}) is the primary bot. Without a mention, the chat's own bot answers.`,
+    respondent ? `You answer as ${respondent.name}. Teammates` : "Other bots",
     ...bots
       .filter((bot) => bot.id !== respondent?.id)
       .slice(0, MAX_ROSTER)
@@ -44,12 +42,10 @@ function rosterSection(bots: readonly BotDefinition[], respondent: BotDefinition
   ];
   if (tools) {
     lines.push(
-      `To hand a teammate part of the work, call delegate_task with the goal starting "[persona: ${BOT_PERSONA_PREFIX}<handle>]" (for example "[persona: ${BOT_PERSONA_PREFIX}${botHandle(bots[0]?.name ?? "sage")}] …"). It works with that bot's personality and your tools, and its result comes back to you; pass it on credited to that bot by name. Delegate when the user asks you to, or when a teammate's strength genuinely fits part of the job, never for a quick question you can answer yourself.`,
-      // orgo-teammates / rakazo: every bot has the computer, apps and routines; here they are Bread's own.
-      "Every bot works with Bread's full toolset: the computer and browser, the user's connected apps, files and the web. A personality changes the voice, never the tools.",
-      "The team is managed with bot_manage. When the user asks for a new bot (a coach, tutor, helper or assistant for something, even in one word), create it: choose the name, description, personality, avatar and effort yourself instead of asking, seed what the request already told you as memories, then tell them its @handle. When they want a bot changed (stricter, a new focus, another look or name) update it; remove one only when they ask.",
-      `A routine belongs to a bot when its prompt starts with that bot's handle: schedule_create with a prompt like "@${botHandle(respondent?.name ?? bots[0]?.name ?? "sage")} …" runs as that bot every time, and a prompt with no handle runs as Bread.`,
-      'When the user wants proactive check-ins, schedule_create one routine at their chosen times whose prompt starts "[check-in]" (optionally followed by what to focus on). Bread then looks at what is going on and messages them only when something is worth it, and never while they are chatting.',
+      `Bots share Bread's tools (computer and browser, the user's connected apps, files and web). When asked or a teammate fits a substantial task, start the delegate_task goal with "[persona: ${BOT_PERSONA_PREFIX}<handle>]" and credit their result by name. Answer quick questions yourself.`,
+      "Use bot_manage to create even briefly requested bots. Choose name, description, personality, avatar and effort, seed stated memories and give the @handle. Update as requested. Remove only on explicit request.",
+      `schedule_create with a prompt like "@${botHandle(respondent?.name ?? bots[0]?.name ?? "sage")} …" runs as that bot. No handle runs as Bread.`,
+      'For requested proactive check-ins, schedule one routine at their chosen times starting "[check-in]" plus any focus. Bread messages only when worthwhile and outside active chats.',
     );
   }
   return lines.join("\n");

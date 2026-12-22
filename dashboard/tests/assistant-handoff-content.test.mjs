@@ -41,6 +41,9 @@ test("a worker result and a returned synthesis remain visible answers", () => {
 });
 
 test("ordinary answers and failed or interrupted responses stay in the message", () => {
+  assert.equal(assistantVisibleContent("(stopped)", { interrupted: true }), "");
+  assert.equal(assistantVisibleContent("(stopped)", { interrupted: false }), "(stopped)");
+  assert.equal(assistantVisibleContent("An unfinished example", { interrupted: true }), "An unfinished example");
   for (const message of [
     { role: "assistant", content },
     { ...handoff, role: "user" },

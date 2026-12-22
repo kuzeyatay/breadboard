@@ -36,6 +36,7 @@ import {
   parseRuntimeRunDispatch,
 } from "@/lib/hermes/run-store.ts";
 import { resolveChatmockBaseUrl } from "@/lib/chatmock-server.ts";
+import { DEFAULT_ASSISTANT_REASONING_EFFORT } from "@/lib/assistant-reasoning.ts";
 import {
   getConversationById,
   getConversationMessageByClientId,
@@ -312,7 +313,7 @@ export async function POST(request: Request) {
         question: brief,
         model:
           dispatch.model?.modelID ?? dispatch.modelIdentity?.modelID ?? "",
-        reasoningEffort: dispatch.variant ?? "high",
+        reasoningEffort: dispatch.variant ?? DEFAULT_ASSISTANT_REASONING_EFFORT,
         baseUrl: resolveChatmockBaseUrl(request).baseURL,
       });
       startedRun = {

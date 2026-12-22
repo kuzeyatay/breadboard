@@ -3,8 +3,71 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readGardenPage, parseGardenReadNode, gardenPageExcerpt, gardenReadEntries, boundedGardenFileList, readGardenRetrievalNodes, selectedGardenDocumentContext, selectedGardenDocumentQuestionPrompt } from "../src/lib/hermes/garden-reader.ts";
+import { readGardenPage, parseGardenReadNode, gardenPageExcerpt, gardenReadEntries, boundedGardenFileList, readGardenRetrievalNodes, selectedGardenDocumentContext, selectedGardenDocumentQuestionPrompt, convertedSourceExcerpt } from "../src/lib/hermes/garden-reader.ts";
 import { hermesPromptText } from "../src/lib/agent-runtime/hermes-prompt.ts";
+
+test("a selected PDF can continue at exactly the same character in the primary transcription", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(),"selected-reading-"));
+  t.after(() => fs.rmSync(root,{recursive:true,force:true}));
+  const directory = path.join(root,"course","sources");
+  fs.mkdirSync(directory,{recursive:true});
+  const body = "## Page 1\n" + "A long lecture. ".repeat(450).trimEnd() + "\n\n## Page 2\nSecond page";
+  fs.writeFileSync(path.join(directory,"series.md"), "---\nsource_pdf: \"/course/assets/lecture.pdf\"\n---\n## Summary\n" +
+    "Generated outline. ".repeat(400) + "\n## Source material\n" + body + "\n## AnyDoc cross-check\nSecond version.");
+  const initial = await selectedGardenDocumentContext(root,"course",["series"],"Page 1");
+  const [first] = JSON.parse(initial.split("\n\n").at(-1));
+  assert.equal(first.view,"markdown");
+  const {node} = await readGardenPage(root,"course",first.relPath);
+  const next = convertedSourceExcerpt(node,{view:first.view,offset:first.nextOffset});
+  assert.equal((first.content+next.content).trim(),body);
+});
+
+test("range reads preserve primary equations, gaps, boundaries and continuation in Markdown", () => {
+  const note = [
+    "## Summary", "Before the conversion", "## Source material",
+    "> [!note] Document content to review", "> Long report.", "",
+    "## Page 1", "### Speed", String.raw`\(v=d/t\)`, "## Page 2", "![figure](diagram.png)",
+    "## Page 4", "A graph with 𝛼 ".repeat(1_000), "## Page 5", "End of body",
+    "## AnyDoc cross-check", "## Page 1", "second pass",
+  ].join("\n");
+  const node = parseGardenReadNode({folder:"sources",slug:"book",relPath:"sources/book.md"},note);
+  const read = args => convertedSourceExcerpt(node,args);
+  assert.equal(read({offset:0}), undefined);
+  const config = {view:"markdown", pdfPage:1, throughPage:4};
+  const first = read(config);
+  assert.match(first.coverage, /Figures have not been inspected/);
+  assert.match(first.review, /flagged/);
+  assert.match(first.content,/## Page 1\n### Speed\n\\\(v=d\/t\\\)/);
+  assert.match(first.content,/PDF 2: no text/);
+  assert.match(first.content,/PDF 3: no page label/);
+  const gap = read({...config,offset:first.content.indexOf("[PDF 3:")});
+  assert.equal(gap.startsOnPdfPage,undefined);
+  assert.equal(read({...config,offset:first.totalChars}).startsOnPdfPage,undefined);
+  assert.doesNotMatch(first.content,/second pass|Before the conversion|Long report/);
+  assert.ok(first.truncated && first.nextOffset > 11_990 && first.content.isWellFormed());
+  const second = read({...config,offset:first.nextOffset});
+  assert.equal(second.startsOnPdfPage,4);
+  assert.equal(second.nextOffset,null);
+  assert.equal(first.content.length + second.content.length,first.totalChars);
+  assert.equal((first.content+second.content).split("𝛼").length-1,1_000);
+  assert.doesNotMatch(second.content,/End of body/);
+  assert.equal(read({pdfPage:5}).content.trim(),"## Page 5\nEnd of body");
+  assert.equal(read({pdfPage:4,throughPage:3}).content,"");
+  assert.match(read({pdfPage:6,throughPage:9000000}).content,/6–9000000/);
+  const index = read({view:"page_index"});
+  assert.match(index.coverage,/Navigation only/);
+  assert.match(index.content,/5 End of body/);
+  assert.ok(index.content.length<500);
+  assert.equal(node.content, note);
+});
+
+test("range reads never silently substitute the first page or number unpaged prose", () => {
+  const node = text => ({type:"source-document",content:"## Source material\n"+text});
+  const unpaged = node("The numbers are unpaginated. ".repeat(10));
+  assert.match(convertedSourceExcerpt(unpaged,{view:"markdown"}).content,/unpaginated/);
+  assert.equal(convertedSourceExcerpt(unpaged,{pdfPage:1}).content,"");
+  assert.equal(convertedSourceExcerpt(node("## Page 1\nA\n## Page 1\nB"),{pdfPage:1}).content,"");
+});
 
 test("page excerpts preserve complete characters at the boundary and count the full note", () => {
   const entry = { slug: "fixture", folder: "", relPath: "fixture.md" };
@@ -150,6 +213,31 @@ test("Garden reads resolve published paths and return queryable body text past l
   assert.doesNotMatch(evidence, /metadata/);
   await assert.rejects(readGardenPage(root, "course", "../secret"), /Invalid/);
   await assert.rejects(readGardenPage(root, "course", "%2e%2e%2fsecret"), /Invalid/);
+});
+
+test("reader links can omit a prefix only for a unique, whole, encoded path in the requested Garden", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "garden-encoded-"));
+  t.after(() => fs.rmSync(root,{recursive:true,force:true}));
+  const put = (folder, text) => {
+    fs.mkdirSync(path.join(root,folder), { recursive:true });
+    fs.writeFileSync(path.join(root,folder,"reading.md"), text);
+  };
+  put("other/diary/chapter","Other garden");
+  put("course/notes/chapter","Intended");
+  put("course/notes/subchapter","Substring");
+  const link = "chapter%2Freading";
+  const read = slug => readGardenPage(root,"course",slug,undefined,"reader");
+  assert.equal((await read(link)).node.content,"Intended");
+  assert.equal((await readGardenPage(root,"course",link)).node,null);
+  assert.equal((await read("chapter/reading.md")).node,null);
+  assert.equal((await read("chapter%2freading.md")).node,null);
+  await assert.rejects(read("%2e%2e%2Fchapter%2Freading"), /Invalid/);
+  put("course/drafts/chapter","Another");
+  const ambiguous = await read(link);
+  assert.equal(ambiguous.node,null);
+  assert.deepEqual(ambiguous.availableMatches.map(m=>m.folder),["drafts/chapter","notes/chapter"]);
+  put("course/chapter","Exact");
+  assert.equal((await read(link)).node.content,"Exact");
 });
 
 test("missing or ambiguous slugs give exact alternatives and listings stay bounded", async (t) => {

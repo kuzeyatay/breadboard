@@ -39,7 +39,8 @@ test("Garden Chat starts a local draft and persists it on first send", () => {
   );
   assert.match(
     historyLoad,
-    /if \(!pendingNewChatRef\.current\) \{[\s\S]*selectChat\(sessions\[0\]\?\.id \?\? null\)/,
+    // (The newest chat that is not archived.)
+    /if \(!pendingNewChatRef\.current\) \{[\s\S]*selectChat\(sessions\.find\(\(session\) => !session\.archived\)\?\.id \?\? null\)/,
     "history loading must leave an intentional blank chat selected",
   );
   assert.match(workspace, /chatHistoryEpoch\.current \+= 1/);
@@ -54,7 +55,8 @@ test("Garden Chat keeps the selected transcript authoritative across async work 
   );
   assert.match(
     workspace,
-    /if \(activeChatId === null\) url\.searchParams\.delete\("chat"\);[\s\S]{0,120}url\.searchParams\.set\("chat", String\(activeChatId\)\)[\s\S]{0,300}window\.history\.replaceState/,
+    // A linked chat names itself; a temporary one leaves no restore pointer.
+    /if \(linkedChatId\) url\.searchParams\.set\("chat", linkedChatId\);\s*else if \(activeChatId === null \|\| temporaryChat\) url\.searchParams\.delete\("chat"\);[\s\S]{0,120}url\.searchParams\.set\("chat", String\(activeChatId\)\)[\s\S]{0,300}window\.history\.replaceState/,
     "the persisted tab URL must identify the transcript actually on screen",
   );
   const create = workspace.slice(
@@ -77,7 +79,8 @@ test("Garden Chat rename matches Terminal's optimistic inline contract", () => {
   // whatever was typed so far.
   assert.match(sidebar, /onBlur=\{commitRename\}/);
   assert.match(sidebar, /maxLength=\{200\}/);
-  assert.match(sidebar, /const visibleChats = frozen \? frozen\.chats : chats/);
+  assert.match(sidebar, /const allChats = frozen \? frozen\.chats : chats;/);
+  assert.match(sidebar, /const visibleChats = allChats\.filter/);
 
   // Renaming is never blocked by a chat that is still answering.
   const rename = workspace.slice(

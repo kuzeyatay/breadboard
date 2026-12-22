@@ -35,7 +35,7 @@ from .catalog import (
     iter_provider_specs,
     provider_spec,
 )
-from . import store
+from . import local_qwen, store
 from .types import ProviderError
 
 
@@ -85,6 +85,10 @@ def resolve_model(model: Any, *, _expanded: bool = False) -> ResolvedModel:
     every pre-existing ChatMock client expects.
     """
     raw = model.strip() if isinstance(model, str) else ""
+    # llama.cpp returns the bare alias in streaming chunks. A continuation
+    # using that alias must never enter the legacy unprefixed ChatGPT route.
+    if local_qwen.matches(raw):
+        raw = local_qwen.MODEL
 
     if raw.lower() == store.NO_MODEL_SENTINEL:
         raise NoDefaultModelError()
@@ -169,6 +173,8 @@ def default_fallback(model: Any) -> ResolvedModel | None:
     if preferred == store.NO_MODEL_SENTINEL:
         return None
     selected = resolve_model(model)
+    if local_qwen.matches(selected.public_model):
+        return None
     fallback = resolve_model(preferred)
     if fallback.is_unknown_external or (
         selected.provider.id == fallback.provider.id

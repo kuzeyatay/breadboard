@@ -45,7 +45,8 @@ test("attachment previews reject detached pointer click replays", () => {
 });
 
 test("PDF and video have a context menu while audio deliberately does not", () => {
-  assert.match(dialog, /source\.kind === "audio" \? \([\s\S]*?trigger[\s\S]*?: \([\s\S]*?<PreviewContextMenu/);
+  // A plain file has no page or player to open elsewhere either.
+  assert.match(dialog, /source\.kind === "audio"(?: \|\| source\.kind === "file")? \? \([\s\S]*?trigger[\s\S]*?: \([\s\S]*?<PreviewContextMenu/);
   assert.match(dialog, /Open \{label\} in new tab/);
   assert.match(dialog, /Open \{label\} in new window/);
 });
@@ -68,6 +69,9 @@ test("Garden focus chips reconnect saved source slugs to PDF and media URLs", ()
   assert.match(garden, /function gardenChatSourceAttachment\(/);
   assert.match(garden, /\/gardens\/\$\{encodeURIComponent\(clusterSlug\)\}\/pdf\//);
   assert.match(garden, /\/api\/gardens\/\$\{encodeURIComponent\(clusterSlug\)\}\/media\//);
-  assert.match(garden, /sourceAttachments=\{focusedSourceAttachments\}/);
-  assert.match(garden, /<AttachmentPreviewDialog[\s\S]*?toggleSelectedDocument/);
+  // Only the sources still attached to the draft.
+  assert.match(garden, /sourceAttachments=\{focusedSourceAttachments(?:\.filter\(\(source\) => stillAttached\(source\.name\)\))?\}/);
+  // A checked source sits in the composer as a document card that opens the
+  // same preview, and removing the card unchecks the source.
+  assert.match(garden, /<ComposerDocumentCard[\s\S]*?source=\{preview \?[\s\S]*?onRemove=\{\(\) => toggleSelectedDocument\(doc\.slug\)\}/);
 });

@@ -13,6 +13,7 @@ export const SERIAL_SCREEN_TEST_FILES = Object.freeze([
   "browser-address-suggestions-integration.test.js",
   "browser-context-menu-integration.test.js",
   "browser-downloads-popover-integration.test.js",
+  "browser-extension-host.test.js",
   "browser-fullscreen-integration.test.js",
   "browser-menu-integration.test.js",
   "browser-picture-in-picture-integration.test.js",

@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { EventEmitter } from "node:events";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
 import type { ClientRequest, ClientRequestConstructorOptions } from "electron";
 import { runElectronFixture } from "./helpers/run-electron-fixture";
@@ -11,9 +12,6 @@ import {
   BROWSER_EXTENSIONS_STATE_FILE,
   MAX_EXTENSION_ARCHIVE_BYTES,
   MAX_EXTENSION_UNPACKED_BYTES,
-  GOOGLE_PIP_EXTENSION_ID,
-  BrowserExtensionCompatibilityError,
-  browserExtensionCompatibilityError,
   browserExtensionInstallId,
   browserWebStoreInstallBootstrapScript,
   browserWebStoreInstallCleanupScript,
@@ -22,6 +20,7 @@ import {
   chromeWebStoreExtensionId,
   downloadChromeWebStorePackage,
   installChromeWebStorePackage,
+  stageChromeWebStorePackage,
   normalizeBrowserExtensionPaths,
   readBrowserExtensionIcon,
   readBrowserExtensionPaths,
@@ -189,14 +188,48 @@ function zip(entries: Array<{ name: string; contents: Buffer; unpackedSize?: num
   return Buffer.concat([localBytes, centralBytes, end]);
 }
 
-function crx2(publicKey: Buffer, payload: Buffer): Buffer {
+const developer = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const publicKey = developer.publicKey.export({ type: "spki", format: "der" });
+
+function crx2(payload: Buffer): Buffer {
+  const signature = sign("sha1", payload, developer.privateKey);
   const header = Buffer.alloc(16);
   header.write("Cr24", 0, "ascii");
   header.writeUInt32LE(2, 4);
   header.writeUInt32LE(publicKey.length, 8);
-  header.writeUInt32LE(1, 12);
-  return Buffer.concat([header, publicKey, Buffer.from([1]), payload]);
+  header.writeUInt32LE(signature.length, 12);
+  return Buffer.concat([header, publicKey, signature, payload]);
 }
+
+function crx3(payload: Buffer) {
+  const { publicKey: key, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const spki = key.export({ type: "spki", format: "der" });
+  const signed = Buffer.concat([Buffer.from([10, 16]), createHash("sha256").update(spki).digest().subarray(0, 16)]);
+  const length = Buffer.alloc(4);
+  length.writeUInt32LE(signed.length);
+  const signature = sign("sha256", Buffer.concat([Buffer.from("CRX3 SignedData\0"), length, signed, payload]), privateKey);
+  const proof = Buffer.concat([Buffer.from([10, spki.length]), spki, Buffer.from([18, signature.length]), signature]);
+  const header = Buffer.concat([Buffer.from([26, proof.length | 128, 1]), proof, Buffer.from([130, 241, 4, signed.length]), signed]);
+  const prefix = Buffer.alloc(12);
+  prefix.write("Cr24");
+  prefix.writeUInt32LE(3, 4);
+  prefix.writeUInt32LE(header.length, 8);
+  return { id: chromeExtensionIdFromPublicKey(spki), archive: Buffer.concat([prefix, header, payload]) };
+}
+
+test("the developer signature covers the package before any files are extracted", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-store-signature-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const payload = zip([{ name: "manifest.json", contents: Buffer.from('{"name":"Sample","version":"1","manifest_version":3}') }]);
+  for (const { id, archive } of [crx3(payload), { id: chromeExtensionIdFromPublicKey(publicKey), archive: crx2(payload) }]) {
+    const staged = stageChromeWebStorePackage(dir, id, archive);
+    staged.discard();
+    const corrupted = Buffer.from(archive);
+    corrupted.writeUInt8(1, corrupted.length - 1);
+    assert.throws(() => stageChromeWebStorePackage(dir, id, corrupted), /signature is invalid/);
+    assert.deepEqual(fs.readdirSync(path.join(dir, "browser-extensions")), []);
+  }
+});
 
 test("browser extension paths are durable, bounded and deduplicated", () => {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "bb-browser-extensions-"));
@@ -258,14 +291,13 @@ test("the Web Store page gets a direct Breadboard install control", () => {
 test("a signed Web Store package is unpacked durably with a stable extension id", () => {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "bb-browser-web-store-"));
   try {
-    const publicKey = Buffer.from("fixture-public-key");
     const id = chromeExtensionIdFromPublicKey(publicKey);
     const manifest = Buffer.from(JSON.stringify({
       manifest_version: 3,
       name: "Fixture extension",
       version: "1.2.3",
     }));
-    const archive = crx2(publicKey, zip([
+    const archive = crx2(zip([
       { name: "manifest.json", contents: manifest },
       { name: "scripts/content.js", contents: Buffer.from("void 0;") },
     ]));
@@ -289,13 +321,12 @@ test("compressed extensions with filter data larger than 256 MiB install success
     assert.equal(path.dirname(path.resolve(fixture)), path.resolve(os.tmpdir()));
     fs.rmSync(fixture, { recursive: true, force: true });
   });
-  const publicKey = Buffer.from("large-filter-extension-fixture");
   const id = chromeExtensionIdFromPublicKey(publicKey);
   const manifest = Buffer.from(JSON.stringify({ manifest_version: 3, name: "Large filters", version: "1.0" }));
   // Reuse one compressed chunk so the regression does not need a huge fixture archive.
   const contents = Buffer.alloc(16 * 1024 * 1024, "filter-data\n");
   const rules = Array.from({ length: 20 }, (_, index) => ({ name: `data/rules/${index}.txt`, contents }));
-  const archive = crx2(publicKey, zip([{ name: "manifest.json", contents: manifest }, ...rules], true));
+  const archive = crx2(zip([{ name: "manifest.json", contents: manifest }, ...rules], true));
   assert.ok(archive.length < MAX_EXTENSION_ARCHIVE_BYTES);
   const installed = installChromeWebStorePackage(fixture, id, archive);
   let total = fs.statSync(path.join(installed, "manifest.json")).size;
@@ -308,29 +339,40 @@ test("compressed extensions with filter data larger than 256 MiB install success
   assert.equal(JSON.parse(fs.readFileSync(path.join(installed, "manifest.json"), "utf8")).key, publicKey.toString("base64"));
 });
 
-test("required unsupported browser APIs are reported without rejecting optional APIs or the PiP adapter", () => {
-  const manifest = { permissions: ["storage", "downloads", "contextMenus", "webNavigation", "downloads"] };
-  const error = browserExtensionCompatibilityError(manifest, "a".repeat(32));
-  assert.match(error!, /requires file downloads, context menus, page navigation events/);
-  assert.equal(browserExtensionCompatibilityError({ permissions: ["storage", "webRequest", "https://example.com/*"], optional_permissions: ["downloads"] }, "a".repeat(32)), undefined);
-  assert.equal(browserExtensionCompatibilityError({ permissions: ["contextMenus"] }, GOOGLE_PIP_EXTENSION_ID), undefined);
-  assert.match(browserExtensionCompatibilityError({ permissions: ["downloads"] }, GOOGLE_PIP_EXTENSION_ID)!, /file downloads/);
-  assert.equal(browserExtensionCompatibilityError({}, "a".repeat(32)), undefined);
-});
-
-test("incompatible packages do not replace an installed copy or leave a staged installation", t => {
-  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "bb-browser-incompatible-"));
+test("packages requesting browser-hosted APIs install with all permissions intact", t => {
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "bb-browser-extension-apis-"));
   t.after(() => {
     assert.equal(path.dirname(path.resolve(fixture)), path.resolve(os.tmpdir()));
     fs.rmSync(fixture, { recursive: true, force: true });
   });
-  const publicKey = Buffer.from("incompatible-extension-fixture");
   const id = chromeExtensionIdFromPublicKey(publicKey);
-  const makeArchive = (permissions: string[]) => crx2(publicKey, zip([{ name: "manifest.json", contents: Buffer.from(JSON.stringify({ manifest_version: 3, name: "Downloader", version: "1.0", permissions })) }]));
+  const makeArchive = (permissions: string[]) => crx2(zip([
+    { name: "manifest.json", contents: Buffer.from(JSON.stringify({ manifest_version: 3, name: "Downloader", version: "1.0", permissions })) },
+    { name: "empty.js", contents: Buffer.alloc(0) },
+  ], true));
   const installed = installChromeWebStorePackage(fixture, id, makeArchive(["storage"]));
-  const original = fs.readFileSync(path.join(installed, "manifest.json"), "utf8");
-  assert.throws(() => installChromeWebStorePackage(fixture, id, makeArchive(["downloads", "contextMenus", "webNavigation"])), BrowserExtensionCompatibilityError);
-  assert.equal(fs.readFileSync(path.join(installed, "manifest.json"), "utf8"), original);
+  const translated = stageChromeWebStorePackage(fixture, id, crx2(zip([
+    { name: "manifest.json", contents: Buffer.from(JSON.stringify({
+      manifest_version: 3, name: "__MSG_extName__", default_locale: "en", version: "2.0", permissions: ["history"],
+    })) },
+    { name: "_locales/en/messages.json", contents: Buffer.from('{"extName":{"message":"My Downloader"}}') },
+  ])));
+  assert.equal(translated.manifest.name, "My Downloader");
+  translated.discard();
+  assert.throws(() => translated.install(), /no longer available/);
+  const unavailable = stageChromeWebStorePackage(fixture, id, makeArchive(["history"]));
+  const root = path.dirname(installed);
+  const source = fs.readdirSync(root).find(item => item.startsWith("." + id + "-"));
+  assert.ok(source);
+  // Simulate a directory disappearing between the review and publication.
+  fs.renameSync(path.join(root, source), path.join(fixture, "unavailable"));
+  assert.throws(() => unavailable.install(), /ENOENT/);
+  unavailable.discard();
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(installed, "manifest.json"), "utf8")).permissions, ["storage"]);
+  const permissions = ["downloads", "webNavigation", "contextMenus", "sidePanel", "tabs", "storage"];
+  assert.equal(installChromeWebStorePackage(fixture, id, makeArchive(permissions)), installed);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(installed, "manifest.json"), "utf8")).permissions, permissions);
+  assert.equal(fs.statSync(path.join(installed, "empty.js")).size, 0);
   assert.deepEqual(fs.readdirSync(path.join(fixture, "browser-extensions")), [id]);
 });
 
@@ -340,19 +382,19 @@ test("oversized and misdeclared compressed extensions fail without replacing an 
     assert.equal(path.dirname(path.resolve(fixture)), path.resolve(os.tmpdir()));
     fs.rmSync(fixture, { recursive: true, force: true });
   });
-  const publicKey = Buffer.from("bounded-extension-fixture");
   const id = chromeExtensionIdFromPublicKey(publicKey);
   const manifest = Buffer.from(JSON.stringify({ manifest_version: 3, name: "Existing extension", version: "1.0" }));
-  const installed = installChromeWebStorePackage(fixture, id, crx2(publicKey, zip([{ name: "manifest.json", contents: manifest }])));
+  const installed = installChromeWebStorePackage(fixture, id, crx2(zip([{ name: "manifest.json", contents: manifest }])));
   const installedManifest = fs.readFileSync(path.join(installed, "manifest.json"), "utf8");
   const cases = [
     { label: "single file exceeds total limit", size: MAX_EXTENSION_UNPACKED_BYTES + 1, error: /unpacked browser extension is too large/ },
     { label: "files together exceed total limit", size: MAX_EXTENSION_UNPACKED_BYTES - manifest.length + 1, error: /unpacked browser extension is too large/ },
+    { label: "nonempty data claims zero length", size: 0, error: /larger than/ },
     { label: "deflated data exceeds declared size", size: 1, error: /larger than/ },
     { label: "deflated data is shorter than declared size", size: 100, error: /integrity check/ },
   ];
   for (const entry of cases) {
-    const archive = crx2(publicKey, zip([
+    const archive = crx2(zip([
       { name: "manifest.json", contents: manifest },
       { name: "data/rules.txt", contents: Buffer.from("filter-data"), unpackedSize: entry.size },
     ], true));
@@ -365,9 +407,8 @@ test("oversized and misdeclared compressed extensions fail without replacing an 
 test("Web Store packages cannot write outside their managed extension directory", () => {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "bb-browser-web-store-slip-"));
   try {
-    const publicKey = Buffer.from("another-fixture-public-key");
     const id = chromeExtensionIdFromPublicKey(publicKey);
-    const archive = crx2(publicKey, zip([
+    const archive = crx2(zip([
       { name: "../outside.txt", contents: Buffer.from("no") },
     ]));
     assert.throws(
@@ -383,18 +424,17 @@ test("Web Store packages cannot write outside their managed extension directory"
 test("the Web Store button retries a failed download, installs and restores an extension in Electron", async () => {
   const desktop = path.resolve(__dirname, "../..");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-web-store-install-"));
-  const publicKey = Buffer.from("web-store-integration-fixture");
   const id = chromeExtensionIdFromPublicKey(publicKey);
-  const archive = crx2(publicKey, zip([
+  const archive = crx2(zip([
     { name: "manifest.json", contents: Buffer.from(JSON.stringify({ manifest_version: 3, name: "Install fixture", version: "1.0" })) },
   ]));
   fs.writeFileSync(path.join(dir, "package.crx"), archive);
   fs.writeFileSync(path.join(dir, "extension-id.txt"), id);
-  const unsupportedKey = Buffer.from("unsupported-web-store-integration-fixture");
-  fs.writeFileSync(path.join(dir, "unsupported-id.txt"), chromeExtensionIdFromPublicKey(unsupportedKey));
-  fs.writeFileSync(path.join(dir, "unsupported.crx"), crx2(unsupportedKey, zip([
-    { name: "manifest.json", contents: Buffer.from(JSON.stringify({ manifest_version: 3, name: "Downloader fixture", version: "1.0", permissions: ["storage", "downloads", "contextMenus", "webNavigation"] })) },
-  ])));
+  const hosted = crx3(zip([
+    { name: "manifest.json", contents: Buffer.from(JSON.stringify({ manifest_version: 3, name: "Hosted API fixture", version: "1.0", permissions: ["storage", "downloads", "contextMenus", "webNavigation"] })) },
+  ]));
+  fs.writeFileSync(path.join(dir, "hosted-id.txt"), hosted.id);
+  fs.writeFileSync(path.join(dir, "hosted.crx"), hosted.archive);
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.NODE_TEST_CONTEXT;
@@ -404,6 +444,7 @@ test("the Web Store button retries a failed download, installs and restores an e
     assert.equal(result.status, 0, result.output);
   } finally {
     assert.equal(path.dirname(path.resolve(dir)), path.resolve(os.tmpdir()));
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    // Chromium's profile handles can outlive the browser process on Windows.
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

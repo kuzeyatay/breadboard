@@ -574,7 +574,7 @@ export default function CalendarClient({
         {!embedded && <NavbarFlowerWind showFlowers={showNavbarFlowers} />}
         {!embedded && (
           <Link
-            href="/new-tab"
+            href="/terminal"
             className="relative z-10 flex items-center gap-2 text-sm font-medium text-white"
             title="Back to breadboard"
           >

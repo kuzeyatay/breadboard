@@ -49,8 +49,8 @@ test("Unicode PDF filenames work for disk, saved edits, ranges, and revalidation
     });
     const module = {exports: {}};
     new Function("require", "module", "exports", bundle.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports);
-    const get = headers => module.exports.GET(
-      new Request("http://localhost/api/documents/introduction/source-pdf?clusterSlug=telecom-1", {headers}),
+    const get = (headers, method = "GET") => module.exports.GET(
+      new Request("http://localhost/api/documents/introduction/source-pdf?clusterSlug=telecom-1", {headers, method}),
       {params: Promise.resolve({slug: "introduction"})},
     );
 
@@ -77,6 +77,40 @@ test("Unicode PDF filenames work for disk, saved edits, ranges, and revalidation
         assert.equal(invalid.status, 416);
       }
     }
+    // The full body and each range own one consistent SQLite result. No
+    // transaction stays open while a slow HTTP client consumes the chunks.
+    const saved = Buffer.alloc(1024 * 1024 + 17);
+    for (let i = 0; i < saved.length; i++) saved[i] = i % 251;
+    saved.write("%PDF-1.7");
+    db.exec("DELETE FROM pdf_document_edits");
+    addEdit.run("introduction", saved);
+    const full = await get();
+    const range = { range: "bytes=17-890012" };
+    const partial = await get(range);
+    const head = await get(range, "HEAD");
+    assert.equal(head.status, 206);
+    assert.equal(head.body, null);
+    assert.equal(head.headers.get("content-length"), String(890013 - 17));
+    assert.equal((await get({}, "HEAD")).body, null);
+    const cancel = (await get()).body.getReader();
+    assert.equal((await cancel.read()).value.byteLength, 256 * 1024);
+    await cancel.cancel();
+    assert.equal((await cancel.read()).done, true);
+    assert.equal(db.inTransaction, false);
+    db.exec("UPDATE pdf_document_edits SET pdf_data = zeroblob(54)");
+    for (const [response, expected] of [[full, saved], [partial, saved.subarray(17, 890013)]]) {
+      assert.equal(Number(response.headers.get("content-length")), expected.length);
+      let offset = 0;
+      for await (const chunk of response.body) {
+        assert(chunk.length > 0 && chunk.length <= 256 * 1024);
+        assert(expected.subarray(offset, offset + chunk.length).equals(chunk));
+        offset += chunk.length;
+      }
+      assert.equal(offset, expected.length);
+    }
+    const changed = await get({ ...range, "if-range": full.headers.get("etag") });
+    assert.equal(changed.status, 200);
+    assert.deepEqual(Buffer.from(await changed.arrayBuffer()), Buffer.alloc(54));
     fs.mkdirSync(path.join(garden, 'sources'));
     fs.writeFileSync(path.join(garden, 'sources/telecom-1.md'), '---\nsource_file: Telecom.pdf\nsource_pdf: /telecom-1/assets/introduction.pdf\n---\n');
     const telecom = Buffer.from("%PDF-1.7\ntelecom annotation\n%%EOF");

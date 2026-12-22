@@ -51,6 +51,7 @@ export async function POST(request: Request) {
     const noNewWork = attempt > 0 && typeof blockedAt === "number" && tools.length <= blockedAt;
     const decision = await completionStopDecision({
       userId: session.user_id,
+      turnModel: dispatch?.modelIdentity?.modelID ?? dispatch?.model?.modelID,
       request: typeof body.request === "string" ? body.request : "",
       answer: typeof body.answer === "string" ? body.answer : "",
       earlier: strings(body.earlier, 4),

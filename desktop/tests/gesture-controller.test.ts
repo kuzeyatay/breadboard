@@ -111,6 +111,12 @@ test("concurrent opens launch once, start paused, and owned helper stops on app 
   await controller.close();
   assert.equal(f.commands.at(-1), "stop");
   assert.equal((await controller.request("state")).phase, "stopped");
+  controller.resumeAfterFailedQuit();
+  assert.equal(launches, 1);
+  assert.equal((await controller.request("start")).phase, "running");
+  assert.equal(launches, 2);
+  await controller.close();
+  assert.equal(f.commands.at(-1), "stop");
 });
 
 test("explicit stop also closes an adopted camera", async t => {

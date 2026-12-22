@@ -43,6 +43,9 @@ use thiserror::Error;
 // generation start atomically replaces it with its Registry-minted profile.
 const UNBOUND_SERVICE_ADMISSION_ESTIMATE_MB: u64 = MAX_COMMIT_LIMIT_MB;
 
+/// Give other processes time to release memory before another admission check.
+pub const SERVICE_RESOURCE_RECHECK_MS: u64 = 15_000;
+
 #[derive(Debug, Error)]
 pub enum DurableServiceStoreError {
     #[error(transparent)]
@@ -96,6 +99,16 @@ pub enum DurableServiceStoreError {
     },
     #[error(transparent)]
     ProcessOwner(#[from] ProcessOwnerError),
+}
+
+impl DurableServiceStoreError {
+    pub fn is_database_busy(&self) -> bool {
+        match self {
+            Self::Database(error) => crate::store::writer_busy(error),
+            Self::Store(error) => error.is_database_busy(),
+            _ => false,
+        }
+    }
 }
 
 /// Copyable observation of the authority phase retained by the generation-
@@ -1011,6 +1024,7 @@ enum ServiceTerminalProofKind {
     TreeExit {
         started_boundary_accepted: bool,
         accepted_stop: Option<ServiceStopCause>,
+        host_memory_pressure: bool,
     },
 }
 
@@ -1090,10 +1104,29 @@ impl JobStore {
     pub fn durable_service_snapshots(
         &self,
     ) -> Result<Vec<DurableServiceSnapshot>, DurableServiceStoreError> {
-        let batch = crate::service_environment::runtime_optimization_enabled(std::env::var_os(
+        self.read_service_snapshots(Self::service_batching_enabled())
+    }
+
+    pub fn service_batching_enabled() -> bool {
+        crate::service_environment::runtime_optimization_enabled(std::env::var_os(
             "BREADBOARD_RUNTIME_BATCH_STATUS",
-        ));
-        self.read_service_snapshots(batch)
+        ))
+    }
+
+    /// Valid only on this store during one controller pass. Read *before*
+    /// taking a snapshot. A concurrent commit can cause one extra read,
+    /// but can never label an old snapshot with a newer revision.
+    pub fn service_snapshot_revision(&self) -> Result<(u64, i64), DurableServiceStoreError> {
+        let connection = self
+            .connection
+            .lock()
+            .expect("runtime service store mutex poisoned");
+        // SQLite reports other connections in data_version and writes on
+        // our own connection (including trigger effects) in total_changes.
+        let external = connection
+            .prepare_cached("PRAGMA main.data_version")?
+            .query_row([], |row| row.get::<_, i64>(0))?;
+        Ok((connection.total_changes(), external))
     }
 
     fn read_service_snapshots(
@@ -1225,7 +1258,7 @@ impl JobStore {
             .connection
             .lock()
             .expect("runtime service store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = crate::store::begin_poll_write(&mut connection)?;
         ensure_service_registration_tx(&transaction, registration, now_ms)?;
         crate::managed_setup_guard::require_service_installation_access(
             &transaction, registration.service_id(),
@@ -1825,11 +1858,8 @@ fn query_service_tx(
     service_id: &str,
 ) -> Result<ServiceRow, DurableServiceStoreError> {
     connection
-        .query_row(
-            &format!("SELECT {SERVICE_COLUMNS} FROM runtime_services WHERE service_id=?1"),
-            params![service_id],
-            row_to_service,
-        )
+        .prepare_cached(&format!("SELECT {SERVICE_COLUMNS} FROM runtime_services WHERE service_id=?1"))?
+        .query_row(params![service_id], row_to_service)
         .optional()?
         .ok_or_else(|| DurableServiceStoreError::ServiceNotFound(service_id.into()))
 }
@@ -2266,8 +2296,10 @@ fn service_snapshot(
     {
         return Err(DurableServiceStoreError::CorruptService(service.service_id));
     }
-    let bounded_restart_pending = service.lifecycle_state == ServiceLifecycleState::Failed
-        && service.retry_required
+    let restart = durable_restart_status(&service)?;
+    // An unbound legacy failure has no retry time until registration supplies
+    // the manifest policy. A removed service will never receive that binding.
+    let bounded_restart_pending = matches!(restart, DurableServiceRestartStatus::Deferred(_))
         && !service.acquisition_closed
         && service.restart_attempts_in_window < service.max_restarts;
     let state = match (service.lifecycle_state, admission_denial.is_some()) {
@@ -2296,7 +2328,6 @@ fn service_snapshot(
             unreachable!("inconsistent admission block rejected above")
         }
     };
-    let restart = durable_restart_status(&service)?;
     let status = RuntimeServiceStatus {
         id: service.service_id,
         display_name: service.display_name,
@@ -2509,6 +2540,7 @@ fn durable_restart_terminal_state(
     service: &ServiceRow,
     retry_requested: bool,
     now_ms: u64,
+    minimum_backoff_ms: u64,
 ) -> Result<DurableRestartTerminalState, DurableServiceStoreError> {
     let retry_required = retry_requested && service.restart_policy == RestartPolicy::OnFailure;
     if !retry_required {
@@ -2532,8 +2564,10 @@ fn durable_restart_terminal_state(
     let next_restart_at_ms = if attempts_in_window >= service.max_restarts {
         window_ends_at_ms
     } else {
-        bounded_runtime_add(now_ms, durable_restart_backoff(bounds, attempts_in_window))
-            .min(window_ends_at_ms)
+        let delay = durable_restart_backoff(bounds, attempts_in_window)
+            .max(minimum_backoff_ms)
+            .min(bounds.maximum_backoff_ms);
+        bounded_runtime_add(now_ms, delay).min(window_ends_at_ms)
     };
     Ok(DurableRestartTerminalState {
         retry_required: true,
@@ -2768,14 +2802,15 @@ fn expire_service_leases_tx(
 ) -> Result<usize, DurableServiceStoreError> {
     require_monotonic_time(service, now_ms)?;
     let now = to_i64(now_ms, "service lease expiry time")?;
-    let expired = transaction.execute(
+    let expired = transaction.prepare_cached(
         "UPDATE runtime_service_leases SET lifecycle_state='released', released_at=?2,
          release_reason='timeout', updated_at=?2
          WHERE service_id=?1 AND lifecycle_state IN ('pending','active')
            AND expires_at<=?2",
-        params![service.service_id, now],
-    )?;
-    schedule_idle_if_eligible_tx(transaction, &service.service_id, now_ms)?;
+    )?.execute(params![service.service_id, now])?;
+    // Expiring a lease changes the lease table only. The caller read this
+    // row under the same write transaction, so its lifecycle is still valid.
+    schedule_idle_for_row_tx(transaction, service, now_ms)?;
     Ok(expired)
 }
 
@@ -2785,6 +2820,15 @@ fn schedule_idle_if_eligible_tx(
     now_ms: u64,
 ) -> Result<(), DurableServiceStoreError> {
     let service = query_service_tx(transaction, service_id)?;
+    schedule_idle_for_row_tx(transaction, &service, now_ms)
+}
+
+fn schedule_idle_for_row_tx(
+    transaction: &Transaction<'_>,
+    service: &ServiceRow,
+    now_ms: u64,
+) -> Result<(), DurableServiceStoreError> {
+    let service_id = service.service_id.as_str();
     if service.lifecycle_state != ServiceLifecycleState::Ready
         || service.idle_due_at.is_some()
         || !matches!(
@@ -3249,16 +3293,18 @@ pub(crate) fn reconcile_services_after_runtime_restart_tx(
     transaction: &Transaction<'_>,
     now_ms: i64,
 ) -> Result<(), StoreError> {
+    // Prior-generation handles are already drained. A corrected wall clock
+    // must not predate a lease's creation or advance the new service clock.
     transaction.execute(
         "UPDATE runtime_service_leases
-         SET lifecycle_state='released', released_at=?1,
-             release_reason='runtime-restart', updated_at=?1
+         SET lifecycle_state='released', released_at=MAX(created_at,updated_at,?1),
+             release_reason='runtime-restart', updated_at=MAX(created_at,updated_at,?1)
          WHERE lifecycle_state IN ('pending','active')",
         params![now_ms],
     )?;
     transaction.execute(
         "UPDATE runtime_admission_reservations
-         SET lifecycle_state='released', released_at=?1, updated_at=?1
+         SET lifecycle_state='released', released_at=MAX(updated_at,?1), updated_at=MAX(updated_at,?1)
          WHERE subject_kind='service' AND lifecycle_state IN ('pending','resident')",
         params![now_ms],
     )?;
@@ -3266,6 +3312,15 @@ pub(crate) fn reconcile_services_after_runtime_restart_tx(
         "UPDATE runtime_service_outbox
          SET lifecycle_state='superseded', updated_at=?1
          WHERE lifecycle_state IN ('pending','claimed')",
+        params![now_ms],
+    )?;
+    // Preserve the retry budget and remaining delay across a backwards jump.
+    // Otherwise an old retry timestamp can postpone startup for hours.
+    transaction.execute(
+        "UPDATE runtime_services
+         SET restart_window_started_at=MAX(0,restart_window_started_at-(last_observed_at-?1)),
+             next_restart_at=MAX(0,next_restart_at-(last_observed_at-?1))
+         WHERE last_observed_at>?1 AND restart_window_started_at IS NOT NULL",
         params![now_ms],
     )?;
     transaction.execute(
@@ -3895,37 +3950,245 @@ mod tests {
     }
 
     #[test]
+    fn polling_a_contended_database_preserves_pending_work_and_the_regular_timeout() {
+        let (directory, db) = store();
+        let search = registration("search");
+        let profile = admission_profile("search", RuntimeMode::Lean, 64);
+        let mut lease = acquire(&db, &search, "lease_1", 100);
+        let expires_at = lease.expires_at_ms();
+        let mut writer = rusqlite::Connection::open(directory.path().join("runtime-v2.sqlite3")).unwrap();
+        let lock = writer.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+        let ids = ["search".to_string()];
+        let busy_timeout = || {
+            db.connection.lock().unwrap().query_row("PRAGMA busy_timeout", [], |row| row.get::<_, u64>(0)).unwrap()
+        };
+        let original = busy_timeout();
+        assert!(original > 0);
+        for _ in 0..3 {
+            assert!(db.advance_durable_service_timers(&ids, 101).unwrap_err().is_database_busy());
+            assert!(db.advance_durable_service_time("search", 101).unwrap_err().is_database_busy());
+            assert!(matches!(db.poll_next_durable_service_intent(50, 101), Err(error) if error.is_database_busy()));
+            assert!(db.poll_durable_service_retry("search", 101).unwrap_err().is_database_busy());
+            assert!(matches!(
+                db.begin_durable_service_acquire(
+                    &search, &profile, "lease_2", 500, 101, AdmissionPolicy::default(), commit_sample,
+                ),
+                Err(error) if error.is_database_busy()
+            ));
+            assert!(db.renew_durable_service_lease(&mut lease, 101).unwrap_err().is_database_busy());
+            assert_eq!(lease.expires_at_ms(), expires_at);
+            assert!(db.release_durable_service_lease(
+                &lease, ServiceLeaseReleaseReason::Explicit, 101,
+            ).unwrap_err().is_database_busy());
+            assert!(db.claim_due_runtime_schedule(101).unwrap().is_none());
+            assert_eq!(db.reconcile_expired_idempotency_cancellations_online(1).unwrap(), 0);
+            assert_eq!(outbox_count(&db, Some("pending")), 1);
+            assert_eq!(db.durable_service_snapshot("search").unwrap().pending_leases, 1);
+            assert_eq!(busy_timeout(), original);
+        }
+        lock.rollback().unwrap();
+        db.advance_durable_service_timers(&ids, 102).unwrap();
+        let _claim = db.poll_next_durable_service_intent(50, 103).unwrap().unwrap();
+        assert!(db.poll_next_durable_service_intent(50, 104).unwrap().is_none());
+        assert_eq!(outbox_count(&db, Some("claimed")), 1);
+        assert_eq!(busy_timeout(), original);
+        assert!(!db.advance_durable_service_timers(&ids, 101).unwrap_err().is_database_busy());
+        assert_eq!(
+            db.release_durable_service_lease(&lease, ServiceLeaseReleaseReason::Explicit, 105).unwrap(),
+            ServiceLeaseReleaseDisposition::Released,
+        );
+        assert_eq!(
+            db.release_durable_service_lease(&lease, ServiceLeaseReleaseReason::Explicit, 106).unwrap(),
+            ServiceLeaseReleaseDisposition::AlreadyReleased,
+        );
+    }
+
+    #[test]
+    fn timer_sweep_preserves_expiry_stop_order_and_monotonic_time() {
+        let (_left, control) = store();
+        let (_right, batch) = store();
+        let ids = vec!["search".to_string(), "starting".into(), "reader".into()];
+        for db in [&control, &batch] {
+            insert_ready_idle_heavyweight(db, "search", 1, 200);
+            let _claim = acquire(db, &registration("starting"), "expiring", 110);
+            insert_ready_idle_heavyweight(db, "reader", 1, 200);
+        }
+        let stops = |db: &JobStore| {
+            let connection = db.connection.lock().unwrap();
+            let mut select = connection
+                .prepare("SELECT service_id FROM runtime_service_outbox WHERE stop_cause='idle' ORDER BY intent_id")
+                .unwrap();
+            select.query_map([], |row| row.get::<_, String>(0)).unwrap()
+                .collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        for time in [199, 200, 201, 609, 610, 700] {
+            for id in &ids {
+                control.advance_durable_service_time(id, time).unwrap();
+            }
+            batch.advance_durable_service_timers(&ids, time).unwrap();
+            assert_eq!(control.read_service_snapshots(false).unwrap(), batch.read_service_snapshots(true).unwrap());
+            assert_eq!(stops(&control), stops(&batch));
+            for id in &ids {
+                assert_eq!(next_service_time(&batch, id), time + 1);
+            }
+        }
+        assert_eq!(stops(&batch), ["search", "reader"]);
+        assert_eq!(batch.durable_service_snapshot("starting").unwrap().pending_leases, 0);
+        assert!(batch.advance_durable_service_timers(&ids, 699).is_err());
+    }
+
+    #[test]
+    fn timer_sweep_rolls_back_an_earlier_stop_on_a_late_clock_failure() {
+        let (_directory, db) = store();
+        insert_ready_idle_heavyweight(&db, "search", 1, 200);
+        db.register_durable_service(&registration("later"), 400).unwrap();
+        let before = db.read_service_snapshots(false).unwrap();
+        let prior = next_service_time(&db, "search");
+        let ids = ["search".into(), "later".into()];
+        assert!(db.advance_durable_service_timers(&ids, 300).is_err());
+        assert_eq!(db.read_service_snapshots(false).unwrap(), before);
+        assert_eq!(next_service_time(&db, "search"), prior);
+        assert_eq!(outbox_count(&db, None), 0);
+        db.advance_durable_service_timers(&ids, 401).unwrap();
+        assert_eq!(outbox_count(&db, None), 1);
+    }
+
+    #[test]
+    fn timer_sweep_and_a_simultaneous_acquire_have_one_winner() {
+        let (_directory, db) = store();
+        let service = insert_ready_idle_heavyweight(&db, "search", 1, 200);
+        db.register_durable_service(&registration("reader"), 100).unwrap();
+        let barrier = Barrier::new(2);
+        let request = thread::scope(|scope| {
+            let timers = scope.spawn(|| {
+                barrier.wait();
+                db.advance_durable_service_timers(&["reader".into(), "search".into()], 200)
+            });
+            barrier.wait();
+            let request = db.begin_durable_service_acquire(
+                &service,
+                &admission_profile("search", RuntimeMode::Lean, 64),
+                "competing",
+                500,
+                200,
+                AdmissionPolicy::default(),
+                commit_sample,
+            );
+            timers.join().unwrap().unwrap();
+            request
+        });
+        let now = db.durable_service_snapshot("search").unwrap();
+        match request {
+            Ok(DurableServiceAcquireResult::Acquired(lease)) => {
+                assert_eq!(lease.state(), ServiceLeaseClaimState::Active);
+                assert_eq!(now.active_leases, 1);
+                assert_eq!(outbox_count(&db, None), 0);
+                db.release_durable_service_lease(&lease, ServiceLeaseReleaseReason::Explicit, 201)
+                    .unwrap();
+            }
+            Err(DurableServiceStoreError::IdleStopPending { .. }) => {
+                assert_eq!(now.active_leases, 0);
+                assert_eq!(outbox_count(&db, None), 1);
+            }
+            _ => panic!("a ready generation must either accept the lease or stop"),
+        }
+        assert_eq!(next_service_time(&db, "reader"), 201);
+    }
+
+    #[test]
+    fn timer_sweep_revision_detects_own_and_external_writers() {
+        let (directory, db) = store();
+        db.register_durable_service(&registration("search"), 100).unwrap();
+        let start = db.service_snapshot_revision().unwrap();
+        let _ = db.read_service_snapshots(true).unwrap();
+        assert_eq!(start, db.service_snapshot_revision().unwrap());
+        db.advance_durable_service_time("search", 110).unwrap();
+        let local = db.service_snapshot_revision().unwrap();
+        assert_ne!(start.0, local.0);
+        let writer = Connection::open(directory.path().join("runtime-v2.sqlite3")).unwrap();
+        writer.execute("UPDATE runtime_services SET last_observed_at=120", []).unwrap();
+        let external = db.service_snapshot_revision().unwrap();
+        assert_ne!(local.1, external.1);
+        assert_eq!(next_service_time(&db, "search"), 121);
+    }
+
+    #[cfg(windows)]
+    fn cpu_us() -> u64 {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+
+        let zero = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+        // SAFETY: the current process pseudo-handle is always valid.
+        // All four output buffers are separate writable FILETIMEs.
+        let ok = unsafe {
+            GetProcessTimes(
+                GetCurrentProcess(),
+                &mut created,
+                &mut exited,
+                &mut kernel,
+                &mut user,
+            )
+        };
+        assert_ne!(ok, 0);
+        let ticks = |time: FILETIME| {
+            (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
+        };
+        (ticks(kernel) + ticks(user)) / 10
+    }
+
+    #[test]
+    #[ignore = "file-backed 33-service controller microbenchmark"]
+    fn benchmark_service_timer_sweep() {
+        use std::time::Instant;
+        let (_directory, db) = store();
+        let ids: Vec<_> = (0..33).map(|i| format!("worker_{i}")).collect();
+        for id in &ids {
+            db.register_durable_service(&registration(id), 100).unwrap();
+        }
+        let mut time = 101;
+        for pair in 0..5 {
+            for batch in [pair % 2 == 1, pair % 2 == 0] {
+                let mut locks = Vec::new();
+                let mut elapsed = Vec::new();
+                #[cfg(windows)]
+                let cpu = cpu_us();
+                for _ in 0..10 {
+                    time += 1;
+                    let begin = Instant::now();
+                    if batch {
+                        db.advance_durable_service_timers(&ids, time).unwrap();
+                        locks.push(begin.elapsed().as_micros());
+                    } else {
+                        for id in &ids {
+                            let single = Instant::now();
+                            db.advance_durable_service_time(id, time).unwrap();
+                            locks.push(single.elapsed().as_micros());
+                        }
+                    }
+                    elapsed.push(begin.elapsed().as_micros());
+                }
+                #[cfg(windows)]
+                let cpu = cpu_us() - cpu;
+                #[cfg(not(windows))]
+                let cpu = 0;
+                locks.sort_unstable();
+                elapsed.sort_unstable();
+                println!(
+                    "timers pair={pair} batch={batch} sweep_median_us={} tx_p95_us={} max_tx_us={} cpu_10_us={cpu}",
+                    elapsed[5], locks[(locks.len() * 95).div_ceil(100) - 1], locks[locks.len() - 1]
+                );
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "isolated SQLite status microbenchmark"]
     fn benchmark_batched_service_snapshots() {
         use std::time::Instant;
-
-        #[cfg(windows)]
-        fn cpu_us() -> u64 {
-            use windows_sys::Win32::Foundation::FILETIME;
-            use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
-
-            let zero = FILETIME {
-                dwLowDateTime: 0,
-                dwHighDateTime: 0,
-            };
-            let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
-            // SAFETY: the current process pseudo-handle is always valid.
-            // All four output buffers are separate writable FILETIMEs.
-            let ok = unsafe {
-                GetProcessTimes(
-                    GetCurrentProcess(),
-                    &mut created,
-                    &mut exited,
-                    &mut kernel,
-                    &mut user,
-                )
-            };
-            assert_ne!(ok, 0);
-            let ticks = |time: FILETIME| {
-                (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
-            };
-            (ticks(kernel) + ticks(user)) / 10
-        }
 
         let (_directory, store) = store();
         for i in 0..40 {
@@ -5102,6 +5365,38 @@ mod tests {
     }
 
     #[test]
+    fn busy_start_ack_and_preparation_failure_keep_one_authority_until_rechecked() {
+        for prepared in [true, false] {
+            let (directory, store) = store();
+            let _lease = acquire(&store, &registration("search"), "lease_1", 100);
+            let claim = store.poll_next_durable_service_intent(100, 101).unwrap().unwrap();
+            let mut writer = rusqlite::Connection::open(directory.path().join("runtime-v2.sqlite3")).unwrap();
+            let lock = writer.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+            let transition = if prepared {
+                store.acknowledge_durable_service_intent(claim, 102).unwrap_err()
+            } else {
+                store.finish_claimed_durable_service_start_preparation_failure(claim, 102).unwrap_err()
+            };
+            let (claim, error) = transition.into_parts();
+            assert!(error.is_database_busy());
+            assert!(store.poll_unacknowledged_service_intent(&claim, 103).unwrap_err().is_database_busy());
+            assert_eq!(outbox_count(&store, Some("claimed")), 1);
+            assert_eq!(active_service_reservations(&store), 1);
+            lock.rollback().unwrap();
+            assert!(store.poll_unacknowledged_service_intent(&claim, 104).unwrap());
+            if prepared {
+                let acknowledgement = store.acknowledge_durable_service_intent(claim, 105).unwrap();
+                assert_eq!(acknowledgement.disposition, ServiceIntentAckDisposition::Acked);
+                assert_eq!(outbox_count(&store, Some("acked")), 1);
+            } else {
+                store.finish_claimed_durable_service_start_preparation_failure(claim, 105).unwrap();
+                assert_eq!(active_service_reservations(&store), 0);
+            }
+            assert_eq!(outbox_count(&store, Some("claimed")), 0);
+        }
+    }
+
+    #[test]
     fn outbox_reclaim_fences_old_ack_and_persisted_ack_is_idempotent() {
         let (_directory, store) = store();
         let registration = registration("search");
@@ -5110,6 +5405,8 @@ mod tests {
             .claim_next_durable_service_intent(10, 101)
             .unwrap()
             .unwrap();
+        assert!(store.poll_unacknowledged_service_intent(&old, 110).unwrap());
+        assert!(!store.poll_unacknowledged_service_intent(&old, 111).unwrap());
         let current = store
             .claim_next_durable_service_intent(10, 111)
             .unwrap()
@@ -5127,6 +5424,10 @@ mod tests {
                 .unwrap(),
             ServiceIntentAckDisposition::Acked
         );
+        assert!(matches!(
+            store.poll_unacknowledged_service_intent(&current, 113),
+            Err(DurableServiceStoreError::OutboxFenceMismatch)
+        ));
         assert_eq!(
             store
                 .acknowledge_durable_service_intent_inner(&current, 113)
@@ -5202,12 +5503,13 @@ mod tests {
         let (_directory, store) = store();
         let registration = registration("search");
         let _lease = acquire(&store, &registration, "lease_1", 100);
-        let _claim = store
+        let claim = store
             .claim_next_durable_service_intent(100, 101)
             .unwrap()
             .unwrap();
 
         assert_eq!(store.begin_durable_service_shutdown(110).unwrap(), 0);
+        assert!(!store.poll_unacknowledged_service_intent(&claim, 111).unwrap());
         let snapshot = store.durable_service_snapshot("search").unwrap();
         assert_eq!(
             snapshot.status.state,
@@ -5413,6 +5715,51 @@ mod tests {
     }
 
     #[test]
+    fn clock_rollback_preserves_the_remaining_backoff_and_retry_budget() {
+        let (_directory, store) = store();
+        let registration = registration("search");
+        let _lease = acquire(&store, &registration, "lease_first", 10_000);
+        finish_next_start_not_created(&store, 10_001, 10_002, 10_003);
+        let _lease = acquire(&store, &registration, "lease_second", 10_013);
+        let second = finish_next_start_not_created(&store, 10_014, 10_015, 10_016);
+        let DurableServiceRestartStatus::Deferred(mut expected) = second.restart else {
+            panic!("expected a deferred start");
+        };
+        assert_eq!(expected.attempts_in_window, 1);
+        expected.eligible_at_ms -= 10_000;
+        expected.window_ends_at_ms -= 10_000;
+        {
+            let mut connection = store.connection.lock().unwrap();
+            let transaction = connection.transaction().unwrap();
+            reconcile_services_after_runtime_restart_tx(&transaction, 16).unwrap();
+            transaction.commit().unwrap();
+        }
+        let actual = store.durable_service_snapshot("search").unwrap();
+        assert_eq!(actual.restart, DurableServiceRestartStatus::Deferred(expected));
+    }
+
+    #[test]
+    fn clock_rollback_releases_stale_leases_without_advancing_the_new_generation() {
+        let (_directory, store) = store();
+        let registration = registration("search");
+        let _lease = acquire(&store, &registration, "lease_future", 10_000);
+        let mut connection = store.connection.lock().unwrap();
+        let transaction = connection.transaction().unwrap();
+        reconcile_services_after_runtime_restart_tx(&transaction, 50).unwrap();
+        let result: (String, i64, i64) = transaction.query_row(
+            "SELECT lifecycle_state, released_at, updated_at FROM runtime_service_leases
+             WHERE lease_id='lease_future'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!(result, ("released".into(), 10_000, 10_000));
+        transaction.commit().unwrap();
+        drop(connection);
+        assert_eq!(active_service_reservations(&store), 0);
+        let _replacement = acquire(&store, &registration, "lease_present", 51);
+    }
+
+    #[test]
     fn restart_releases_every_stale_authority_without_reviving_generation() {
         let (_directory, store) = store();
         let registration = registration("search");
@@ -5546,6 +5893,55 @@ mod tests {
                 window_exhausted: false,
             })
         );
+    }
+
+    #[test]
+    fn host_commit_pressure_waits_for_a_recheck_without_spending_the_restart_budget() {
+        for (maximum_backoff_ms, expected_delay_ms) in [(30_000, 15_000), (5_000, 5_000)] {
+            let (_directory, store) = store();
+            let mut registration = registration("recall");
+            let bounds = registration.restart_bounds.as_mut().unwrap();
+            bounds.window_ms = 300_000;
+            bounds.initial_backoff_ms = 1_000;
+            bounds.maximum_backoff_ms = maximum_backoff_ms;
+            let profile = admission_profile("recall", RuntimeMode::Lean, 64);
+            let first = acquire(&store, &registration, "lease_1", 100);
+            let start = acknowledge_next_start(&store, 101, 102);
+            let exit = ProcessTreeExit::service_classified_exit_after_started_for_test_in_scope(
+                store.generation_scope.clone(),
+                "recall",
+                first.generation(),
+                ProcessExitClassification::ResourceExhausted,
+            )
+            .with_memory_pressure_for_test();
+            let failed = store
+                .finish_durable_service_tree_exit_inner(&start, &exit, None, 103)
+                .unwrap();
+            let due = 103 + expected_delay_ms;
+            assert_eq!(failed.restart.next_attempt_at_ms(), Some(due));
+            let attempt = |at| {
+                store.begin_durable_service_acquire(
+                    &registration,
+                    &profile,
+                    "lease_2",
+                    500,
+                    at,
+                    AdmissionPolicy::default(),
+                    commit_sample,
+                ).unwrap()
+            };
+            assert!(matches!(
+                attempt(due - 1),
+                DurableServiceAcquireResult::RestartDeferred(DurableServiceRestartSchedule {
+                    attempts_in_window: 0,
+                    ..
+                })
+            ));
+            assert_eq!(active_service_reservations(&store), 0);
+            assert_eq!(outbox_count(&store, Some("pending")), 0);
+            assert!(matches!(attempt(due), DurableServiceAcquireResult::Acquired(_)));
+            assert_eq!(active_service_reservations(&store), 1);
+        }
     }
 
     #[test]
@@ -5725,7 +6121,11 @@ mod tests {
                 .unwrap();
         }
 
+        let legacy = store.durable_service_snapshot("search").unwrap();
+        assert_eq!(legacy.restart, DurableServiceRestartStatus::PolicyBindingRequired);
+        assert_eq!(legacy.status.state, RuntimeServiceState::Failed);
         let snapshot = store.register_durable_service(&registration, 200).unwrap();
+        assert_eq!(snapshot.status.state, RuntimeServiceState::Starting);
         assert_eq!(
             snapshot.restart,
             DurableServiceRestartStatus::Deferred(DurableServiceRestartSchedule {
@@ -5857,6 +6257,7 @@ mod tests {
                 ServiceTerminalProofKind::TreeExit {
                     started_boundary_accepted: true,
                     accepted_stop: None,
+                    host_memory_pressure: false,
                 },
                 104,
             )
@@ -5951,6 +6352,7 @@ mod tests {
                 ServiceTerminalProofKind::TreeExit {
                     started_boundary_accepted: true,
                     accepted_stop: None,
+                    host_memory_pressure: false,
                 },
                 103,
             )
@@ -6410,7 +6812,7 @@ impl JobStore {
             .connection
             .lock()
             .expect("runtime service store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = crate::store::begin_poll_write(&mut connection)?;
         let service = query_service_tx(&transaction, &lease.service_id)?;
         require_monotonic_time(&service, now_ms)?;
         expire_service_leases_tx(&transaction, &service, now_ms)?;
@@ -6467,7 +6869,7 @@ impl JobStore {
             .connection
             .lock()
             .expect("runtime service store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = crate::store::begin_poll_write(&mut connection)?;
         let service = query_service_tx(&transaction, &lease.service_id)?;
         require_monotonic_time(&service, now_ms)?;
         expire_service_leases_tx(&transaction, &service, now_ms)?;
@@ -6542,15 +6944,58 @@ impl JobStore {
             .connection
             .lock()
             .expect("runtime service store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let service = query_service_tx(&transaction, service_id)?;
-        require_monotonic_time(&service, now_ms)?;
-        expire_service_leases_tx(&transaction, &service, now_ms)?;
-        let current = query_service_tx(&transaction, service_id)?;
+        let transaction = crate::store::begin_poll_write(&mut connection)?;
+        Self::advance_service_time_tx(&transaction, service_id, now_ms)?;
+        let snapshot = service_snapshot_tx(&transaction, service_id)?;
+        transaction.commit()?;
+        Ok(snapshot)
+    }
+
+    /// The controller supplies the registry in dependency order. A timer
+    /// failure rolls back the entire sweep, including every StopTree intent.
+    pub fn advance_durable_service_timers(
+        &self,
+        service_ids: &[String],
+        now_ms: u64,
+    ) -> Result<(), DurableServiceStoreError> {
+        validate_runtime_time(now_ms)?;
+        for id in service_ids {
+            validate_identifier("serviceId", id).map_err(ServiceLeaseError::from)?;
+        }
+        let mut connection = self
+            .connection
+            .lock()
+            .expect("runtime service store mutex poisoned");
+        let transaction = crate::store::begin_poll_write(&mut connection)?;
+        for id in service_ids {
+            Self::advance_service_time_tx(&transaction, id, now_ms)?;
+        }
+        // Keep the single-service consistency checks inside the transaction.
+        batched_service_snapshots_tx(&transaction)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    fn advance_service_time_tx(
+        transaction: &Transaction<'_>,
+        service_id: &str,
+        now_ms: u64,
+    ) -> Result<(), DurableServiceStoreError> {
+        let service = query_service_tx(transaction, service_id)?;
+        expire_service_leases_tx(transaction, &service, now_ms)?;
+        // Only a ready service without an idle deadline can just have
+        // acquired one in expire_service_leases_tx.
+        let current = if service.lifecycle_state == ServiceLifecycleState::Ready
+            && service.idle_due_at.is_none()
+        {
+            query_service_tx(transaction, service_id)?
+        } else {
+            service
+        };
         if current.lifecycle_state == ServiceLifecycleState::Ready
             && current.idle_due_at.is_some_and(|due| due <= now_ms)
         {
-            let (pending, active) = active_lease_counts_tx(&transaction, service_id)?;
+            let (pending, active) = active_lease_counts_tx(transaction, service_id)?;
             if pending == 0 && active == 0 {
                 transaction.execute(
                     "UPDATE runtime_services SET lifecycle_state='stopping', idle_due_at=NULL,
@@ -6563,7 +7008,7 @@ impl JobStore {
                     ],
                 )?;
                 insert_service_intent_tx(
-                    &transaction,
+                    transaction,
                     service_id,
                     current.generation,
                     "stop_tree",
@@ -6572,14 +7017,11 @@ impl JobStore {
                 )?;
             }
         }
-        transaction.execute(
+        transaction.prepare_cached(
             "UPDATE runtime_services SET last_observed_at=?2, updated_at=?2
              WHERE service_id=?1",
-            params![service_id, to_i64(now_ms, "service time")?],
-        )?;
-        let snapshot = service_snapshot_tx(&transaction, service_id)?;
-        transaction.commit()?;
-        Ok(snapshot)
+        )?.execute(params![service_id, to_i64(now_ms, "service time")?])?;
+        Ok(())
     }
 
     /// Claims the oldest available StartTree/StopTree intent. An expired claim
@@ -6589,6 +7031,55 @@ impl JobStore {
         &self,
         claim_ttl_ms: u64,
         now_ms: u64,
+    ) -> Result<Option<DurableServiceOutboxClaim>, DurableServiceStoreError> {
+        self.claim_service_intent_inner(claim_ttl_ms, now_ms, false)
+    }
+
+    /// During an ordinary controller tick, an unavailable writer leaves all
+    /// intents pending. Report contention separately from an empty queue so
+    /// scheduling can defer too. A shutdown drain uses the blocking claim.
+    pub fn poll_next_durable_service_intent(
+        &self,
+        claim_ttl_ms: u64,
+        now_ms: u64,
+    ) -> Result<Option<DurableServiceOutboxClaim>, DurableServiceStoreError> {
+        self.claim_service_intent_inner(claim_ttl_ms, now_ms, true)
+    }
+
+    /// Validate a claim returned before acknowledgement because the database
+    /// was busy. Expiry and shutdown supersession discard the waiting command.
+    /// An already acknowledged row must never run a second CreateProcess.
+    pub fn poll_unacknowledged_service_intent(
+        &self,
+        claim: &DurableServiceOutboxClaim,
+        now_ms: u64,
+    ) -> Result<bool, DurableServiceStoreError> {
+        self.require_service_scope(&claim.scope)?;
+        validate_runtime_time(now_ms)?;
+        if claim.claim_expires_at_ms <= now_ms {
+            return Ok(false);
+        }
+        let mut connection = self.connection.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let transaction = crate::store::begin_poll_write(&mut connection)?;
+        let persisted = query_outbox_fence_tx(&transaction, claim.intent_id)?
+            .ok_or(DurableServiceStoreError::OutboxFenceMismatch)?;
+        if persisted.action != claim.action || persisted.claim_epoch != claim.claim_epoch {
+            return Err(DurableServiceStoreError::OutboxFenceMismatch);
+        }
+        let current = match persisted.state {
+            OutboxState::Superseded => false,
+            OutboxState::Claimed if persisted.claim_expires_at == claim.claim_expires_at_ms => true,
+            _ => return Err(DurableServiceStoreError::OutboxFenceMismatch),
+        };
+        transaction.commit()?;
+        Ok(current)
+    }
+
+    fn claim_service_intent_inner(
+        &self,
+        claim_ttl_ms: u64,
+        now_ms: u64,
+        poll: bool,
     ) -> Result<Option<DurableServiceOutboxClaim>, DurableServiceStoreError> {
         validate_runtime_time(now_ms)?;
         if claim_ttl_ms == 0 || claim_ttl_ms > MAX_TIMEOUT_MS {
@@ -6605,7 +7096,11 @@ impl JobStore {
             .connection
             .lock()
             .expect("runtime service store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = if poll {
+            crate::store::begin_poll_write(&mut connection)?
+        } else {
+            connection.transaction_with_behavior(TransactionBehavior::Immediate)?
+        };
         let candidate = transaction
             .query_row(
                 "SELECT intent_id, service_id, generation, action, stop_cause, claim_epoch
@@ -7032,7 +7527,13 @@ impl JobStore {
                 Ok(RetainedServiceReadinessProgress::Ready)
             }
             Err(error) => {
-                entry.phase = Some(RetainedServiceAuthority::Ready(ready));
+                entry.phase = Some(if error.is_database_busy() {
+                    // This listener may no longer be live by the next writable
+                    // tick. Recheck health and PID ownership before publication.
+                    RetainedServiceAuthority::Starting(ready.require_fresh_probe())
+                } else {
+                    RetainedServiceAuthority::Ready(ready)
+                });
                 Err(error)
             }
         }
@@ -7442,8 +7943,7 @@ impl JobStore {
                 .connection
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction = crate::store::begin_poll_write(&mut connection)?;
             let persisted = query_outbox_fence_tx(&transaction, claim.intent_id)?
                 .ok_or(DurableServiceStoreError::OutboxFenceMismatch)?;
             if persisted.state != OutboxState::Claimed
@@ -7493,7 +7993,7 @@ impl JobStore {
             // restarts) until someone issued an explicit retry. The bounded
             // restart window still keeps a prerequisite that stays missing
             // from being probed more than a few times per window.
-            let restart_terminal = durable_restart_terminal_state(&service, true, now_ms)?;
+            let restart_terminal = durable_restart_terminal_state(&service, true, now_ms, 0)?;
             let changed = transaction.execute(
                 "UPDATE runtime_services SET lifecycle_state='failed', retry_required=?7,
                  idle_due_at=NULL, last_error=?3, last_exited_generation=?2,
@@ -7544,13 +8044,36 @@ impl JobStore {
         service_id: &str,
         now_ms: u64,
     ) -> Result<DurableServiceSnapshot, DurableServiceStoreError> {
+        self.reset_service_for_retry_inner(service_id, now_ms, false)
+    }
+
+    /// The desktop's Retry control has a short request deadline. Never hold
+    /// the controller or its status readers behind another SQLite writer.
+    pub fn poll_durable_service_retry(
+        &self,
+        service_id: &str,
+        now_ms: u64,
+    ) -> Result<DurableServiceSnapshot, DurableServiceStoreError> {
+        self.reset_service_for_retry_inner(service_id, now_ms, true)
+    }
+
+    fn reset_service_for_retry_inner(
+        &self,
+        service_id: &str,
+        now_ms: u64,
+        poll: bool,
+    ) -> Result<DurableServiceSnapshot, DurableServiceStoreError> {
         validate_identifier("serviceId", service_id).map_err(ServiceLeaseError::from)?;
         validate_runtime_time(now_ms)?;
         let mut connection = self
             .connection
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = if poll {
+            crate::store::begin_poll_write(&mut connection)?
+        } else {
+            connection.transaction_with_behavior(TransactionBehavior::Immediate)?
+        };
         let service = query_service_tx(&transaction, service_id)?;
         require_monotonic_time(&service, now_ms)?;
         if matches!(
@@ -7660,7 +8183,7 @@ impl JobStore {
             .connection
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = crate::store::begin_poll_write(&mut connection)?;
         let persisted = query_outbox_fence_tx(&transaction, claim.intent_id)?
             .ok_or(DurableServiceStoreError::OutboxFenceMismatch)?;
         if persisted.claim_epoch != claim.claim_epoch
@@ -7719,7 +8242,7 @@ impl JobStore {
             .connection
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = crate::store::begin_poll_write(&mut connection)?;
         require_acknowledged_start_authority_tx(&transaction, authority)?;
         let service = query_service_tx(&transaction, service_id)?;
         require_monotonic_time(&service, now_ms)?;
@@ -7767,7 +8290,7 @@ impl JobStore {
             .connection
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = crate::store::begin_poll_write(&mut connection)?;
         require_acknowledged_start_authority_tx(&transaction, authority)?;
         let service = query_service_tx(&transaction, service_id)?;
         require_monotonic_time(&service, now_ms)?;
@@ -7832,7 +8355,7 @@ impl JobStore {
             .connection
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = crate::store::begin_poll_write(&mut connection)?;
         require_acknowledged_start_authority_tx(&transaction, authority)?;
         let service = query_service_tx(&transaction, service_id)?;
         require_monotonic_time(&service, now_ms)?;
@@ -7925,6 +8448,7 @@ impl JobStore {
             ServiceTerminalProofKind::TreeExit {
                 started_boundary_accepted: tree_exit.started_boundary_accepted(),
                 accepted_stop,
+                host_memory_pressure: tree_exit.memory_pressure_retry_mb().is_some(),
             },
             now_ms,
         )
@@ -7941,7 +8465,7 @@ impl JobStore {
         let last_error = service_not_created_message(error);
         // The durable message is a fixed category; keep the actual cause
         // (which pin, which check) in the runtime's stderr diagnostics.
-        eprintln!("[runtime-service] start not created: {error} ({error:?})");
+        runtime_log!("[runtime-service] start not created: {error} ({error:?})");
         self.finish_durable_service_generation_inner(
             authority,
             ServiceLifecycleState::Failed,
@@ -7975,13 +8499,28 @@ impl JobStore {
             .connection
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = crate::store::begin_poll_write(&mut connection)?;
         require_acknowledged_start_authority_tx(&transaction, authority)?;
         let service = query_service_tx(&transaction, service_id)?;
         require_monotonic_time(&service, now_ms)?;
         require_service_generation(&service, generation)?;
         let reservation_state = service_reservation_state_tx(&transaction, service_id)?;
-        let restart_terminal = durable_restart_terminal_state(&service, retry_required, now_ms)?;
+        // A tree stopped by the system commit guard immediately frees its
+        // memory. Starting it again one second later can consume that same
+        // headroom and the whole restart budget. Delay only proven pressure
+        // exits, preserving normal retries for per-process limits and faults.
+        let minimum_backoff_ms = match proof_kind {
+            ServiceTerminalProofKind::TreeExit { host_memory_pressure: true, .. } => {
+                SERVICE_RESOURCE_RECHECK_MS
+            }
+            _ => 0,
+        };
+        let restart_terminal = durable_restart_terminal_state(
+            &service,
+            retry_required,
+            now_ms,
+            minimum_backoff_ms,
+        )?;
         if service.last_exited_generation == Some(generation) {
             if service.lifecycle_state != target_state
                 || service.retry_required != restart_terminal.retry_required
@@ -7999,6 +8538,7 @@ impl JobStore {
                 ServiceTerminalProofKind::TreeExit {
                     started_boundary_accepted: false,
                     accepted_stop: None,
+                    ..
                 },
                 Some("pending"),
             ) => {}
@@ -8006,6 +8546,7 @@ impl JobStore {
                 ServiceTerminalProofKind::TreeExit {
                     started_boundary_accepted: true,
                     accepted_stop: None,
+                    ..
                 },
                 Some("pending" | "resident"),
             ) => {}
@@ -8013,6 +8554,7 @@ impl JobStore {
                 ServiceTerminalProofKind::TreeExit {
                     started_boundary_accepted: false,
                     accepted_stop: Some(_),
+                    ..
                 },
                 Some("pending"),
             ) if service.lifecycle_state == ServiceLifecycleState::Stopping => {}
@@ -8020,6 +8562,7 @@ impl JobStore {
                 ServiceTerminalProofKind::TreeExit {
                     started_boundary_accepted: true,
                     accepted_stop: Some(_),
+                    ..
                 },
                 Some("pending" | "resident"),
             ) if service.lifecycle_state == ServiceLifecycleState::Stopping => {}

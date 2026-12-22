@@ -211,6 +211,7 @@ export function useToast({ desktopOverlay = false, notificationCenter = false }:
   const [notifications, setNotifications] = useState<ChatNotificationRecord[]>([]);
   const [inboxStatus, setInboxStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [centerNotifications, setCenterNotifications] = useState<NotificationHistoryItem[]>([]);
+  const [failedUpdate, setFailedUpdate] = useState<{ ids: Set<string>; clear: boolean } | null>(null);
   const historyRequestRef = useRef(0);
   const notificationsRef = useRef<ChatNotificationRecord[]>([]);
   // Dismissed here, awaiting the server's confirmation on a later poll.
@@ -375,7 +376,9 @@ export function useToast({ desktopOverlay = false, notificationCenter = false }:
         : current.map(item => updated.has(item.id) ? { ...item, read: true } : item));
       for (const id of ids) dismissToast(id, true, false);
     } catch {
-      setInboxStatus('error');
+      // A successful background refresh doesn't mean the failed change
+      // was saved. Keep the error until the affected cards reflect it.
+      setFailedUpdate({ ids: new Set(ids), clear });
     }
   }, [dismissToast]);
   const dismissCenterNotification = useCallback((id: string) => { void updateCenterNotifications([id], true); }, [updateCenterNotifications]);
@@ -507,8 +510,13 @@ export function useToast({ desktopOverlay = false, notificationCenter = false }:
     [localToasts, notifications],
   );
 
+  const updateFailed = failedUpdate && centerNotifications.some(item =>
+    failedUpdate.ids.has(item.id) && (failedUpdate.clear || !item.read));
+  const status = inboxStatus === 'ready' && updateFailed
+    ? failedUpdate.clear ? 'dismiss-error' as const : 'read-error' as const
+    : inboxStatus;
   return { toasts, centerNotifications, addToast, dismissToast, dismissChatToasts, dismissLearnToasts,
-    dismissCenterNotification, readCenterNotification, clearCenterNotifications, inboxStatus, refreshNotifications: pollChatNotifications };
+    dismissCenterNotification, readCenterNotification, clearCenterNotifications, inboxStatus: status, refreshNotifications: pollChatNotifications };
 }
 
 function WebsiteNotificationPermissionCard({ toast }: { toast: ToastItem }) {
@@ -595,7 +603,7 @@ function ToastCard({
   const router = useRouter();
   const [reply, setReply] = useState(initialDraft?.text ?? '');
   const hasAssistantResponse = Boolean(toast.response);
-  const response = toast.clarification?.question ?? toast.response ?? '';
+  const response = toast.clarification?.question ?? toast.approval?.description ?? toast.response ?? '';
   // A room's notice quotes what people wrote; answering them happens in the room, not through the assistant.
   const aboutOrganization = isOrganizationNotificationSurface(toast.target?.surface);
   const canReply = Boolean(hasAssistantResponse && toast.target && !toast.question && !aboutOrganization);
@@ -877,13 +885,26 @@ export function Toaster({
         Math.min(bounds.bottom, clip.bottom, innerHeight) > Math.max(bounds.top, clip.top, 0);
     };
     const ids = visibleToasts.filter(toast => !toast.notificationPermission).map(toast => toast.id);
-    const pending = new Set<() => void>();
-    const announce = () => { pending.add(chimeForNotifications(ids, isVisible)); };
+    // Keep one cancellation signal for the current visibility period. Tab
+    // updates can run for hours without a single change to the card list.
+    let pending: AbortController | undefined;
+    const announce = () => {
+      if (!nativeVisible || !ids.length) return;
+      pending ??= new AbortController();
+      chimeForNotifications(ids, isVisible, pending.signal);
+    };
     const desktop = mode === 'desktop-overlay' ? desktopTabsBridge() : undefined;
     let disposed = false;
     const updateRegions = (state: Awaited<ReturnType<NonNullable<typeof desktop>['getTabsState']>>) => {
       if (disposed) return;
-      nativeRects = state.notificationVisibleRects;
+      const next = state.notificationVisibleRects;
+      const previous = nativeRects;
+      if (previous === next || (previous && next && previous.length === next.length &&
+          previous.every(({ x, y, width, height }, i) => {
+            const rect = next[i]!;
+            return x === rect.x && y === rect.y && width === rect.width && height === rect.height;
+          }))) return;
+      nativeRects = next;
       announce();
     };
     let receivedState = false;
@@ -892,7 +913,7 @@ export function Toaster({
     const unsubscribe = mode === 'desktop-overlay' ? onDesktopNotificationOverlayVisibility(visible => {
       nativeVisible = visible;
       if (visible) announce();
-      else { for (const cancel of pending) cancel(); pending.clear(); }
+      else { pending?.abort(); pending = undefined; }
     }) : null;
     const observer = new IntersectionObserver(announce, { threshold: 0.01 });
     for (const card of cards.values()) if (card) observer.observe(card);
@@ -904,7 +925,7 @@ export function Toaster({
     announce();
     return () => {
       disposed = true;
-      for (const cancel of pending) cancel();
+      pending?.abort();
       unsubscribe?.();
       unsubscribeRegions?.();
       observer.disconnect();
@@ -992,6 +1013,11 @@ export function Toaster({
   }, [onSizeChange, visibleToasts.length]);
 
   if (visibleToasts.length === 0) return null;
+  // globals.css hides this host in every desktop tab. Keep the inbox and
+  // read receipts active, but mount markdown and reply editors only in the
+  // native overlay that actually shows them. Browser pages own their cards.
+  if (mode === 'page' && typeof document !== 'undefined' &&
+      document.documentElement.dataset.breadboardDesktop === 'true') return null;
   return (
     <div
       ref={hostRef}

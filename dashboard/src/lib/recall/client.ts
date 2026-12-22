@@ -6,6 +6,7 @@
 // absent: a capability Breadboard does not call is a capability that cannot
 // leak through a prompt.
 
+import { setTimeout as delay } from "node:timers/promises";
 import { resolveRecallApiKey } from "./api-key.ts";
 import { getRecallConfig, type RecallConfig } from "./config.ts";
 import { RecallError } from "./errors.ts";
@@ -135,6 +136,40 @@ function asStringList(value: unknown): string[] {
 const MAX_HEALTH_BYTES = 1024 * 1024;
 const MAX_HISTORY_BYTES = 16 * 1024 * 1024;
 
+// Screenpipe admits as few as one uncached search. A recommendation alone
+// can ask for recent history and two topics concurrently. Serialize just
+// /search per recorder, without sharing any response or credential.
+const searchQueues = new Map<string, Set<() => void>>();
+const MAX_WAITING_SEARCHES = 12;
+
+async function takeSearchTurn(baseUrl: string, signal: AbortSignal): Promise<() => void> {
+  const queue = searchQueues.get(baseUrl) ?? new Set<() => void>();
+  const release = () => {
+    const next = queue.values().next().value;
+    if (next) {
+      queue.delete(next);
+      next();
+    } else searchQueues.delete(baseUrl);
+  };
+  if (!searchQueues.has(baseUrl)) {
+    searchQueues.set(baseUrl, queue);
+    return release;
+  }
+  if (signal.aborted || queue.size >= MAX_WAITING_SEARCHES) throw new RecallError("engine_busy");
+  return new Promise((resolve, reject) => {
+    const cancel = () => {
+      queue.delete(grant);
+      reject(new RecallError("engine_busy"));
+    };
+    const grant = () => {
+      signal.removeEventListener("abort", cancel);
+      resolve(release);
+    };
+    queue.add(grant);
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+}
+
 async function readRecorderText(response: Response, maxBytes: number): Promise<string> {
   const reader = response.body?.getReader();
   if (!reader) return "";
@@ -191,14 +226,22 @@ export class RecallClient {
     }: { method?: string; body?: unknown; timeoutMs?: number } = {},
   ): Promise<unknown> {
     const url = `${this.config.baseUrl}${endpoint}`;
+    const route = endpoint.split("?", 1)[0];
+    const search = method === "GET" && route === "/search";
+    const budget = timeoutMs ?? this.config.requestTimeoutMs;
+    const deadline = performance.now() + budget;
     const controller = new AbortController();
-    const timer = setTimeout(
-      () => controller.abort(),
-      timeoutMs ?? this.config.requestTimeoutMs,
-    );
+    const timer = setTimeout(() => controller.abort(), budget);
+    let release: (() => void) | undefined;
     try {
-      const response = await fetch(url, {
+      if (search) {
+        release = await takeSearchTurn(this.config.baseUrl, controller.signal);
+        if (controller.signal.aborted || performance.now() >= deadline) throw new RecallError("engine_busy");
+      }
+      const send = () => fetch(url, {
         method,
+        cache: "no-store",
+        redirect: "error",
         signal: controller.signal,
         headers: {
           "Content-Type": "application/json",
@@ -206,15 +249,31 @@ export class RecallClient {
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
+      let response = await send();
+      // Only the route's overload reply advertises a delay. A 503 from the
+      // privacy filter is a rejection and must never trigger a history fallback.
+      if (search && response.status === 503 && response.headers.has("retry-after")) {
+        void response.body?.cancel().catch(() => undefined);
+        const seconds = response.headers.get("retry-after")!.trim();
+        const wait = /^\d+$/.test(seconds) ? Number(seconds) * 1000 : Infinity;
+        if (wait >= deadline - performance.now()) throw new RecallError("engine_busy");
+        try { await delay(wait, undefined, { signal: controller.signal }); }
+        catch { throw new RecallError("engine_busy"); }
+        if (performance.now() >= deadline) throw new RecallError("engine_busy");
+        response = await send();
+      }
       if (!response.ok) {
         // An error body may contain screen text or may never finish streaming.
         // The status alone determines the public error.
         void response.body?.cancel().catch(() => {});
         if (response.status === 401 || response.status === 403) {
-          throw new RecallError("engine_auth_failed", { detail: `${method} ${endpoint}` });
+          throw new RecallError("engine_auth_failed", { detail: `${method} ${route}` });
+        }
+        if (search && response.status === 503 && response.headers.has("retry-after")) {
+          throw new RecallError("engine_busy");
         }
         throw new RecallError("engine_rejected", {
-          detail: `${method} ${endpoint} → HTTP ${response.status}`,
+          detail: `${method} ${route} → HTTP ${response.status}`,
         });
       }
 
@@ -224,17 +283,18 @@ export class RecallClient {
         return JSON.parse(text) as unknown;
       } catch {
         throw new RecallError("engine_rejected", {
-          detail: `${method} ${endpoint} → non-JSON body`,
+          detail: `${method} ${route} → non-JSON body`,
         });
       }
     } catch (error) {
       if (error instanceof RecallError) throw error;
       throw new RecallError("engine_unavailable", {
-        detail: `${method} ${endpoint}`,
+        detail: `${method} ${route}`,
         cause: error,
       });
     } finally {
       clearTimeout(timer);
+      release?.();
     }
 
   }
@@ -402,6 +462,19 @@ export class RecallClient {
           (asNumber(row.id) !== null ? `monitor ${asNumber(row.id)}` : "unknown monitor"),
         isDefault: row.is_default === true || row.default === true,
       };
+    });
+  }
+
+  /**
+   * Permanently remove everything recorded between two instants, including
+   * local video, audio and stills used only by that span. The recorder runs
+   * this as one transaction, so callers keep each span short.
+   */
+  async deleteHistory(start: Date, end: Date): Promise<void> {
+    await this.request("/data/delete-range", {
+      method: "POST",
+      body: { start: start.toISOString(), end: end.toISOString(), local_only: true },
+      timeoutMs: 120_000,
     });
   }
 

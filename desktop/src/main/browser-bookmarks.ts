@@ -55,8 +55,8 @@ export function writeBrowserBookmarks(
   configDir: string,
   ownerKey: string,
   bookmarks: BrowserBookmark[],
-): void {
-  writeSavedSites(configDir, BROWSER_BOOKMARKS_STATE_FILE, ownerKey, bookmarks);
+): BrowserBookmark[] {
+  return writeSavedSites(configDir, BROWSER_BOOKMARKS_STATE_FILE, ownerKey, bookmarks);
 }
 
 /** Start-page shortcuts use their own collection, separate from starred pages. */
@@ -70,14 +70,16 @@ export function writeBrowserShortcuts(configDir: string, ownerKey: string, short
   writeSavedSites(configDir, BROWSER_SHORTCUTS_STATE_FILE, ownerKey, shortcuts);
 }
 
-function writeSavedSites(configDir: string, fileName: string, ownerKey: string, bookmarks: BrowserBookmark[]): void {
+function writeSavedSites(configDir: string, fileName: string, ownerKey: string, bookmarks: BrowserBookmark[]): BrowserBookmark[] {
   if (!isBrowserBookmarkOwnerKey(ownerKey) || !isBrowserBookmarks(bookmarks)) {
     throw new Error("Invalid browser bookmarks");
   }
   const state = readState(configDir, fileName);
+  const previous = state.owners[ownerKey] ?? [];
   state.owners[ownerKey] = bookmarks;
   atomicWriteFile(
     path.join(configDir, fileName),
     JSON.stringify(state, null, 2),
   );
+  return previous;
 }

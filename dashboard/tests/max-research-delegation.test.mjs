@@ -3,6 +3,7 @@ import fs from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 import { agentLaunchContinuationMessage } from "../src/lib/hermes/agent-launch.ts";
+import { DEFAULT_ASSISTANT_REASONING_EFFORT } from "../src/lib/assistant-reasoning.ts";
 import * as combinations from "../src/lib/hermes/capability-combinations.ts";
 import { ApiError, describeError, readJsonBody } from "../src/lib/hermes/route-core.ts";
 import { SwarmError } from "../src/lib/swarm/types.ts";
@@ -26,6 +27,7 @@ async function launch({ instruction, agentId = "max-research", delegatedAgents =
   const scope = {
     ...combinations, ApiError, SwarmError, readJsonBody, unifiedWorkflowSelectionAllows, unifiedWorkflowRepeatsCompletedWork,
     MAX_PARALLEL_AGENT_LAUNCHES: 4,
+    DEFAULT_ASSISTANT_REASONING_EFFORT,
     NextResponse: Response,
     requireEnabled: () => {},
     capabilityForInternalToolRequest: () => "test-token",

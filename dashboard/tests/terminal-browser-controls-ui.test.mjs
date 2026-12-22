@@ -76,7 +76,10 @@ test('Terminal matches the browser toolbar and supports path, history, website a
       window.recentSearches=['fixture search','visited query'];
       window.bookmarks=[{url:'https://example.com/',title:'Saved fixture',iconUrl:'data:image/png;base64,iVBORw0KGgo='}];
       window.breadboardDesktop={
-        getTabsState:async()=>({enabled:true,selfId:1,activeId:1,presentationRevision:1,extensions:[],tabs:[{id:1,generation:1,url:location.href}]}),
+        getTabsState:async()=>({enabled:true,selfId:1,activeId:1,presentationRevision:1,extensions:[],tabs:[{
+          id:1,generation:1,url:location.href,
+          browser:location.pathname==='/browser' ? {canGoBack:true,backToTerminal:location.search==='?fromTerminal'} : undefined,
+        }]}),
         onTabsState:()=>()=>{},tabs:async command=>{window.commands.push(command);return true;},
         getBrowserBookmarks:async()=>window.bookmarks,setBrowserBookmarks:async(_owner,items)=>{window.bookmarks=items;return true;},
         getBrowserRecentSearches:async()=>window.recentSearches,setBrowserRecentSearches:async(_owner,items)=>{window.recentSearches=items;return true;},
@@ -86,12 +89,31 @@ test('Terminal matches the browser toolbar and supports path, history, website a
         getBrowserDownloads:async()=>({items:[],error:null}),browserDownloadCommand:async()=>({ok:true}),
       };
     });
+    // A direct visit uses BackLink until the tab has a history entry.
+    await page.goto(origin+'/knowledge');
+    const fallback=page.getByRole('link',{name:'Back to home'});
+    const historyBack=page.getByRole('button',{name:'Back',exact:true});
+    await expect(fallback.locator('svg.lucide-chevron-left')).toBeVisible();
+    const fallbackBox=await fallback.boundingBox();
+    await page.evaluate(()=>history.pushState({},'','?scope=organization'));
+    await expect(historyBack.locator('svg.lucide-chevron-left')).toBeVisible();
+    assert.deepEqual(await historyBack.boundingBox(),fallbackBox);
+    await historyBack.click();
+    await expect(fallback.locator('svg.lucide-chevron-left')).toBeVisible();
+
+    await page.goto(origin+'/browser?fromTerminal');
+    const backToTerminal=page.getByRole('button',{name:'Back to Terminal'});
+    await expect(backToTerminal.locator('svg.lucide-chevron-left')).toBeVisible();
+    await backToTerminal.click();
+    assert.equal(await page.evaluate(()=>commands.at(-1).type),'back');
+
     for(const width of [1920,1440,390]){
       await page.setViewportSize({width,height:900});
       const addresses=[];
       const appBars=[];
-      for(const route of ['/browser','/knowledge','/new-tab']){
+      for(const route of ['/browser','/knowledge','/terminal']){
         await page.goto(origin+route);
+        await expect(historyBack.locator('svg.lucide-chevron-left')).toBeVisible();
         const downloads=page.getByRole('button',{name:'Downloads',exact:true});
         const menu=page.getByRole('button',{name:'Browser menu',exact:true});
         const settings=page.getByLabel('Settings',{exact:true});
@@ -103,7 +125,7 @@ test('Terminal matches the browser toolbar and supports path, history, website a
             page.locator('.browser-address-form'), settings,
           ].map(item=>item.boundingBox())));
         }
-        if (route === '/new-tab') {
+        if (route === '/terminal') {
           const back = await page.getByRole('button', {name:'Back',exact:true}).boundingBox();
           const refresh = await page.getByRole('button', {name:'Refresh',exact:true}).boundingBox();
           const actions = await Promise.all([downloads,menu,settings].map(item=>item.boundingBox()));
@@ -186,7 +208,7 @@ test('Terminal matches the browser toolbar and supports path, history, website a
     await page.getByRole('button',{name:'Settings',exact:true}).click();
     assert.equal(await page.evaluate(()=>commands.at(-1).type),'browser-open-settings');
 
-    await page.goto(origin+'/new-tab');
+    await page.goto(origin+'/terminal');
     const brand = page.getByRole('button',{name:'Breadboard locations'});
     const terminalMenu = page.getByRole('button',{name:'Locations in Terminal'});
     await expect(brand).toHaveText('Breadboard');
@@ -318,7 +340,7 @@ test('the server render shows the Back button, not the no-history fallback', asy
       import NavbarPath from './src/app/components/navbar-path';
       import {PathnameContext,SearchParamsContext} from 'next/dist/shared/lib/hooks-client-context.shared-runtime';
       export const html=renderToString(<PathnameContext.Provider value="/spaces"><SearchParamsContext.Provider value={new URLSearchParams()}>
-        <NavbarPath backFallback={<a href="/new-tab" aria-label="Back to home"/>}/>
+        <NavbarPath backFallback={<a href="/terminal" aria-label="Back to home"/>}/>
       </SearchParamsContext.Provider></PathnameContext.Provider>);
     `},
     bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',packages:'external',

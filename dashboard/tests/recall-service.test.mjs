@@ -56,6 +56,27 @@ function reset(overrides = {}) {
 const unavailableClient = {health: async () => { throw new Error("not running"); }};
 const startup = () => service.autoStartRecallCapture(7, {client: unavailableClient});
 
+test("delayed Recall results obey access changes and newly excluded windows", async () => {
+  const config = { enabled: true, maxResults: 10, maxResultChars: 200 };
+  const page = { hits: ["private", "visible", "extra"].map(appName => ({
+    type: "ocr", appName, text: appName, windowName: null,
+  })), hasMore: false };
+  for (const kind of ["agent", "exclusions"]) {
+    reset();
+    const waiting = Promise.withResolvers();
+    const result = service.searchRecall(7, {}, { forAgent: true, config, client: { search: () => waiting.promise } });
+    state().settings = { ...state().settings, agentAccess: kind !== "agent",
+      excludedWindows: ["private"], maxResults: 1 };
+    waiting.resolve(page);
+    if (kind === "agent") await assert.rejects(result, { code: "agent_access_disabled" });
+    else {
+      const { hits, truncated } = await result;
+      assert.deepEqual(hits.map(hit => hit.text), ["visible"]);
+      assert.equal(truncated, true);
+    }
+  }
+});
+
 test("a quarantined database is repaired before any start, and not again within six hours", async () => {
   reset({ installed: true, quarantined: true, progress: { phase: "installed", stalled: false, updatedAt: "2026-01-01T00:00:00Z" },
     runtime: { desiredState: "running", ownedByRequester: true, serviceState: "failed" } });

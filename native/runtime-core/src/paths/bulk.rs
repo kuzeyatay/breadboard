@@ -41,6 +41,7 @@ const TOOLCHAINS: &[&str] = &[
     "voicebox",
     "claude-code",
     "codex",
+    "swarmholler",
     "resource2skill-frames",
 ];
 const TOP_LEVEL: &[&str] = &[
@@ -136,6 +137,7 @@ fn required_files(namespace: &str) -> &[&str] {
             "codex.exe", "codex-code-mode-host.exe", "codex-command-runner.exe",
             "codex-windows-sandbox-setup.exe", "rg.exe",
         ],
+        "runtime-v2/toolchains/swarmholler" => &["swarmholler.db", "zlib3.db"],
         "runtime-v2/toolchains/resource2skill-frames" => {
             &[".breadboard-resource2skill-frames-ready",
               "skills_library/blender/animation/basic_looping_transform_animation_bf599794/frame_00_stage_20pct.jpg",

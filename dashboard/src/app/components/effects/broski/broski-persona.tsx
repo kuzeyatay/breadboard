@@ -62,8 +62,6 @@ export default function BroskiPersona({
     onMotion();
     motion.addEventListener("change", onMotion);
     const unregister = registerBroski(it);
-    const io = new IntersectionObserver(([entry]) => { it.visible = entry?.isIntersecting ?? false; });
-    io.observe(canvas);
 
     const engine = it.engine;
     const lookAt = (x: number, y: number) => {
@@ -146,7 +144,6 @@ export default function BroskiPersona({
       window.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", onKey);
       motion.removeEventListener("change", onMotion);
-      io.disconnect();
       unregister();
       instanceRef.current = null;
     };

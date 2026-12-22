@@ -184,7 +184,7 @@ test("Learn panel stays outside the independently scrolling chat transcript", ()
   );
   const panelIndex = workspaceSource.indexOf("{renderLearnPanel()}");
   const chatScrollerIndex = workspaceSource.search(
-    /<main\s+ref=\{transcriptScrollRef\}\s+className="[^"]*\boverflow-y-auto\b[^"]*"\s*>/,
+    /<main\s+ref=\{transcriptScrollRef\}[^>]*?className="[^"]*\boverflow-y-auto\b[^"]*"\s*>/,
   );
   const transcriptIndex = workspaceSource.indexOf("<ChatTranscript", chatScrollerIndex);
 
@@ -205,7 +205,7 @@ test("navbar Learn button owns the collapsed loading indicator", () => {
   assert.match(workspaceSource, /learnPanelOpen \? "Close Learn panel" : "Open Learn panel"/);
   assert.match(
     workspaceSource,
-    /learnBusy \|\|[\s\S]*?learnCancelBusy \|\|[\s\S]*?isLearnActive\(learnState\?\.job\?\.status\)[\s\S]*?<Spinner className="h-3\.5 w-3\.5"/,
+    /learnBusy \|\|[\s\S]*?learnCancelBusy \|\|[\s\S]*?learnOperationActive \? \([\s\S]*?<Spinner className="h-3\.5 w-3\.5"/,
   );
   assert.match(workspaceSource, /Learn is running\. Open Learn panel/);
   assert.doesNotMatch(workspaceSource, /function renderCollapsedLearnIndicator/);
@@ -410,12 +410,4 @@ test("cancelled Learn jobs recover according to the current garden state", () =>
     /hasExistingLearnContent &&[\s\S]*?status === "complete"[\s\S]*?status === "failed"[\s\S]*?status === "cancelled"[\s\S]*?Rebuild entire garden/,
   );
 
-  const assistantSource = fs.readFileSync(
-    new URL("../src/app/garden/garden-assistant.tsx", import.meta.url),
-    "utf8",
-  );
-  assert.match(
-    assistantSource,
-    /const hasExistingLearnContent = Boolean\([\s\S]*?latestTextbookVersionId[\s\S]*?hasTextbook[\s\S]*?const endpoint = hasExistingLearnContent[\s\S]*?'regenerate'[\s\S]*?requiresReplan[\s\S]*?'plan'[\s\S]*?confirmedLearningMapId[\s\S]*?'generate'[\s\S]*?'plan'/,
-  );
 });

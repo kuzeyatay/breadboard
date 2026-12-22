@@ -770,7 +770,7 @@ async function probeGardenRenameReturn({
     // to compile /dashboard on first return. Wait for the route commit with
     // the same explicit cold-route budget used by goToDashboard, then let the
     // semantic dashboard assertions below prove readiness.
-    qa.page.waitForURL((url) => url.pathname === "/dashboard", {
+    qa.page.waitForURL((url) => url.pathname === "/terminal", {
       waitUntil: "commit",
       timeout: 2 * 60_000,
     }),
@@ -1296,14 +1296,14 @@ async function ensureTerminalActions(page: Page) {
 }
 
 async function goToDashboard(page: Page): Promise<void> {
-  if (new URL(page.url()).pathname === "/dashboard") return;
+  if (new URL(page.url()).pathname === "/terminal") return;
   const back = page.getByRole("link", {
     name: "Back to dashboard",
     exact: true,
   });
   if (await back.isVisible()) {
     await Promise.all([
-      page.waitForURL((url) => url.pathname === "/dashboard", {
+      page.waitForURL((url) => url.pathname === "/terminal", {
         timeout: 2 * 60_000,
       }),
       // Next can cold-compile /dashboard for longer than Playwright's action
@@ -1315,7 +1315,7 @@ async function goToDashboard(page: Page): Promise<void> {
     return;
   }
   const origin = new URL(page.url()).origin;
-  await page.goto(new URL("/dashboard", origin).toString(), {
+  await page.goto(new URL("/terminal", origin).toString(), {
     waitUntil: "domcontentloaded",
     timeout: 2 * 60_000,
   });

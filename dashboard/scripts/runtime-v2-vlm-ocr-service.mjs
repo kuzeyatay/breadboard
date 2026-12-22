@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { watchServiceStop } from "./runtime-v2-service-stop.mjs";
 
 const MAX_CHILD_RESTARTS = 3;
 const CHILD_RESTART_BACKOFF_MS = [1_000, 2_000, 4_000];
@@ -107,44 +108,114 @@ function launchShape(port) {
     if (parsed < 0) fail("The sealed VLM OCR GPU layer count is invalid.");
     args.push("--n-gpu-layers", String(parsed));
   }
-  return { binary, args };
+  return { binary, args, localWeights: Boolean(model) };
 }
+
+// Runtime may detach its log pipes before the job has finished. Keep
+// draining the native process so a full or broken pipe cannot stall OCR.
+function logSink(output) {
+  const paused = new Set();
+  let open = true;
+  function resume() {
+    for (const stream of paused) stream.resume();
+    paused.clear();
+  }
+  function disable() {
+    open = false;
+    resume();
+  }
+  output.on("drain", resume);
+  output.on("error", disable);
+  output.once("close", disable);
+  return (chunk, source) => {
+    if (!open) return;
+    try {
+      if (!output.write(chunk) && source && open) {
+        source.pause();
+        paused.add(source);
+      }
+    } catch {
+      disable();
+    }
+  };
+}
+
+const log = logSink(process.stderr);
+const output = logSink(process.stdout);
 
 function main() {
   const port = servicePort(process.argv.slice(2));
-  const { binary, args } = launchShape(port);
+  const { binary, args, localWeights } = launchShape(port);
+  // A publishing lease can outlive page processing by hours. Keep the
+  // endpoint ready but let llama.cpp release idle local weights. Never
+  // trigger a fresh download for a remote model on wake.
+  let sleepOnIdle = localWeights;
   let stopping = false;
   let child = null;
   let restartTimer = null;
   let restarts = 0;
 
-  const launch = () => {
+  const retry = (detail) => {
     if (stopping) return;
-    const launchedAt = Date.now();
-    const launched = spawn(binary, args, {
-      shell: false,
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    if (restarts >= MAX_CHILD_RESTARTS) {
+      log(`[runtime-v2-vlm-ocr] ${detail}; exhausted ${MAX_CHILD_RESTARTS} in-lease child restarts\n`);
+      process.exitCode = 1;
+      return;
+    }
+    const backoff = CHILD_RESTART_BACKOFF_MS[restarts] ?? 4_000;
+    restarts += 1;
+    log(`[runtime-v2-vlm-ocr] ${detail}; restarting child ${restarts}/${MAX_CHILD_RESTARTS} in ${backoff}ms\n`);
+    restartTimer = setTimeout(launch, backoff);
+  };
+
+  function launch() {
+    restartTimer = null;
+    if (stopping || child) return;
+    const launchedAt = performance.now();
+    let launched;
+    try {
+      const argv = sleepOnIdle ? [...args, "--sleep-idle-seconds", "300"] : args;
+      launched = spawn(binary, argv, {
+        shell: false,
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (error) {
+      retry(`child launch failed: ${error.message}`);
+      return;
+    }
     child = launched;
-    let terminalObserved = false;
     let completedRequests = 0;
+    let startupTail = "";
     let releaseScanTail = "";
     let recycleRequested = false;
+    let recycleAt = MAX_CHILD_COMPLETED_REQUESTS;
 
-    const forward = (source, destination, inspect = null) => {
-      source?.on("data", (chunk) => {
-        inspect?.(chunk);
-        if (!destination.write(chunk)) {
-          source.pause();
-          destination.once("drain", () => source.resume());
+    function recycleFailed() {
+      if (child !== launched || !recycleRequested) return;
+      recycleRequested = false;
+      // Do not repeatedly signal a busy child on every log chunk.
+      recycleAt = completedRequests + 8;
+      log("[runtime-v2-vlm-ocr] native child still running, deferring recycle\n");
+    }
+
+    launched.stdout?.on("error", () => {});
+    launched.stderr?.on("error", () => {});
+    launched.stdout?.on("data", (chunk) => output(chunk, launched.stdout));
+    launched.stderr?.on("data", (chunk) => {
+      log(chunk, launched.stderr);
+      if (stopping || child !== launched) return;
+      const message = chunk.toString("utf8");
+      // Older development binaries may reject this option. Only drop it
+      // on that specific diagnostic, using the existing bounded retries.
+      if (sleepOnIdle && !completedRequests && performance.now() - launchedAt < 30_000) {
+        const startup = startupTail + message;
+        if (/(?:unknown|invalid|unrecognized|unexpected) (?:argument|option)[^\r\n]{0,40}--sleep-idle-seconds/i.test(startup)) {
+          sleepOnIdle = false;
         }
-      });
-    };
-
-    forward(launched.stdout, process.stdout);
-    forward(launched.stderr, process.stderr, (chunk) => {
-      const text = releaseScanTail + chunk.toString("utf8");
+        startupTail = startup.slice(-96);
+      }
+      const text = releaseScanTail + message;
       let from = 0;
       while (true) {
         const found = text.indexOf(SLOT_RELEASE_MARKER, from);
@@ -153,59 +224,48 @@ function main() {
         from = found + SLOT_RELEASE_MARKER.length;
       }
       releaseScanTail = text.slice(-(SLOT_RELEASE_MARKER.length - 1));
-
-      if (
-        completedRequests >= MAX_CHILD_COMPLETED_REQUESTS &&
-        !recycleRequested
-      ) {
+      if (completedRequests >= recycleAt && !recycleRequested) {
         recycleRequested = true;
-        process.stderr.write(
-          `[runtime-v2-vlm-ocr] recycling native child after ${completedRequests} completed OCR requests\n`,
-        );
+        log(`[runtime-v2-vlm-ocr] recycling native child after ${completedRequests} completed OCR requests\n`);
         setTimeout(() => {
-          if (!stopping && child === launched) launched.kill();
+          if (stopping || child !== launched || !recycleRequested) return;
+          try {
+            if (!launched.kill()) recycleFailed();
+          } catch {
+            recycleFailed();
+          }
         }, 0);
       }
     });
 
-    const recover = (detail) => {
-      if (terminalObserved) return;
-      terminalObserved = true;
-      if (stopping) {
-        process.exitCode = 0;
+    launched.on("error", (error) => {
+      if (child !== launched) return;
+      // Node also emits "error" when kill fails. The PID is still alive
+      // and owns the port. Only "exit" can authorize a replacement.
+      if (launched.pid) {
+        recycleFailed();
         return;
       }
-      if (recycleRequested) {
-        restarts = 0;
-        process.stderr.write(
-          `[runtime-v2-vlm-ocr] ${detail}; restarting recycled child in ${CHILD_RECYCLE_DELAY_MS}ms\n`,
-        );
-        restartTimer = setTimeout(launch, CHILD_RECYCLE_DELAY_MS);
-        return;
-      }
-      if (Date.now() - launchedAt >= STABLE_CHILD_UPTIME_MS) restarts = 0;
-      if (restarts >= MAX_CHILD_RESTARTS) {
-        process.stderr.write(
-          `[runtime-v2-vlm-ocr] ${detail}; exhausted ${MAX_CHILD_RESTARTS} in-lease child restarts\n`,
-        );
-        process.exitCode = 1;
-        return;
-      }
-      const backoff = CHILD_RESTART_BACKOFF_MS[restarts] ?? 4_000;
-      restarts += 1;
-      process.stderr.write(
-        `[runtime-v2-vlm-ocr] ${detail}; restarting child ${restarts}/${MAX_CHILD_RESTARTS} in ${backoff}ms\n`,
-      );
-      restartTimer = setTimeout(launch, backoff);
-    };
-    launched.once("error", (error) => recover(`child launch failed: ${error.message}`));
+      child = null;
+      retry(`child launch failed: ${error.message}`);
+    });
     launched.once("exit", (code, signal) => {
+      if (child !== launched) return;
+      child = null;
+      if (stopping) return;
       const reason = signal
         ? `child exited from signal ${signal}`
         : `child exited with code ${code ?? "unknown"}`;
-      recover(reason);
+      if (recycleRequested) {
+        restarts = 0;
+        log(`[runtime-v2-vlm-ocr] ${reason}; restarting recycled child in ${CHILD_RECYCLE_DELAY_MS}ms\n`);
+        restartTimer = setTimeout(launch, CHILD_RECYCLE_DELAY_MS);
+        return;
+      }
+      if (performance.now() - launchedAt >= STABLE_CHILD_UPTIME_MS) restarts = 0;
+      retry(reason);
     });
-  };
+  }
 
   const stop = () => {
     if (stopping) return;
@@ -219,13 +279,14 @@ function main() {
   };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
+  watchServiceStop(stop);
   launch();
 }
 
 try {
   main();
 } catch (error) {
-  process.stderr.write(
+  log(
     `[runtime-v2-vlm-ocr] startup failed: ${error instanceof Error ? error.message : String(error)}\n`,
   );
   process.exitCode = 1;

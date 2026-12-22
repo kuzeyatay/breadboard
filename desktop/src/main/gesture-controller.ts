@@ -277,6 +277,11 @@ export class GestureController {
     throw new Error("The gesture camera did not respond. Check that another app is not using it, then retry.");
   }
 
+  /** Re-enable requests without reopening the camera. */
+  resumeAfterFailedQuit(): void {
+    this.closing = false;
+  }
+
   async close(): Promise<void> {
     this.closing = true;
     await this.operation;

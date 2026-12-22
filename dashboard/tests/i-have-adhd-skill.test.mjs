@@ -178,7 +178,7 @@ test("the style is composed after the default it overrides", () => {
     adhdMode: true,
   });
   assert.ok(
-    prompt.indexOf("# response_style") < prompt.indexOf("# concise_mode"),
+    prompt.includes("# Breadboard assistant") && prompt.indexOf("# Breadboard assistant") < prompt.indexOf("# concise_mode"),
     "the exception must be read after the rule it amends",
   );
 });
@@ -187,7 +187,7 @@ test("both turn pipelines and both legacy chat routes carry the switch", () => {
   // Agent mode off has its own system prompt, so a style wired only into the
   // agent pipeline would silently stop working when the user switched it off.
   const direct = source("src/lib/conversations/direct-turn-service.ts");
-  assert.match(direct, /directMode \? directModeSection\(\) : ""/);
+  assert.match(direct, /directMode \? systemPromptText\("concise-mode", userId\) : ""/);
   assert.match(direct, /directSystemPrompt\(\s*input\.adhdMode === true,?/);
 
   const agent = source("src/lib/conversations/turn-service.ts");
@@ -199,7 +199,7 @@ test("both turn pipelines and both legacy chat routes carry the switch", () => {
   ]) {
     assert.match(
       source(route),
-      /adhdMode === true \? `\$\{directModeSection\(\)\}\\n\\n` : ''/,
+      /adhdMode === true \? `\$\{systemPromptText\("concise-mode", userId\)\}\\n\\n` : ''/,
       `${route} does not carry the switch`,
     );
   }
@@ -217,5 +217,6 @@ test("the composer offers the switch above YOLO mode", () => {
   // Read at send time on both pipelines, so flipping the switch governs every
   // message sent afterwards rather than only a freshly opened chat.
   const session = source("src/app/components/hermes/use-agent-session.ts");
-  assert.equal(session.match(/adhdMode: isDirectModeEnabled\(\)/g)?.length, 2);
+  // Direct and agent sends plus the initial reservation for a newly created session.
+  assert.equal(session.match(/adhdMode: isDirectModeEnabled\(\)/g)?.length, 3);
 });

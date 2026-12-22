@@ -1,4 +1,5 @@
 import { componentPath } from "./runtime-v2-paths.mjs";
+import { drainServiceHttp } from "./runtime-v2-service-stop.mjs";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
@@ -36,7 +37,9 @@ function stop() {
   stopping = true;
   process.stdin.pause();
   process.stdin.unref?.();
-  server.close();
+  // Give an admitted reply time to finish. A stalled body or a long
+  // provider call must still disconnect inside Runtime's four-second grace.
+  void drainServiceHttp(server);
   // Node also tracks idle keep-alives. A preconnect or incomplete header has
   // no active response and may otherwise keep the process alive for a minute.
   for (const [socket, active] of sockets) if (active === 0) socket.destroy();

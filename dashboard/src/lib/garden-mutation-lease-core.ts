@@ -7,7 +7,8 @@ import {
   type GardenLearnLock,
   type GardenLearnLeaseOptions,
 } from "./learn-atomic-promotion.ts";
-import { isGardenUserPath, areGardenUserWritePaths } from "./garden-user-content.ts";
+import { isGardenUserPath, areGardenUserWritePaths, isGardenDocumentWritePath } from "./garden-user-content.ts";
+import { waitForGardenWrite } from "./garden-write-wait.ts";
 
 /**
  * Large VLM + AnyDoc ingestions can legitimately spend many hours extracting
@@ -28,6 +29,8 @@ export interface GardenMutationLeaseOptions
   ownerId?: string;
   /** Exact write destinations; reads (such as the source of a copy) are excluded. */
   paths?: readonly string[];
+  /** One existing Markdown file. The writer reserves the shared index before committing. */
+  singleDocument?: boolean;
   /** Only crash-journal recovery may replace a dead process-bound owner. */
   recoverStaleProcessBoundLease?: boolean;
 }
@@ -46,6 +49,13 @@ export class GardenMutationBusyError extends Error {
 
 /** Recheck paths resolved by basename APIs after admission, under the save lease. */
 export function assertGardenMutationWritePaths(lease: GardenMutationLease, gardenDir: string, paths: readonly string[]): void {
+  if (lease.lock.documentPath) {
+    if (paths.length !== 1 || paths[0].replace(/\\/g, "/").normalize("NFC").toLowerCase() !== lease.lock.documentPath ||
+        !isGardenDocumentWritePath(gardenDir, paths[0])) {
+      throw new Error("This save may change only the requested page.");
+    }
+    return;
+  }
   if (lease.lock.buildId === "garden-save" && !areGardenUserWritePaths(gardenDir, paths)) {
     throw new Error("This save may change only independent user folders.");
   }
@@ -69,8 +79,10 @@ export function acquireGardenMutationLease(
   options: GardenMutationLeaseOptions = {},
 ): GardenMutationLease {
   const resolvedGarden = path.resolve(gardenDir);
-  if (options.paths?.length && options.paths.every(isGardenUserPath)) {
-    const content = acquireGardenContentLease(resolvedGarden, { paths: options.paths });
+  if (options.singleDocument || (options.paths?.length && options.paths.every(isGardenUserPath))) {
+    const content = acquireGardenContentLease(resolvedGarden, {
+      paths: options.paths, singleDocument: options.singleDocument,
+    });
     if (!content.acquired) throw new GardenMutationBusyError(content.conflict);
     return content.lease;
   }
@@ -125,7 +137,7 @@ export async function withGardenMutationLease<T>(
   action: (lease: GardenMutationLease) => Promise<T> | T,
   options: GardenMutationLeaseOptions = {},
 ): Promise<T> {
-  const lease = acquireGardenMutationLease(gardenDir, operation, options);
+  const lease = await waitForGardenWrite(() => acquireGardenMutationLease(gardenDir, operation, options));
   try {
     return await action(lease);
   } finally {

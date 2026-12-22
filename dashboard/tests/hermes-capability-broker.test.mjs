@@ -54,6 +54,14 @@ const enabledTools = (grant) =>
     .filter(([, on]) => on)
     .map(([tool]) => tool);
 
+test("offline book discovery is available in private chats only", () => {
+  for (const surface of ["dashboard_terminal", "garden_chat"]) {
+    assert.equal(broker("Find books on orbital mechanics", { surface }).allowedTools.book_archive_search, true);
+  }
+  assert.equal(broker("Find books", { surface: "quartz_ai" }).allowedTools.book_archive_search, false);
+  assert.equal(broker("Find books", { isolated: true }).allowedTools.book_archive_search, false);
+});
+
 test("image inspection is granted for owned chat attachments, never isolated sessions", () => {
   assert.equal(broker("Solve these attached questions").allowedTools.attachment_image, true);
   assert.equal(broker("Read this image", { surface: "garden_chat" }).allowedTools.attachment_image, true);

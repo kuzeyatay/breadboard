@@ -23,6 +23,7 @@ import { getActiveRuntimeRun, parseRuntimeRunDispatch } from "@/lib/hermes/run-s
 import { resolvePersonalContext } from "@/lib/personal-context/resolve.ts";
 import { secondaryContext } from "@/lib/personal-context/secondary.ts";
 import { runMemoryTool } from "@/lib/conversations/memory-tools.ts";
+import { readInlineReply, readThread } from "@/lib/conversations/inline-replies.ts";
 import { backgroundExpansion } from "@/lib/conversations/history-recall-expansion.ts";
 
 export const dynamic = "force-dynamic";
@@ -88,10 +89,30 @@ export async function POST(request: Request) {
 
     const requestedMode = typeof args.mode === "string" ? args.mode : "search";
     const run = getActiveRuntimeRun(session.id);
+    const dispatch = run ? parseRuntimeRunDispatch(run) : undefined;
     const turn = run && db.prepare("SELECT json_extract(metadata,'$.personalContextAllowed') AS allowed FROM conversation_message_reads WHERE conversation_id=? AND client_message_id=? AND role='user'")
-      .get(session.conversation_id,parseRuntimeRunDispatch(run).clientMessageId ?? "") as {allowed:number|null}|undefined;
+      .get(session.conversation_id,dispatch?.clientMessageId ?? "") as {allowed:number|null}|undefined;
     if (turn?.allowed === 0 || getHermesUserSettings(session.user_id).composerSwitches.personalize === false) {
       return NextResponse.json({ok:true,data:{mode:requestedMode,hits:[],context:[],note:"Personalization is off for this turn."}});
+    }
+    if (requestedMode === "reply" || requestedMode === "thread") {
+      const query = typeof args.query === "string" ? args.query.trim() : "";
+      let reply;
+      if (turn && verified.token.userId === session.user_id && dispatch?.personalize &&
+          dispatch.tools?.memory_query && dispatch.clientMessageId) {
+        const scope = [db, session.user_id, session.conversation_id, dispatch.clientMessageId] as const;
+        if (requestedMode === "thread" && dispatch.thread) reply = readThread(...scope, dispatch.thread, query);
+        if (requestedMode === "reply" && dispatch.inlineReplies?.length) reply = readInlineReply(...scope, dispatch.inlineReplies, query);
+      }
+      recordAuditEvent({
+        eventType: "memory.tool.memory_query", runtimeSessionId: session.id,
+        userId: session.user_id, gardenId: session.garden_id, payload: { mode: requestedMode,
+          chars: reply && "text" in reply ? reply.text.length : 0 },
+      });
+      return NextResponse.json({ ok: true, data: { mode: requestedMode, ...(reply ?? {
+        note: requestedMode === "thread" ? "Unavailable or changed. Use thread query=index for available text."
+          : "This earlier reply is unavailable or has changed.",
+      }) } });
     }
     // Cross-chat history (memory-tools.ts): passages from earlier chats,
     // dated notes, long-term screen-activity notes; one earlier chat in full;

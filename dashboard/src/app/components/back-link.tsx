@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowLeft } from 'lucide-react';
+import { ChevronLeft } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import { useCallback, useState, useSyncExternalStore } from 'react';
 import { backLabelFor, consumeBackTo, resolveBackHref, subscribeToTrail } from '@/lib/nav-history';
@@ -67,14 +67,11 @@ export default function BackLink({
         setPendingBack({ pathname, href: renderedHref });
         consumeBackTo(renderedHref);
       }}
-      className={className ?? DEFAULT_CLASS}
+      className={className ?? (iconOnly ? 'browser-toolbar-button' : DEFAULT_CLASS)}
       aria-label={iconOnly ? label : undefined}
       title={iconOnly ? label : undefined}
     >
-      {/* Icon-only, it stands in for the navigator's Back button and must look the same. */}
-      {iconOnly ? <ArrowLeft aria-hidden="true" /> : <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18" />
-      </svg>}
+      <ChevronLeft size={16} aria-hidden="true" />
       {!iconOnly && label}
     </Link>
   );

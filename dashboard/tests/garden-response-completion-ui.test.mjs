@@ -71,7 +71,7 @@ test("Garden releases completed responses after terminal frames, missed frames a
   const body = source.slice(source.indexOf("let agentFailed = false;", submit.pos), submit.end - 1)
     .replace(request, "await window.openResponse(typeof viewerSignal === 'undefined' ? agentSignal : viewerSignal)");
   const script = `
-    import React,{useState,useRef,useCallback,useEffect} from 'react';
+    import React,{useState,useRef,useCallback,useEffect,useMemo} from 'react';
     import {createRoot} from 'react-dom/client';
     import ActivityPanel from './src/app/components/hermes/activity-panel';
     import {useLegacyAgentActivity} from './src/app/components/hermes/use-legacy-agent-activity';
@@ -98,10 +98,10 @@ test("Garden releases completed responses after terminal frames, missed frames a
       const inFlightChatMessagesRef=useRef(new Map());
       const gardenTurnObserversRef=useRef(new Map());
       const steerContextsRef=useRef(new Map()),activeChatIdRef=useRef(1);
-      const locallyAnnouncedChatResponses=useRef(new Set()),awaitedLaunchesRef=useRef(new Map()),deletingChatIds=useRef(new Set());
+      const locallyAnnouncedChatResponses=useRef(new Set()),awaitedLaunchesRef=useRef(new Map()),deletingChatIds=useRef(new Set()),failedChatWritesRef=useRef(new Set());
       const textareaRef=useRef(null),runningRef=useRef(false);
       const agentActivity=useLegacyAgentActivity();
-      const clusterSlug='health',canViewPublicChats=false,viewPublicChats=false;
+      const clusterSlug='health',canViewPublicChats=false,viewPublicChats=false,viewerUserId=1;
       const showingDraft=false,hasRunningExternalAgentInActiveChat=false;
       const activeChat=chatSessions.find(s=>s.id===activeChatId);
       const messages=activeChat?.messages??[];

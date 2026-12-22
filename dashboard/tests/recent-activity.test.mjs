@@ -22,7 +22,7 @@ function turn(conversation, question, answer, minutesBefore, clientMessageId = `
     VALUES (?, ?, 'user', ?, ?, 'complete', ?, ?)`).run(conversation.id, clientMessageId, conversation.surface, question, order++, created);
   if (answer !== null) {
     db.prepare(`INSERT INTO conversation_messages(conversation_id, client_message_id, role, surface, content, status, order_index, created_at)
-      VALUES (?, ?, 'assistant', ?, ?, 'complete', ?, ?)`).run(conversation.id, `${clientMessageId}-a`, conversation.surface, answer, order++, created);
+      VALUES (?, ?, 'assistant', ?, ?, 'complete', ?, ?)`).run(conversation.id, clientMessageId, conversation.surface, answer, order++, created);
   }
   db.prepare("UPDATE conversations SET updated_at = ? WHERE id = ?").run(created, conversation.id);
 }
@@ -60,7 +60,7 @@ test("a question from another Garden's chat reaches the turn with its answer, pl
   assert.match(block, /1 h 5 min ago, in their Math 1 Garden chat "Planes"/);
   assert.match(block, /asked "how do you find the intersection of two planes"/);
   assert.match(block, /Your answer then: Solve the two plane equations at the same time\./, "Markdown emphasis is stripped from the gist");
-  assert.match(block, new RegExp(`\\[link: /dashboard\\?terminalChat=${math.public_id}\\]`));
+  assert.match(block, new RegExp(`\\[link: /terminal\\?terminalChat=${math.public_id}\\]`));
   assert.match(block, /connect it explicitly in the answer and explain the link/, "the editable guidance travels with it");
 });
 
@@ -88,6 +88,42 @@ test("the window is the last three hours up to now, newest first, retries counte
   const questions = activity.recentQuestions(query());
   assert.deepEqual(questions.map((q) => q.question), ["second", "first"]);
   assert.equal(questions[0].answer, "b again");
+});
+
+test("an unanswered question can't borrow a later response, a private turn or a future correction", async () => {
+  turn(math,"What is the index?",null,16);
+  turn(math,"How heavy is the bag?","5 kg.",15);
+  turn(math,"Is the index zero-based?", "Yes.",14,"late");
+  turn(math,"An excluded question","An excluded reply",10,"private");
+  turn(math,"A public question","Private details",8,"optout");
+  db.prepare("UPDATE conversation_messages SET created_at=? WHERE role='assistant' AND client_message_id='late'").run(at(-1));
+  db.exec(`UPDATE conversation_messages SET metadata='{"personalContextAllowed":false}'
+    WHERE (client_message_id='private' AND role='user') OR (client_message_id='optout' AND role='assistant')`);
+  const items=activity.recentQuestions(query());
+  assert.deepEqual(items.map(item=>item.question),["A public question","Is the index zero-based?","How heavy is the bag?","What is the index?"]);
+  assert.deepEqual(items.map(item=>item.answer),["","","5 kg.",""]);
+});
+
+test("related questions in one recent Garden can identify a useful worked example", async () => {
+  const other=store.createConversation({userId:1,title:"Representation dimensions",surface:"garden_chat",defaultGardenId:10});
+  const request=query({hasConversation:true,query:"If adding dimensions helps a linear classifier why bother learning extra layers?"});
+  turn(other,"Do I need a vector as input?","The vector has two coordinates. The map adds their product. For example (4,3) becomes (4,3,12).",5);
+  turn(math,"Does this linear rule move the same points?","This map uses the original coordinates and a square.",7);
+  assert.equal(await activity.recentActivityContext(request),"","a title and a match from different chats cannot combine");
+  turn(other,"Is that transformation linear?","This map uses the original coordinates and a square.",8);
+  const block=await activity.recentActivityContext(request);
+  assert.match(block,/\(4,3,12\)/);
+  assert.doesNotMatch(block,/original coordinates and a square|same points/);
+  writeBrowserHistory([["https://example.com/guide","Adding dimensions to a linear classifier",3]]);
+  const withFile={...request,suppliedSubject:true};
+  const linked=await activity.recentActivityContext(withFile);
+  assert.match(linked,/\(4,3,12\)/);
+  assert.doesNotMatch(linked,/Websites|example\.com/);
+  for (const prefix of ["Use only this PDF. ","Use my notes only. ","Don't use any other chats. "]) {
+    assert.equal(await activity.recentActivityContext({...withFile,query:prefix+request.query}),"");
+  }
+  assert.equal(await activity.recentActivityContext({...withFile,query:"List the dimensions of the linear classifier."}),"");
+  assert.equal(await activity.recentActivityContext({...request,gardenOnly:true}),"");
 });
 
 test("the current chat, temporary, archived, scheduled and machine-started turns never appear", async () => {
@@ -139,8 +175,21 @@ test("recent websites: one page per site, no sign-in hops, messaging apps or Bre
     "Perceptron Convergence Theorem in Neural Networks",
     "Best Explanation of Maxwell's Equations - YouTube",
   ]);
-  const block = await activity.recentActivityContext(query());
+  const block = await activity.recentActivityContext(query({ query: "What websites did I visit?" }));
   assert.match(block, /7 min ago: "Perceptron Convergence Theorem in Neural Networks"/);
+  assert.doesNotMatch(await activity.recentActivityContext(query()), /Perceptron|Maxwell/,
+    "a question naming a concept does not get the most recent site by default");
+});
+
+test("the selected subject and conversation are stronger than an incidental match in another chat", async () => {
+  turn(math, "what is the winner takes all allocation?", "The best station gets the whole slot.", 9);
+  turn(math, "what is convergence?", "Look at the series.", 4);
+  for (const q of ["What is winner takes all?", "How does that learning rule work?", "explain again"]) {
+    assert.equal(await activity.recentActivityContext(query({ query: q, suppliedSubject: true })), "");
+  }
+  assert.equal(await activity.recentActivityContext(query({ query: "What is that term?", hasConversation: true })), "");
+  assert.equal(await activity.recentActivityContext(query({ query: "how is learning related to convergence?" })), "");
+  assert.match(await activity.recentActivityContext(query({ query: "What did I ask earlier?", suppliedSubject: true })), /convergence/);
 });
 
 test("Recall is offered only when the turn has the tool and the user's Recall settings allow agents", async () => {

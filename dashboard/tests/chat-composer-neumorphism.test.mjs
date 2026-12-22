@@ -51,7 +51,8 @@ test("the composer centers one line and grows longer drafts up to its cap", () =
   // Growth, and the cap it stops at — see tests/assistant-composer-autogrow.test.mjs.
   assert.match(
     composer,
-    /textarea\.style\.height = `\$\{capped \? cap : natural\}px`/,
+    // A wrapping sentence prediction counts toward the height it grows to.
+    /textarea\.style\.height = `\$\{capped \? cap : displayHeight\}px`/,
   );
   assert.doesNotMatch(composer, /max-h-40 w-full resize-none overflow-y-auto/);
   assert.match(
@@ -73,7 +74,9 @@ test("the composer uses the native blinking caret with a theme-safe color", () =
 
 test("the Terminal composer uses the same full-size field as the main Garden chat", () => {
   const terminalRuntime = dashboardTerminal.match(/<AgentRuntimePanel[\s\S]*?\/>/)?.[0] ?? "";
-  assert.doesNotMatch(terminalRuntime, /\bcompact\b/);
+  // Only the drawer presentations are compact; the docked Terminal is full size.
+  assert.match(terminalRuntime, /compact=\{drawerPresentation\}/);
+  assert.match(dashboardTerminal, /const drawerPresentation = presentation !== "dock";/);
   assert.match(runtime, /compact \? "max-w-3xl" : "max-w-5xl"/);
   assert.match(workspace, /className="mx-auto w-full max-w-5xl"/);
 });

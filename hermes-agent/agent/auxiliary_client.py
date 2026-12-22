@@ -7107,6 +7107,30 @@ def _obj_get(obj: Any, key: str, default: Any = None) -> Any:
     return value
 
 
+def _breadboard_local_qwen(runtime: Dict[str, Any]) -> bool:
+    # The generated Breadboard configuration uses the shared "default" for
+    # compression. Sending local history there would cross the model boundary
+    # even if the primary chat request never fell back.
+    return (
+        os.environ.get("BREADBOARD_RUNTIME_V2_ACTIVE") == "true"
+        and runtime.get("provider") == "custom"
+        and str(runtime.get("model", "")).lower() in {"custom/qwen3.5-4b", "qwen3.5-4b"}
+    )
+
+
+def _local_qwen_client(runtime: Dict[str, Any], *, async_mode: bool):
+    if not runtime.get("base_url"):
+        raise RuntimeError("The local Qwen gateway is unavailable.")
+    model = "custom/qwen3.5-4b"
+    client, selected = _get_cached_client(
+        "custom", model, async_mode=async_mode, base_url=runtime["base_url"],
+        api_key=runtime.get("api_key"), api_mode="chat_completions", main_runtime=runtime,
+    )
+    if client is None or selected != model:
+        raise RuntimeError("The local Qwen gateway could not keep the selected model.")
+    return client, selected
+
+
 def call_llm(
     task: str = None,
     *,
@@ -7177,7 +7201,14 @@ def call_llm(
     effective_extra_body = _get_task_extra_body(task)
     effective_extra_body.update(extra_body or {})
 
-    if task == "vision":
+    pinned_qwen = _breadboard_local_qwen(main_runtime)
+    if pinned_qwen:
+        client, final_model = _local_qwen_client(main_runtime, async_mode=False)
+        resolved_provider = "custom"
+        effective_extra_body["allow_model_fallback"] = False
+        if timeout is None:
+            timeout = 900
+    elif task == "vision":
         effective_provider, client, final_model = resolve_vision_provider_client(
             provider=resolved_provider if resolved_provider != "auto" else provider,
             model=resolved_model or model,
@@ -7348,6 +7379,8 @@ def call_llm(
             # Retries exhausted — fall through to first_err fallback handling.
             raise _last_transient
     except Exception as first_err:
+        if pinned_qwen:
+            raise
         if "temperature" in kwargs and _is_unsupported_temperature_error(first_err):
             retry_kwargs = dict(kwargs)
             retry_kwargs.pop("temperature", None)
@@ -7810,7 +7843,14 @@ async def async_call_llm(
     effective_extra_body = _get_task_extra_body(task)
     effective_extra_body.update(extra_body or {})
 
-    if task == "vision":
+    pinned_qwen = _breadboard_local_qwen(main_runtime)
+    if pinned_qwen:
+        client, final_model = _local_qwen_client(main_runtime, async_mode=True)
+        resolved_provider = "custom"
+        effective_extra_body["allow_model_fallback"] = False
+        if timeout is None:
+            timeout = 900
+    elif task == "vision":
         effective_provider, client, final_model = resolve_vision_provider_client(
             provider=resolved_provider if resolved_provider != "auto" else provider,
             model=resolved_model or model,
@@ -7918,6 +7958,8 @@ async def async_call_llm(
             return _validate_llm_response(
                 await client.chat.completions.create(**kwargs), task)
     except Exception as first_err:
+        if pinned_qwen:
+            raise
         if "temperature" in kwargs and _is_unsupported_temperature_error(first_err):
             retry_kwargs = dict(kwargs)
             retry_kwargs.pop("temperature", None)

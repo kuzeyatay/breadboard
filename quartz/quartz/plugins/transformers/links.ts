@@ -10,7 +10,7 @@ import {
   transformLink,
 } from "../../util/path"
 import path from "path"
-import { visit } from "unist-util-visit"
+import { visitHtmlElements } from "../../util/visitHtmlElements"
 import isAbsoluteUrl from "is-absolute-url"
 import { Root } from "hast"
 
@@ -46,9 +46,10 @@ export const CrawlLinks: QuartzTransformerPlugin<Partial<Options>> = (userOpts) 
             const transformOptions: TransformOptions = {
               strategy: opts.markdownLinkResolution,
               allSlugs: ctx.allSlugs,
+              index: ctx.slugIndex,
             }
 
-            visit(tree, "element", (node, _index, _parent) => {
+            visitHtmlElements(tree, (node) => {
               // rewrite all links
               if (
                 node.tagName === "a" &&

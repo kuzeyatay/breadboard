@@ -39,7 +39,7 @@ async function execute(userId: number, control: GestureControl): Promise<Result>
   const { resolveConversationRuntime } = await import('@/lib/hermes/session-service.ts');
   const { startSessionEventPump } = await import('@/lib/hermes/event-stream.ts');
   const conversation = createConversation({ userId, title: action.prompt.slice(0, 120), surface: 'dashboard_terminal', scopeKind: 'global', originLabel: control === 'snap' ? 'Finger-snap shortcut' : 'Clap shortcut' });
-  const href = `/dashboard?terminalChat=${encodeURIComponent(conversation.public_id)}`;
+  const href = `/terminal?terminalChat=${encodeURIComponent(conversation.public_id)}`;
   try {
     const session = await resolveConversationRuntime({ conversation, surface: 'dashboard_terminal', activeGardenSlug: null, activePageSlug: null });
     startSessionEventPump(session);

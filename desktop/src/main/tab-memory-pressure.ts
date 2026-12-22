@@ -48,7 +48,13 @@ export function observeTabMemoryPressure(changed: (state: TabMemoryPressure) => 
   governor.on("state-changed", changed);
   governor.start();
   void governor.refresh().catch(() => undefined);
-  const stop = () => { governor.stop(); governor.removeListener("state-changed", changed); };
-  app.once("before-quit", stop);
+  const stop = () => {
+    governor.stop();
+    governor.removeListener("state-changed", changed);
+    app.removeListener("will-quit", stop);
+  };
+  // Learn can veto before-quit and a Runtime drain can fail. The same
+  // windows still need pressure updates if either leaves the app open.
+  app.once("will-quit", stop);
   return stop;
 }

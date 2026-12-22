@@ -108,8 +108,16 @@ test("every Watch-selected frame is saved and optional description failure does 
     sourceSlug: "lecture", outputRelativePath: "sources/lecture.md", inputKind: "youtube", canonicalUrl: "https://example.test/lecture" };
   let finish;
   const completed = new Promise(resolve => { finish = resolve; });
+  let transcriptReads = 0;
   const store = {
-    listJobsForCluster: () => [job], getJob: () => job,
+    listJobSummariesForCluster: () => [job, { ...job, id: "other", status: "transcribing" }],
+    getJobForCluster(id, clusterId) {
+      assert.equal(id, job.id);
+      assert.equal(clusterId, 1);
+      transcriptReads++;
+      return job;
+    },
+    getJob: () => job,
     transition: (_id, state) => { job.status = state; if (["completed", "failed"].includes(state)) finish(state); },
   };
   let described = 0;
@@ -125,7 +133,9 @@ test("every Watch-selected frame is saved and optional description failure does 
     },
     publish: async () => { published++; },
   }, 1);
+  kickPendingVisualAnalyses({ store }, 1);
   assert.equal(await completed, "completed");
+  assert.equal(transcriptReads, 1);
   assert.equal(described, 1);
   assert.equal(published, 1);
   assert.equal(fs.readdirSync(path.join(root, "course/assets")).length, 31);

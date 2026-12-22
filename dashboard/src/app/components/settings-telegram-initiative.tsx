@@ -4,6 +4,7 @@
 // often, when it stays quiet, and what it has said or would have said.
 
 import { useCallback, useEffect, useState } from "react";
+import { SuggestionSources, suggestionSourcesChanged } from "./settings-connected-suggestions";
 
 type Mode = "off" | "practice" | "on";
 
@@ -15,6 +16,7 @@ interface InitiativeView {
     sources: Record<string, boolean>;
     pausedUntil: number | null;
     morningBrief: boolean;
+    briefOnActivity: boolean;
     callFirst: boolean;
   };
   recent: Array<{
@@ -41,16 +43,6 @@ const MODES: Array<{ value: Mode; label: string; hint: string }> = [
   { value: "on", label: "On", hint: "Suggestions appear in Bread and reach your phone when it’s linked." },
 ];
 
-const SOURCES: Array<{ key: string; label: string }> = [
-  { key: "chats", label: "Chats" },
-  { key: "memory", label: "Memory" },
-  { key: "projects", label: "Projects and Gardens" },
-  { key: "tasks", label: "Tasks" },
-  { key: "calendar", label: "Calendar" },
-  { key: "mail", label: "Email" },
-  { key: "recall", label: "Recall activity in desktop apps and websites" },
-  { key: "web", label: "Public web research" },
-];
 
 const QUIET_REASONS: Record<string, string> = {
   quiet_hours: "it is inside your quiet hours",
@@ -66,6 +58,9 @@ const QUIET_REASONS: Record<string, string> = {
   delivery_failed: "the phone message could not be delivered and will be tried again",
   brief_incomplete: "the morning brief did not produce a usable answer",
   brief_not_started: "the morning brief could not start",
+  brief_delivery_failed: "the morning brief could not be delivered",
+  sources_changed: "you changed which sources Bread may use",
+  judgment_incomplete: "Bread couldn’t finish checking the suggestion",
   research_incomplete: "the research turn ended without a usable result and is queued to retry",
   runtime_off: "the assistant was not running",
   paused: "you asked it to stay quiet for now",
@@ -140,6 +135,7 @@ export default function SettingsTelegramInitiative() {
         return;
       }
       setView((await response.json()) as InitiativeView);
+      if ("sources" in patch) suggestionSourcesChanged();
       if ("callFirst" in patch || "mode" in patch) {
         window.dispatchEvent(new Event("breadboard:initiative-settings"));
         if (typeof BroadcastChannel !== "undefined") {
@@ -252,25 +248,29 @@ export default function SettingsTelegramInitiative() {
               onChange={(event) => void save({ morningBrief: event.target.checked })}
               disabled={busy}
             />
-            Open my day with what it holds, when I first show up (learned from when I open Breadboard)
+            Send a morning brief when I start my day
           </label>
+          {settings.morningBrief && (
+            <label className="flex items-start gap-2 pl-5 text-xs text-[var(--ink-muted)]">
+              <input
+                type="checkbox"
+                checked={settings.briefOnActivity}
+                onChange={(event) => void save({ briefOnActivity: event.target.checked })}
+                disabled={busy}
+              />
+              <span>
+                Wait for my first chat or a couple of minutes of computer use, even during quiet hours.
+                <span className="block">
+                  {settings.sources.chats === false && settings.sources.recall === false
+                    ? "Allow chats or Recall below so Bread can tell when you start."
+                    : "Only the morning brief can arrive early. Other suggestions stay quiet."}
+                </span>
+              </span>
+            </label>
+          )}
 
-          <div>
-            <p className="text-xs font-medium text-[var(--ink-muted)]">It may look at</p>
-            <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1.5">
-              {SOURCES.map((source) => (
-                <label key={source.key} className="flex items-center gap-2 text-xs text-[var(--ink-muted)]">
-                  <input
-                    type="checkbox"
-                    checked={settings.sources[source.key] !== false}
-                    onChange={(event) => void save({ sources: { [source.key]: event.target.checked } })}
-                    disabled={busy}
-                  />
-                  {source.label}
-                </label>
-              ))}
-            </div>
-          </div>
+          <SuggestionSources sources={settings.sources} busy={busy}
+            change={(key, enabled) => void save({ sources: { [key]: enabled } })} />
 
           {view.lastRun ? (
             <p className="text-xs text-[var(--ink-muted)]">

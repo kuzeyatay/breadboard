@@ -6,6 +6,7 @@ import { decodeGardenText } from "../garden-files/preview.ts";
 import { archiveSafetyReport, scanDocumentForHiddenContent } from "../document-safety/scan.ts";
 import type { DocumentSafetyReport } from "../document-safety/types.ts";
 import type { DocumentPage } from "../knowledge.ts";
+import type { ExtractionStatus } from "../document-extraction.ts";
 import { slideEntryNames, slideImages, slideNotes } from "../document-structure/pptx.ts";
 import { decodeXmlText, parseXml } from "../document-structure/xml.ts";
 
@@ -101,6 +102,7 @@ export async function readGardenArchive({
   const reports: Array<{ path: string; report: DocumentSafetyReport }> = [];
   const legacyParts: string[] = [];
   const warnings: string[] = [];
+  let ocrStatus: ExtractionStatus | undefined;
   let characters = 0;
   let unsupported = 0;
   const entries = archive.getEntries();
@@ -112,6 +114,8 @@ export async function readGardenArchive({
     if (entry.isDirectory || /(^|\/)(__MACOSX\/|\._|~\$|\.DS_Store$)/i.test(name)) continue;
     const ext = path.posix.extname(name).slice(1).toLowerCase();
     const image = IMAGE.test(ext);
+    const pageBased = image || ext === "pdf";
+    if (pageBased) ocrStatus ??= ocr ? "complete" : "skipped";
     if (!TEXT.has(ext) && !DOCUMENTS.has(ext) && !image) {
       unsupported++;
       continue;
@@ -125,6 +129,7 @@ export async function readGardenArchive({
     signal.throwIfAborted();
     try {
       if (!entry.header.size || (entry.header.flags & 1)) {
+        if (pageBased && ocr) ocrStatus = "incomplete";
         warnings.push(label + " is empty or encrypted.");
         continue;
       }
@@ -149,6 +154,7 @@ export async function readGardenArchive({
       }
       signal.throwIfAborted();
       const readable = reading.pages.filter(page => page.text.trim());
+      if (pageBased && ocr && (reading.warning || !readable.length)) ocrStatus = "incomplete";
       if (!readable.length) {
         warnings.push(label + (ext === "pdf" && !ocr
           ? " has no embedded text. Enable OCR to read scanned pages."
@@ -176,6 +182,7 @@ export async function readGardenArchive({
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof UnreadableArchiveError || isFatal(error)) throw error;
+      if (pageBased && ocr) ocrStatus = "incomplete";
       warnings.push(label + " could not be read.");
     }
   }
@@ -184,7 +191,7 @@ export async function readGardenArchive({
   }
   if (unsupported) warnings.push("Skipped " + unsupported + " unsupported file" + (unsupported === 1 ? "." : "s."));
   return {
-    pages, safetyReport: archiveSafetyReport(filename, reports),
+    pages, ocrStatus, safetyReport: archiveSafetyReport(filename, reports),
     legacyText: legacyParts.join("\n\n"),
     warning: warnings.join(" "),
     notes: warnings.length ? "\n\n## ZIP import notes\n\n" + warnings.map(w => "- " + w).join("\n") : "",

@@ -75,7 +75,7 @@ document.querySelectorAll(".page-title-link").forEach(function(el) {
     return trimmed;
   };
 
-  const href = resolveDashboardBaseUrl(el.getAttribute("data-dashboard-base-url")) + "/dashboard";
+  const href = resolveDashboardBaseUrl(el.getAttribute("data-dashboard-base-url")) + "/terminal";
   el.setAttribute("data-dashboard-href", href);
   el.setAttribute("href", href);
   el.addEventListener("click", function(e) {

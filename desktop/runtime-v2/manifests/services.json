@@ -364,6 +364,10 @@
               },
               {
                 "authority": "app-root",
+                "path": "hermes-agent/hermes_cli/runtime_stop.py"
+              },
+              {
+                "authority": "app-root",
                 "path": "hermes-agent/breadboard_runtime.py"
               },
               {
@@ -611,11 +615,15 @@
               {
                 "authority": "app-root",
                 "path": "dashboard/scripts/runtime-v2-gateway-http.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
               }
             ]
           },
           "resourceLimits": {
-            "estimatedColdStartCommitMb": 256,
+            "estimatedColdStartCommitMb": 384,
             "softCommitLimitMb": 768,
             "hardCommitLimitMb": 1024
           }
@@ -695,6 +703,10 @@
               {
                 "authority": "app-root",
                 "path": "dashboard/scripts/runtime-v2-gateway-http.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
               },
               {
                 "authority": "app-root",
@@ -800,6 +812,10 @@
               },
               {
                 "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
+              },
+              {
+                "authority": "app-root",
                 "path": "dashboard/scripts/learn-worker-import-hook.mjs"
               }
             ]
@@ -861,6 +877,10 @@
               {
                 "authority": "app-root",
                 "path": "dashboard/scripts/runtime-v2-gateway-http.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
               },
               {
                 "authority": "app-root",
@@ -978,6 +998,10 @@
               },
               {
                 "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
+              },
+              {
+                "authority": "app-root",
                 "path": "dashboard/scripts/learn-worker-import-hook.mjs"
               },
               {
@@ -1039,6 +1063,10 @@
               {
                 "authority": "app-root",
                 "path": "dashboard/scripts/runtime-v2-gateway-http.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
               },
               {
                 "authority": "app-root",
@@ -1142,6 +1170,10 @@
               {
                 "authority": "app-root",
                 "path": "dashboard/scripts/runtime-v2-gateway-http.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
               },
               {
                 "authority": "app-root",
@@ -1256,6 +1288,10 @@
               },
               {
                 "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
+              },
+              {
+                "authority": "app-root",
                 "path": "dashboard/scripts/learn-worker-import-hook.mjs"
               }
             ]
@@ -1313,6 +1349,10 @@
               {
                 "authority": "app-root",
                 "path": "dashboard/scripts/runtime-v2-gateway-http.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
               },
               {
                 "authority": "app-root",
@@ -1417,6 +1457,10 @@
               {
                 "authority": "app-root",
                 "path": "dashboard/scripts/runtime-v2-penecho-service.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
               }
             ]
           },
@@ -1497,6 +1541,10 @@
               {
                 "authority": "app-root",
                 "path": "dashboard/scripts/runtime-v2-vlm-ocr-service.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
               }
             ]
           },
@@ -1541,6 +1589,10 @@
               {
                 "authority": "app-root",
                 "path": "dashboard/scripts/runtime-v2-vlm-ocr-service.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
               },
               {
                 "authority": "runtime-root",
@@ -1681,7 +1733,7 @@
             ]
           },
           "resourceLimits": {
-            "estimatedColdStartCommitMb": 1024,
+            "estimatedColdStartCommitMb": 2560,
             "softCommitLimitMb": 2048,
             "hardCommitLimitMb": 4096
           }
@@ -1761,6 +1813,10 @@
               },
               {
                 "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
+              },
+              {
+                "authority": "app-root",
                 "path": "mem0/mem0-ts/dist/index.mjs"
               },
               {
@@ -1814,6 +1870,10 @@
               {
                 "authority": "app-root",
                 "path": "dashboard/scripts/runtime-v2-gateway-http.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
               },
               {
                 "authority": "app-root",
@@ -1914,6 +1974,10 @@
               {
                 "authority": "app-root",
                 "path": "dashboard/scripts/runtime-v2-gateway-http.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
               },
               {
                 "authority": "app-root",
@@ -2141,6 +2205,14 @@
               },
               {
                 "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-gateway-http.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
+              },
+              {
+                "authority": "app-root",
                 "path": "inbox-zero/docker-compose.yml"
               }
             ]
@@ -2186,6 +2258,14 @@
               {
                 "authority": "app-root",
                 "path": "dashboard/scripts/runtime-v2-inbox-zero-service.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-gateway-http.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
               },
               {
                 "authority": "app-root",
@@ -2282,6 +2362,10 @@
               {
                 "authority": "app-root",
                 "path": "dashboard/scripts/runtime-v2-gateway-http.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
               }
             ]
           },
@@ -2482,6 +2566,10 @@
               {
                 "authority": "app-root",
                 "path": "dashboard/scripts/runtime-v2-quartz-static-service.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
               },
               {
                 "authority": "app-root",
@@ -2835,6 +2923,10 @@
               },
               {
                 "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
+              },
+              {
+                "authority": "app-root",
                 "path": "dashboard/scripts/learn-worker-import-hook.mjs"
               },
               {
@@ -2908,6 +3000,10 @@
               {
                 "authority": "app-root",
                 "path": "dashboard/scripts/runtime-v2-gateway-http.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
               },
               {
                 "authority": "app-root",
@@ -3758,6 +3854,10 @@
                 "path": "dashboard/scripts/runtime-v2-managed-python-service.mjs"
               },
               {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
+              },
+              {
                 "authority": "data-root",
                 "path": "runtime-v2/services/vibe-trading/.venv/Scripts/python.exe"
               },
@@ -3851,6 +3951,10 @@
               {
                 "authority": "app-root",
                 "path": "dashboard/scripts/runtime-v2-managed-python-service.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
               },
               {
                 "authority": "data-root",
@@ -4019,6 +4123,10 @@
               {
                 "authority": "app-root",
                 "path": "dashboard/scripts/runtime-v2-gateway-http.mjs"
+              },
+              {
+                "authority": "app-root",
+                "path": "dashboard/scripts/runtime-v2-service-stop.mjs"
               },
               {
                 "authority": "app-root",

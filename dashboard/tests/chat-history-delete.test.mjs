@@ -244,7 +244,7 @@ test("both Recents lists delete a chat behind a confirmation", () => {
     // A failed delete must not silently drop the row from the list.
     assert.match(source, /if \(!result\.deleted\) \{[\s\S]*?setHistoryError/, label);
     // The confirmation says what the delete now does to work still in flight.
-    assert.match(source, /Anything it is still running is stopped/, label);
+    assert.match(source, /Anything it is still running is stopped|Stops its active tasks/, label);
     assert.match(source, /setHistory\(\(current\) => current\.filter/, label);
     // Deleting the chat you are looking at leaves you on a fresh one.
     assert.match(source, /if \(item\.id === session\.sessionId\) startNewChat\(\)/, label);

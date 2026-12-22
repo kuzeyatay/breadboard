@@ -902,8 +902,6 @@ export function planTask(input: TaskPlanInput): TaskPlan {
 
   // --- Garden writes -----------------------------------------------------
   if (signals.gardenWrite) {
-    // Adding a new note is a direct write; revising existing content still
-    // goes through the proposal workflow.
     addStep("Add or revise the authorized garden's content.", ["garden_write"]);
   }
 

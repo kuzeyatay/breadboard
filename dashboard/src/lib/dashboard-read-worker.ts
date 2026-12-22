@@ -58,8 +58,15 @@ export function dashboardReadWorker<Job extends object, Result>(entry: string, l
     if (process.exitCode !== null || process.signalCode !== null || !process.pid) return;
     closing = process;
     process.ref();
-    process.once("close", () => { if (closing === process) closing = undefined; });
-    if (!process.kill("SIGKILL")) process.unref();
+    // On Windows a parent-initiated IPC disconnect can be followed by
+    // "exit" without "close". A spawned reader's exit proves it stopped.
+    process.once("exit", () => { if (closing === process) closing = undefined; });
+    // Termination can fail synchronously in an abort, message or idle-timer
+    // callback. Close IPC so a cooperative reader can finish, but keep the
+    // replacement fenced until the original process actually closes.
+    try { if (process.kill("SIGKILL")) return; } catch { /* Try IPC shutdown. */ }
+    try { if (process.connected) process.disconnect(); } catch { /* Already closing. */ }
+    process.unref();
   }
 
   function run(process: ChildProcess, job: Job, signal: AbortSignal, batches?: Iterator<unknown>): Promise<Result> {
@@ -133,7 +140,7 @@ export function dashboardReadWorker<Job extends object, Result>(entry: string, l
         signal.throwIfAborted();
         if (batches && "cached" in batches) return batches.cached;
         if (child && !child.connected) retire(child);
-        if (closing) await once(closing, "close", { signal });
+        if (closing) await once(closing, "exit", { signal });
         signal.throwIfAborted();
         if (!child?.connected) {
           child = fork(workerEntryPath(entry), [], {

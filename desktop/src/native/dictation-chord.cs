@@ -170,4 +170,11 @@ internal sealed class DictationChord
         if (!consumed && !suppressControl) ReplayPending();
         recording = false; deadline = 0; bypass = ControlDown || ShiftDown || WindowsDown; Cancel();
     }
+    internal void OnWheel()
+    {
+        // A wheel event may be an ordinary Ctrl+Shift+scroll shortcut before
+        // the hold commits. After that, scrolling leaves the editor intact.
+        // Focus, selection, clicks and Escape still guard every insertion.
+        if (!consumed && (ControlDown || ShiftDown || WindowsDown)) Interrupt();
+    }
 }

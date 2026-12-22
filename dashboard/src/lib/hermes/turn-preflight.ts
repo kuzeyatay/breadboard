@@ -1,4 +1,4 @@
-import { decideAutonomy, riskClassForPermission, type AutonomyTier } from "./autonomy.ts";
+import { decideAutonomy, riskClassForPermission, tierAllows, type AutonomyTier } from "./autonomy.ts";
 import { prepareTurn, type PrepareTurnInput } from "./dispatch-core.ts";
 import { GrantError, validateFilesystemGrant } from "./filesystem-grants.ts";
 import type { ApprovedFilesystemRoot } from "./filesystem-paths.ts";
@@ -7,8 +7,9 @@ import { yoloReachGrants } from "./yolo-reach.ts";
 /** Resolve the owner's standing approval before either chat surface emits a card. */
 export function prepareChatTurn(input: PrepareTurnInput, tier: AutonomyTier, allowDriveReach = true) {
   const userId = input.userId;
-  const standing = input.yoloMode === true && userId !== null && !input.isolated &&
+  const privateChat = userId !== null && !input.isolated &&
     (input.surface === "garden_chat" || input.surface === "dashboard_terminal");
+  const standing = input.yoloMode === true && privateChat;
   const grants = [...input.grants];
   if (standing && allowDriveReach && tier !== "supervised") {
     for (const root of yoloReachGrants(userId)) {
@@ -63,6 +64,8 @@ export function prepareChatTurn(input: PrepareTurnInput, tier: AutonomyTier, all
   return {
     prepared,
     commandBypass: standing && tier === "autonomous",
+    // Missing means this turn cannot opt in, including via a live YOLO toggle.
+    gardenEditApproval: privateChat && !input.planMode ? standing && tierAllows(tier, "write") : undefined,
     tier,
     approved: approved.length ? {
       reason: "yolo",

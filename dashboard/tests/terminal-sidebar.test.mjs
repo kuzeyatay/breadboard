@@ -174,7 +174,8 @@ test("the Recents header hides a menu of its own behind the same hover", () => {
 test("Recents can be picked over and deleted in one go; Pinned cannot", () => {
   // Only the Recents rows are workable, so a chat the user pinned is out of
   // reach of both modes.
-  assert.match(sidebar, /\{recents\.map\(\(chat\) => renderRow\(chat, true\)\)\}/);
+  assert.match(sidebar, /const shownRecents = [^;]*recents\.slice\(0, shownRecentCount\) : recents;/);
+  assert.match(sidebar, /\{shownRecents\.map\(\(chat\) => renderRow\(chat, true\)\)\}/);
   assert.match(sidebar, /\{pinned\.map\(\(chat\) => renderRow\(chat\)\)\}/);
   assert.match(sidebar, /mode=\{workable && !chat\.pending \? mode : "idle"\}/);
   assert.match(sidebar, /onDelete=\{\(\) => onDeleteChats\(selectedChats\)\}/);

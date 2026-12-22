@@ -2,6 +2,7 @@ import { externalRuntimePath as path } from "@/lib/external-runtime-path";
 import { NextResponse } from "next/server";
 import { externalRuntimeFilesystem as fs } from "@/lib/external-runtime-filesystem";
 import db from "@/lib/db";
+import { streamOwnedBytes } from "@/lib/node-stream-to-web";
 import { publishQuartzAfterMutation } from "@/lib/quartz-publish";
 import { acquireGardenMutationLease } from "@/lib/garden-mutation-lease";
 import { normalizeDocumentSlug } from "@/lib/garden-document-path";
@@ -127,7 +128,9 @@ export async function DELETE(
       );
     }
 
-    const pdfBytes = Buffer.from(entry.pdf_data);
+    // SQLite returns an owned Buffer. Disk and database writes finish
+    // synchronously before the response takes ownership of that same buffer.
+    const pdfBytes = entry.pdf_data;
     const restoredAt = new Date().toISOString();
     const contentPath = process.env.QUARTZ_CONTENT_PATH;
     const gardenDir = contentPath
@@ -188,7 +191,7 @@ export async function DELETE(
       `restore source PDF ${context.clusterSlug}/${context.documentSlug}`,
       { userId: context.userId, gardenSlug: context.clusterSlug },
     ).catch(error => console.error("[garden] PDF restored; publication failed:", error));
-    return new Response(pdfBytes, { headers: {
+    return new Response(streamOwnedBytes(pdfBytes), { headers: {
       "Content-Type": "application/pdf", "Cache-Control": "no-store", "Content-Length": String(pdfBytes.length),
     } });
   } catch (error) {

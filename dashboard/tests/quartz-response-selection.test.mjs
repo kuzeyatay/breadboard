@@ -57,8 +57,9 @@ const bundle = await build({ bundle: true, write: false, outfile: 'quartz-select
     import {chatRowKey} from '@/app/components/chat/chat-row-identity';
     const ActivityPanel=()=>null,AssistantMessageActions=()=>null,ChatTimeSeparator=()=>null,ChatMessageAttachments=()=>null,ChatVideoLinkEmbeds=()=>null,InlineProposalCards=()=>null,InlineArtifactCards=()=>null;
     const delegatedThinkingUpdates=()=>[],delegatedAgentCompletedLabelForMessage=()=>'';
+    import {supersededDelegationAssistantIndices,continuedReplyParts,mergeReplyParts} from '@/lib/hermes/super-agent-activity';
     const CollapsibleUserMessage=({children})=><>{children}</>,UserMessageText=({content})=><p>{content}</p>;
-    ${['gardenAssistantVisibleContent','visibleGardenChatMessages','gardenSelectionMessageId','withRecoveredAssistant','TranscriptRow'].map(name => declarations.get(name)).join('\n')}
+    ${['foldedReplyTail','gardenAssistantVisibleContent','visibleGardenChatMessages','gardenSelectionMessageId','withRecoveredAssistant','TranscriptRow'].map(name => declarations.get(name)).join('\n')}
     function Panel({children}) {
       if (!window.fixtureAssistantPanel) return <>{children}</>;
       const chatPanelStyle={'--assistant-panel-width':'520px'},temporaryChat=false,knowledge=null;

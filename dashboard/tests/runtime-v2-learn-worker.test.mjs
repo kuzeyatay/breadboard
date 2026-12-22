@@ -71,6 +71,25 @@ function fixture({ recovery = false, content = true } = {}) {
   };
 }
 
+test("Learn respects a queued stop before recovering a garden", t => {
+  const current = fixture({ recovery: true });
+  t.after(() => fs.rmSync(current.dataRoot, { recursive: true, force: true }));
+  const child = spawnSync(process.execPath, [
+    path.join(dashboardRoot, "scripts", "runtime-v2-learn-worker.mjs"), "start.json",
+  ], {
+    cwd: current.attemptRoot, windowsHide: true, encoding: "utf8", timeout: 15_000,
+    env: { ...process.env, BREADBOARD_DATA_DIR: current.dataRoot, NODE_OPTIONS: "" },
+    input: '{"type":"stop","force":false}\n',
+  });
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, child.stderr);
+  const events = child.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+  assert.deepEqual(events.filter(event => event.type !== "heartbeat").map(event => event.type),
+    ["ready", "cancellation-acknowledged"]);
+  assert.deepEqual(fs.readdirSync(current.contentPath), []);
+  assert.equal(fs.existsSync(path.join(current.dataRoot, "runtime", "jobs", current.identity.jobId, "result.json")), false);
+});
+
 test("first-launch Learn recovery completes before any Quartz content exists", t => {
   const current = fixture({ recovery: true, content: false });
   t.after(() => fs.rmSync(current.dataRoot, { recursive: true, force: true }));

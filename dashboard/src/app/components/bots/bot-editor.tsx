@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronLeft } from "lucide-react";
 import { useState } from "react";
 import { BOT_EFFORTS, BOT_SHAPES, DEFAULT_BOT_AVATAR, type BotEffort, type BotInput } from "@/lib/bots/types";
 import BotAvatar from "./bot-avatar";
@@ -14,7 +15,7 @@ export default function BotEditor({ initial, editing, busy, error, onSave, onCan
   const [preview, setPreview] = useState<"default" | "working" | "sleeping">("working");
   return <form className="space-y-4 p-1" aria-label={editing ? "Edit bot" : "Create bot"} onSubmit={event => { event.preventDefault(); if (!busy) onSave(draft); }}>
     <div className="flex items-center justify-between">
-      <button type="button" onClick={onCancel} disabled={busy} className="rounded-lg px-2 py-1 text-sm text-[var(--ink-muted)] hover:bg-[var(--paper-strong)]">← Bots</button>
+      <button type="button" onClick={onCancel} disabled={busy} className="rounded-lg px-2 py-1 text-sm text-[var(--ink-muted)] hover:bg-[var(--paper-strong)]"><ChevronLeft className="inline" size="1em" aria-hidden="true" /> Bots</button>
       <h3 className="text-sm font-medium text-[var(--ink-heading)]">{editing ? "Edit bot" : "Create a bot"}</h3>
     </div>
     <div className="flex items-center gap-4 rounded-2xl bg-[var(--paper-surface)] px-4 py-3">

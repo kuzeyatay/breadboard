@@ -88,9 +88,10 @@ app.whenReady().then(async () => {
   const readyChrome = async owner => {
     let chrome;
     await until(() => {
-      chrome = webContents.getAllWebContents().find(contents => manager.windowFor(contents) === owner &&
-        manager.stateFor(contents).selfId === manager.stateFor(contents).activeId && contents.getURL() === origin + '/browser');
-      return chrome && !chrome.isLoading();
+      // A parked shared toolbar also reports the active tab's ID.
+      const host = manager.hosts.get(owner.id);
+      chrome = host.tabs.find(tab => tab.id === host.activeId)?.contents;
+      return chrome && !chrome.isDestroyed() && chrome.getURL() === origin + '/browser' && !chrome.isLoading();
     }, 'trusted browser chrome');
     return chrome;
   };
@@ -143,6 +144,8 @@ app.whenReady().then(async () => {
   await until(() => page.executeJavaScript("document.body.textContent === 'Vertaling'"), 'private page translates');
   assert.equal(manager.browserPreferences.translationLanguageFor(web), undefined, 'private translation never opts in the regular profile');
   assert.ok(!manager.browserPreferences.snapshot().translationSites?.[new URL(web).host]);
+  // Remember the original tab before the shared toolbar follows the popup.
+  const privateTabId = manager.stateFor(privateChrome).activeId;
   await page.executeJavaScript(`window.open(${JSON.stringify(web + '/private-popup')}, '_blank'); void 0`, true);
   const popup = await findPage(web + '/private-popup');
   assert.equal(popup.session, privateSession, 'popup inherits private storage');
@@ -151,7 +154,8 @@ app.whenReady().then(async () => {
   await until(() => popup.executeJavaScript("document.body.textContent === 'Vertaling'"), 'private popup inherits translation within the private session');
   assert.ok(!manager.browserHistory.snapshot().items.some(item => item.url.includes('private-')));
   // Menu commands must come from the active trusted tab.
-  await manager.handleCommand(privateChrome, { type: 'activate', id: manager.stateFor(privateChrome).selfId });
+  assert.equal(await manager.handleCommand(privateChrome, { type: 'activate', id: privateTabId }), true);
+  await until(() => active(privateChrome).id === privateTabId && !manager.stateFor(privateChrome).navigationPending, 'original private tab active');
   await choose(privateChrome, 'new-private-window');
   const privateWindow = BrowserWindow.getAllWindows().find(candidate => candidate !== window);
   assert.ok(privateWindow, 'private window uses the real WindowManager');

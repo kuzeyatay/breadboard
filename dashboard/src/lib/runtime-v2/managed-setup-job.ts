@@ -37,6 +37,7 @@ export type ManagedSetupServiceId =
   | "openwork"
   | "resource2skill"
   | "resource2skill-frames"
+  | "swarmholler"
   | "shorts"
   | "stock-analyst"
   | "subsai"

@@ -3,8 +3,9 @@ export { pcmWav } from "./pcm-wav";
 import { connectSubscriptionVoice } from "./subscription-live";
 
 /** Buffered downloads/uploads; live microphone and playback use the persistent connection directly. */
-export async function subscriptionSpeech(input: { text: string } | { file: Blob }, signal?: AbortSignal | null): Promise<Blob | string> {
-  let voice = await connectSubscriptionVoice({ signal: signal || undefined, capture: "text" in input, mode: "text" in input ? "speak" : "transcribe" });
+export async function subscriptionSpeech(input: { text: string } | { file: Blob; dictation?: boolean }, signal?: AbortSignal | null): Promise<Blob | string> {
+  let voice = await connectSubscriptionVoice({ signal: signal || undefined, capture: "text" in input,
+    mode: "text" in input ? "speak" : "transcribe", inputOnly: "file" in input && input.dictation });
   try {
     if ("file" in input) return await voice.transcribeFile(input.file);
     if (!input.text.trim()) throw new Error("There is no text to speak.");

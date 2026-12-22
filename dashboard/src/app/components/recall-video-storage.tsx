@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { HistoryDays } from "@/lib/recall/history-retention";
 import type { inspectVideoStorage, VideoDays } from "@/lib/recall/video-storage";
 
 type Usage = Awaited<ReturnType<typeof inspectVideoStorage>>;
-type Storage = { usage: Usage | null; days: VideoDays };
+type Storage = { usage: Usage | null; days: VideoDays; historyDays: HistoryDays };
 const endpoint = "/api/recall/storage";
 const button = "neu-button rounded-lg border border-[var(--line)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs text-[var(--ink)] disabled:opacity-50";
 function size(bytes: number) {
@@ -17,6 +18,7 @@ export function RecallVideoStorage() {
   const [storage, setStorage] = useState<Storage | null>(null);
   const usage = storage?.usage;
   const [days, setDays] = useState<VideoDays>(0);
+  const [history, setHistory] = useState<HistoryDays>(30);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -29,7 +31,7 @@ export function RecallVideoStorage() {
       const response = await fetch(endpoint, { cache: "no-store", signal });
       const value = await response.json();
       if (!response.ok) throw new Error(value.error || "Storage is unavailable.");
-      if (!signal?.aborted) { setStorage(value); setDays(value.days); }
+      if (!signal?.aborted) { setStorage(value); setDays(value.days); setHistory(value.historyDays); }
     } catch (reason) {
       if (!signal?.aborted) setError(reason instanceof Error ? reason.message : "Could not check storage.");
     } finally {
@@ -62,9 +64,29 @@ export function RecallVideoStorage() {
     } finally { setBusy(false); }
   }
 
+  async function saveHistory() {
+    if (!storage) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(endpoint, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "history", days: history, previous: storage.historyDays, confirm: "history" }),
+      });
+      const value = await response.json();
+      if (!response.ok) throw new Error(value.error || "Could not save your history rule.");
+      setStorage({ ...storage, historyDays: value.historyDays });
+      setNotice(history ? "Saved. Older history is removed in the background. The database file shrinks during idle storage maintenance." : "Screen history is kept until you remove it.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not save your history rule.");
+    } finally { setBusy(false); }
+  }
+
   const total = usage ? usage.videoBytes + usage.dbBytes + usage.imageBytes : 0;
   const share = (bytes: number) => ({ width: (100 * bytes / Math.max(1, total)) + "%" });
   const changing = storage && storage.days !== days;
+  const changingHistory = storage && storage.historyDays !== history;
   return (
     <section className="space-y-3 rounded-2xl border border-[var(--line)] p-4 text-xs text-[var(--ink-muted)]" aria-busy={busy}>
       <div className="flex items-center justify-between gap-2">
@@ -91,6 +113,26 @@ export function RecallVideoStorage() {
       {storage && <>
         {!usage && <p role="status">Sizes unavailable. You can still stop cleanup or refresh to try again.</p>}
         <label className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-3">
+          <span className="font-medium text-[var(--ink-heading)]">Keep searchable history</span>
+          <select className={button} value={history} disabled={busy} onChange={event => {
+            setHistory(Number(event.target.value) as HistoryDays); setNotice("");
+          }}>
+            {[7, 14, 30, 90].map(n => <option key={n} value={n}>{n} days</option>)}
+            <option value="0">Until I remove it</option>
+          </select>
+        </label>
+        <p className="leading-5">Everything Recall captured, including searchable text, screen elements, typed input, and the video and stills from those moments. Breadboard removes older history every hour while open.</p>
+        {changingHistory && <div className="space-y-2 rounded-xl bg-[var(--paper-surface)] p-3">
+          <p className="leading-5 text-[var(--ink)]">
+            {history ? "Saving permanently removes all screen history older than " + history + " days, including what is already recorded. Removed history cannot be searched or restored." :
+              "Keep all screen history. The database grows for as long as Recall records."}
+          </p>
+          <div className="flex gap-2">
+            <button type="button" disabled={busy} className={button} onClick={() => void saveHistory()}>{history ? "Confirm history limit" : "Keep everything"}</button>
+            <button type="button" disabled={busy} className={button} onClick={() => setHistory(storage.historyDays)}>Cancel</button>
+          </div>
+        </div>}
+        <label className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-3">
           <span className="font-medium text-[var(--ink-heading)]">Keep screen video</span>
           <select className={button} value={days} disabled={busy} onChange={event => {
             setDays(Number(event.target.value) as VideoDays); setNotice("");
@@ -99,7 +141,7 @@ export function RecallVideoStorage() {
             {[7, 14, 30].map(n => <option key={n} value={n} disabled={!usage}>{n} days</option>)}
           </select>
         </label>
-        <p className="leading-5">With a limit set, Breadboard checks for expired video every hour while open. Cleanup preserves searchable text, notes, audio and still images. The database can keep growing.</p>
+        <p className="leading-5">Video can expire sooner than history. With a limit set, Breadboard checks for expired video every hour while open. Video cleanup preserves searchable text, notes, audio and still images.</p>
         {changing && <div className="space-y-2 rounded-xl bg-[var(--paper-surface)] p-3">
           <p className="leading-5 text-[var(--ink)]">
             {days && usage ? "Saving permanently removes video older than " + days + " days, including existing clips. Up to " + size(usage.estimates[days]) + " may be freed. Clips that include newer frames are kept." :

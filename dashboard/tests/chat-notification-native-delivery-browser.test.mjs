@@ -72,6 +72,21 @@ test('real chat cards report native delivery, geometry and sound receipts withou
   assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('breadboard:notification-sound-receipts')).includes('narrow-strip')),false);
   await page.evaluate(()=>{const r=document.querySelector('.bb-toast-card').getBoundingClientRect();window.regions([{x:r.x,y:r.y,width:40,height:r.height}]);});
   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('breadboard:notification-sound-receipts')).includes('narrow-strip'));
+  const requests = await page.evaluate(() => {
+    const request = navigator.locks.request;
+    let calls = 0;
+    navigator.locks.request = function (...args) { calls++; return request.apply(this, args); };
+    try {
+      const r = document.querySelector('.bb-toast-card').getBoundingClientRect();
+      for (let i = 0; i < 500; i++) {
+        window.regions([{ x: r.x, y: r.y, width: 40, height: r.height }]);
+      }
+      const repeated = calls;
+      window.regions([{ x: r.x, y: r.y, width: 60, height: r.height }]);
+      return [repeated, calls];
+    } finally { navigator.locks.request = request; }
+  });
+  assert.deepEqual(requests,[0,1], 'only a changed visible region needs a new sound check');
   await page.evaluate(()=>window.setSound(false));
   await page.waitForFunction(()=>window.commands.filter(c=>c.type==='notification-chat-delivery').at(-1)?.cards[0]?.soundEnabled===false);
   await page.evaluate(()=>window.show([]));

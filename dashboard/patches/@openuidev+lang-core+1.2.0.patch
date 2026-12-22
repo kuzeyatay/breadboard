@@ -1,0 +1,480 @@
+diff --git a/node_modules/@openuidev/lang-core/dist/index.cjs b/node_modules/@openuidev/lang-core/dist/index.cjs
+index 1fb921f..6d0cd3e 100644
+--- a/node_modules/@openuidev/lang-core/dist/index.cjs
++++ b/node_modules/@openuidev/lang-core/dist/index.cjs
+@@ -2432,7 +2432,10 @@ function resolveRef(name, ctx, mode) {
+ 			const unresBefore = ctx.unres.length;
+ 			let value = mode === "value" ? materializeValue(target, ctx) : materializeExpr(target, ctx);
+ 			if (mode === "value" && isElementNode(value)) value = withStatementId(value, name);
+-			if (ctx.unres.length === unresBefore) memo.set(key, value);
++			if (ctx.unres.length === unresBefore) {
++				memo.set(key, value);
++				markStatementExpression(value);
++			}
+ 			return value;
+ 		});
+ 	} finally {
+@@ -2786,9 +2789,43 @@ function isReactiveAssign(value) {
+ 	return typeof value === "object" && value !== null && value.__reactive === "assign";
+ }
+ /**
++* Breadboard patch: closed statement expressions, marked when they are materialized.
++* resolveRef hands the same node to every place that uses a statement, so the node
++* stands for the statement's value.
++*/
++const statementExpressions = /* @__PURE__ */ new WeakSet();
++const STATEMENT_VALUES = "__breadboardStatementValues";
++function markStatementExpression(value) {
++	if (value && typeof value === "object" && typeof value.k === "string" && ![
++		"Str",
++		"Num",
++		"Bool",
++		"Null",
++		"Ph",
++		"Ref",
++		"StateRef",
++		"RuntimeRef"
++	].includes(value.k)) statementExpressions.add(value);
++}
++/**
+ * Evaluate an AST node to a runtime value.
++*
++* Breadboard patch: inside one evaluateRoot pass a statement is computed once. Refs are
++* inlined as shared expressions and Each evaluates its template per item, so a statement
++* read inside a loop was recomputed for every item, and loops over statements built from
++* loops grew polynomially: one saved 801-sample view took minutes and froze the tab.
++* State and query results are fixed for the pass; an extraScope ($value) bypasses it.
+ */
+ function evaluate(node, context, schemaCtx) {
++	const values = context?.[STATEMENT_VALUES];
++	if (!values || context.extraScope || !statementExpressions.has(node)) return evaluateNode(node, context, schemaCtx);
++	const slot = schemaCtx ? values.withSchema : values.plain;
++	if (slot.has(node)) return slot.get(node);
++	const value = evaluateNode(node, context, schemaCtx);
++	slot.set(node, value);
++	return value;
++}
++function evaluateNode(node, context, schemaCtx) {
+ 	switch (node.k) {
+ 		case "Str": return node.v;
+ 		case "Num": return node.v;
+@@ -3066,6 +3103,7 @@ function substituteRef(node, varName, value) {
+ 		case "Member":
+ 			if (isASTNode(node.obj)) {
+ 				const subObj = substituteRef(node.obj, varName, value);
++				if (subObj === node.obj) return node;
+ 				if (subObj.k === "Obj") {
+ 					const entry = subObj.entries.find(([k]) => k === node.field);
+ 					if (entry) return entry[1];
+@@ -3076,50 +3114,120 @@ function substituteRef(node, varName, value) {
+ 				};
+ 			}
+ 			return node;
+-		case "Index": return {
+-			...node,
+-			obj: isASTNode(node.obj) ? substituteRef(node.obj, varName, value) : node.obj,
+-			index: isASTNode(node.index) ? substituteRef(node.index, varName, value) : node.index
+-		};
+-		case "BinOp": return {
+-			...node,
+-			left: substituteRef(node.left, varName, value),
+-			right: substituteRef(node.right, varName, value)
+-		};
+-		case "UnaryOp": return {
+-			...node,
+-			operand: substituteRef(node.operand, varName, value)
+-		};
+-		case "Ternary": return {
+-			...node,
+-			cond: substituteRef(node.cond, varName, value),
+-			then: substituteRef(node.then, varName, value),
+-			else: substituteRef(node.else, varName, value)
+-		};
+-		case "Arr": return {
+-			...node,
+-			els: node.els.map((e) => substituteRef(e, varName, value))
+-		};
+-		case "Obj": return {
+-			...node,
+-			entries: node.entries.map(([k, v]) => [k, substituteRef(v, varName, value)])
+-		};
++		case "Index": {
++			const obj = isASTNode(node.obj) ? substituteRef(node.obj, varName, value) : node.obj;
++			const index = isASTNode(node.index) ? substituteRef(node.index, varName, value) : node.index;
++			return obj === node.obj && index === node.index ? node : {
++				...node,
++				obj,
++				index
++			};
++		}
++		case "BinOp": {
++			const left = substituteRef(node.left, varName, value);
++			const right = substituteRef(node.right, varName, value);
++			return left === node.left && right === node.right ? node : {
++				...node,
++				left,
++				right
++			};
++		}
++		case "UnaryOp": {
++			const operand = substituteRef(node.operand, varName, value);
++			return operand === node.operand ? node : {
++				...node,
++				operand
++			};
++		}
++		case "Ternary": {
++			const cond = substituteRef(node.cond, varName, value);
++			const then = substituteRef(node.then, varName, value);
++			const otherwise = substituteRef(node.else, varName, value);
++			return cond === node.cond && then === node.then && otherwise === node.else ? node : {
++				...node,
++				cond,
++				then,
++				else: otherwise
++			};
++		}
++		case "Arr": {
++			const els = mapShared(node.els, (e) => substituteRef(e, varName, value));
++			return els === node.els ? node : {
++				...node,
++				els
++			};
++		}
++		case "Obj": {
++			const entries = mapShared(node.entries, (entry) => {
++				const next = substituteRef(entry[1], varName, value);
++				return next === entry[1] ? entry : [entry[0], next];
++			});
++			return entries === node.entries ? node : {
++				...node,
++				entries
++			};
++		}
+ 		case "Comp": {
+ 			const sub = (a) => substituteRef(a, varName, value);
++			// Breadboard patch: a nested Each that reuses the loop name binds its own
++			// variable, so only its array can see the outer one.
++			if (node.name === "Each" && node.args.length >= 3 && loopVariableName(node.args[1]) === varName) {
++				const array = sub(node.args[0]);
++				return array === node.args[0] ? node : {
++					...node,
++					args: [array, ...node.args.slice(1)]
++				};
++			}
++			const args = mapShared(node.args, sub);
++			const mappedProps = node.mappedProps ? mapValuesShared(node.mappedProps, sub) : node.mappedProps;
++			if (args === node.args && mappedProps === node.mappedProps) return node;
+ 			const result = {
+ 				...node,
+-				args: node.args.map(sub)
++				args
+ 			};
+-			if (node.mappedProps) result.mappedProps = mapValues(node.mappedProps, sub);
++			if (node.mappedProps) result.mappedProps = mappedProps;
+ 			return result;
+ 		}
+-		case "Assign": return {
+-			...node,
+-			value: substituteRef(node.value, varName, value)
+-		};
++		case "Assign": {
++			const next = substituteRef(node.value, varName, value);
++			return next === node.value ? node : {
++				...node,
++				value: next
++			};
++		}
+ 		default: return node;
+ 	}
+ }
++/**
++* Breadboard patch: substituteRef keeps every subtree that does not mention the loop
++* variable as the same object. Shared statement expressions then stay recognisable
++* (see evaluate) and a template is not copied whole for every item.
++*/
++function mapShared(list, fn) {
++	let out = null;
++	for (let i = 0; i < list.length; i++) {
++		const next = fn(list[i]);
++		if (next !== list[i]) {
++			out ??= list.slice();
++			out[i] = next;
++		}
++	}
++	return out ?? list;
++}
++function mapValuesShared(record, fn) {
++	let out = null;
++	for (const key in record) {
++		const next = fn(record[key]);
++		if (next !== record[key]) {
++			out ??= { ...record };
++			out[key] = next;
++		}
++	}
++	return out ?? record;
++}
++function loopVariableName(arg) {
++	return arg?.k === "Ref" ? arg.n : arg?.k === "Str" ? arg.v : null;
++}
+ function mapValues(record, fn) {
+ 	const out = {};
+ 	for (const key in record) out[key] = fn(record[key]);
+@@ -5006,6 +5114,16 @@ function evaluateElementProps(el, evalCtx) {
+ }
+ /** Evaluate `root`, or the component a runtime entry (`rootExpression`) picks; null if none. */
+ function evaluateRoot(result, evalCtx) {
++	evalCtx = {
++		...evalCtx,
++		ctx: {
++			...evalCtx.ctx,
++			[STATEMENT_VALUES]: {
++				plain: /* @__PURE__ */ new WeakMap(),
++				withSchema: /* @__PURE__ */ new WeakMap()
++			}
++		}
++	};
+ 	if (result.root) return evaluateElementProps(result.root, evalCtx);
+ 	if (!result.rootExpression) return null;
+ 	const value = evaluate(result.rootExpression, evalCtx.ctx, { library: evalCtx.library });
+diff --git a/node_modules/@openuidev/lang-core/dist/index.mjs b/node_modules/@openuidev/lang-core/dist/index.mjs
+index 143e363..f35a868 100644
+--- a/node_modules/@openuidev/lang-core/dist/index.mjs
++++ b/node_modules/@openuidev/lang-core/dist/index.mjs
+@@ -2430,7 +2430,10 @@ function resolveRef(name, ctx, mode) {
+ 			const unresBefore = ctx.unres.length;
+ 			let value = mode === "value" ? materializeValue(target, ctx) : materializeExpr(target, ctx);
+ 			if (mode === "value" && isElementNode(value)) value = withStatementId(value, name);
+-			if (ctx.unres.length === unresBefore) memo.set(key, value);
++			if (ctx.unres.length === unresBefore) {
++				memo.set(key, value);
++				markStatementExpression(value);
++			}
+ 			return value;
+ 		});
+ 	} finally {
+@@ -2784,9 +2787,43 @@ function isReactiveAssign(value) {
+ 	return typeof value === "object" && value !== null && value.__reactive === "assign";
+ }
+ /**
++* Breadboard patch: closed statement expressions, marked when they are materialized.
++* resolveRef hands the same node to every place that uses a statement, so the node
++* stands for the statement's value.
++*/
++const statementExpressions = /* @__PURE__ */ new WeakSet();
++const STATEMENT_VALUES = "__breadboardStatementValues";
++function markStatementExpression(value) {
++	if (value && typeof value === "object" && typeof value.k === "string" && ![
++		"Str",
++		"Num",
++		"Bool",
++		"Null",
++		"Ph",
++		"Ref",
++		"StateRef",
++		"RuntimeRef"
++	].includes(value.k)) statementExpressions.add(value);
++}
++/**
+ * Evaluate an AST node to a runtime value.
++*
++* Breadboard patch: inside one evaluateRoot pass a statement is computed once. Refs are
++* inlined as shared expressions and Each evaluates its template per item, so a statement
++* read inside a loop was recomputed for every item, and loops over statements built from
++* loops grew polynomially: one saved 801-sample view took minutes and froze the tab.
++* State and query results are fixed for the pass; an extraScope ($value) bypasses it.
+ */
+ function evaluate(node, context, schemaCtx) {
++	const values = context?.[STATEMENT_VALUES];
++	if (!values || context.extraScope || !statementExpressions.has(node)) return evaluateNode(node, context, schemaCtx);
++	const slot = schemaCtx ? values.withSchema : values.plain;
++	if (slot.has(node)) return slot.get(node);
++	const value = evaluateNode(node, context, schemaCtx);
++	slot.set(node, value);
++	return value;
++}
++function evaluateNode(node, context, schemaCtx) {
+ 	switch (node.k) {
+ 		case "Str": return node.v;
+ 		case "Num": return node.v;
+@@ -3064,6 +3101,7 @@ function substituteRef(node, varName, value) {
+ 		case "Member":
+ 			if (isASTNode(node.obj)) {
+ 				const subObj = substituteRef(node.obj, varName, value);
++				if (subObj === node.obj) return node;
+ 				if (subObj.k === "Obj") {
+ 					const entry = subObj.entries.find(([k]) => k === node.field);
+ 					if (entry) return entry[1];
+@@ -3074,50 +3112,120 @@ function substituteRef(node, varName, value) {
+ 				};
+ 			}
+ 			return node;
+-		case "Index": return {
+-			...node,
+-			obj: isASTNode(node.obj) ? substituteRef(node.obj, varName, value) : node.obj,
+-			index: isASTNode(node.index) ? substituteRef(node.index, varName, value) : node.index
+-		};
+-		case "BinOp": return {
+-			...node,
+-			left: substituteRef(node.left, varName, value),
+-			right: substituteRef(node.right, varName, value)
+-		};
+-		case "UnaryOp": return {
+-			...node,
+-			operand: substituteRef(node.operand, varName, value)
+-		};
+-		case "Ternary": return {
+-			...node,
+-			cond: substituteRef(node.cond, varName, value),
+-			then: substituteRef(node.then, varName, value),
+-			else: substituteRef(node.else, varName, value)
+-		};
+-		case "Arr": return {
+-			...node,
+-			els: node.els.map((e) => substituteRef(e, varName, value))
+-		};
+-		case "Obj": return {
+-			...node,
+-			entries: node.entries.map(([k, v]) => [k, substituteRef(v, varName, value)])
+-		};
++		case "Index": {
++			const obj = isASTNode(node.obj) ? substituteRef(node.obj, varName, value) : node.obj;
++			const index = isASTNode(node.index) ? substituteRef(node.index, varName, value) : node.index;
++			return obj === node.obj && index === node.index ? node : {
++				...node,
++				obj,
++				index
++			};
++		}
++		case "BinOp": {
++			const left = substituteRef(node.left, varName, value);
++			const right = substituteRef(node.right, varName, value);
++			return left === node.left && right === node.right ? node : {
++				...node,
++				left,
++				right
++			};
++		}
++		case "UnaryOp": {
++			const operand = substituteRef(node.operand, varName, value);
++			return operand === node.operand ? node : {
++				...node,
++				operand
++			};
++		}
++		case "Ternary": {
++			const cond = substituteRef(node.cond, varName, value);
++			const then = substituteRef(node.then, varName, value);
++			const otherwise = substituteRef(node.else, varName, value);
++			return cond === node.cond && then === node.then && otherwise === node.else ? node : {
++				...node,
++				cond,
++				then,
++				else: otherwise
++			};
++		}
++		case "Arr": {
++			const els = mapShared(node.els, (e) => substituteRef(e, varName, value));
++			return els === node.els ? node : {
++				...node,
++				els
++			};
++		}
++		case "Obj": {
++			const entries = mapShared(node.entries, (entry) => {
++				const next = substituteRef(entry[1], varName, value);
++				return next === entry[1] ? entry : [entry[0], next];
++			});
++			return entries === node.entries ? node : {
++				...node,
++				entries
++			};
++		}
+ 		case "Comp": {
+ 			const sub = (a) => substituteRef(a, varName, value);
++			// Breadboard patch: a nested Each that reuses the loop name binds its own
++			// variable, so only its array can see the outer one.
++			if (node.name === "Each" && node.args.length >= 3 && loopVariableName(node.args[1]) === varName) {
++				const array = sub(node.args[0]);
++				return array === node.args[0] ? node : {
++					...node,
++					args: [array, ...node.args.slice(1)]
++				};
++			}
++			const args = mapShared(node.args, sub);
++			const mappedProps = node.mappedProps ? mapValuesShared(node.mappedProps, sub) : node.mappedProps;
++			if (args === node.args && mappedProps === node.mappedProps) return node;
+ 			const result = {
+ 				...node,
+-				args: node.args.map(sub)
++				args
+ 			};
+-			if (node.mappedProps) result.mappedProps = mapValues(node.mappedProps, sub);
++			if (node.mappedProps) result.mappedProps = mappedProps;
+ 			return result;
+ 		}
+-		case "Assign": return {
+-			...node,
+-			value: substituteRef(node.value, varName, value)
+-		};
++		case "Assign": {
++			const next = substituteRef(node.value, varName, value);
++			return next === node.value ? node : {
++				...node,
++				value: next
++			};
++		}
+ 		default: return node;
+ 	}
+ }
++/**
++* Breadboard patch: substituteRef keeps every subtree that does not mention the loop
++* variable as the same object. Shared statement expressions then stay recognisable
++* (see evaluate) and a template is not copied whole for every item.
++*/
++function mapShared(list, fn) {
++	let out = null;
++	for (let i = 0; i < list.length; i++) {
++		const next = fn(list[i]);
++		if (next !== list[i]) {
++			out ??= list.slice();
++			out[i] = next;
++		}
++	}
++	return out ?? list;
++}
++function mapValuesShared(record, fn) {
++	let out = null;
++	for (const key in record) {
++		const next = fn(record[key]);
++		if (next !== record[key]) {
++			out ??= { ...record };
++			out[key] = next;
++		}
++	}
++	return out ?? record;
++}
++function loopVariableName(arg) {
++	return arg?.k === "Ref" ? arg.n : arg?.k === "Str" ? arg.v : null;
++}
+ function mapValues(record, fn) {
+ 	const out = {};
+ 	for (const key in record) out[key] = fn(record[key]);
+@@ -5004,6 +5112,16 @@ function evaluateElementProps(el, evalCtx) {
+ }
+ /** Evaluate `root`, or the component a runtime entry (`rootExpression`) picks; null if none. */
+ function evaluateRoot(result, evalCtx) {
++	evalCtx = {
++		...evalCtx,
++		ctx: {
++			...evalCtx.ctx,
++			[STATEMENT_VALUES]: {
++				plain: /* @__PURE__ */ new WeakMap(),
++				withSchema: /* @__PURE__ */ new WeakMap()
++			}
++		}
++	};
+ 	if (result.root) return evaluateElementProps(result.root, evalCtx);
+ 	if (!result.rootExpression) return null;
+ 	const value = evaluate(result.rootExpression, evalCtx.ctx, { library: evalCtx.library });

@@ -74,7 +74,7 @@ test("the Settings switch rings the real browser and reads the suggestion, or se
     alias: { "@": path.join(root, "src") }, define: { "process.env": "{}" },
     plugins: [{ name: "fixture-path", setup(b) {
       b.onResolve({ filter: /^next\/navigation$/ }, () => ({ path: "path", namespace: "fixture" }));
-      b.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({ contents: "export const usePathname = () => '/dashboard';" }));
+      b.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({ contents: "export const usePathname = () => '/terminal';" }));
     } }], stdin: { resolveDir: root, loader: "tsx", contents: `
       import React from 'react'; import {createRoot} from 'react-dom/client';
       import Receiver from './src/app/components/initiative-call-receiver';

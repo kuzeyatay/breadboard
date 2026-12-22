@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
+import { cosineSimilarity, decodeVector, readVectorCandidates } from "../src/lib/semantic-vectors.ts";
 import {
   clearLearnSemanticChunks,
   ensureSemanticRetrievalSchema,
@@ -21,6 +22,77 @@ import {
   mergeConcept,
   normalizeClaimRecord,
 } from "../src/lib/semantic-core.ts";
+
+test("binary and legacy Garden ranking preserve exact scores and tie order across worker boundaries", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "semantic-order-"));
+  const file = path.join(root, "index.db");
+  let db = new Database(file);
+  t.after(() => { if (db.open) db.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  db.exec(`
+    CREATE TABLE semantic_chunks (id TEXT PRIMARY KEY, garden_slug TEXT, content_hash TEXT, content TEXT);
+    CREATE TABLE semantic_embedding_cache (content_hash TEXT, model TEXT, vector_json TEXT, vector_blob BLOB,
+      PRIMARY KEY(content_hash,model));
+  `);
+  const binary = Buffer.from(Float32Array.from([1, 0, 0]).buffer);
+  const insert = db.prepare("INSERT INTO semantic_chunks VALUES(?,?,?,?)");
+  const embed = db.prepare("INSERT INTO semantic_embedding_cache VALUES(?,?,?,?)");
+  for (const garden of ["alpha", "beta", "private"]) {
+    for (let i = 0; i < 140; i++) {
+      const id = garden + "-" + String(139 - i).padStart(3, "0");
+      insert.run(id, garden, id, "Passage " + id);
+      embed.run(id, "fixture", i % 2 ? "[1,0,0]" : "[]", i % 2 ? null : binary);
+    }
+  }
+  for (const [id, model, json] of [["a-wrong", "other", "[1,0,0]"], ["a-zero", "fixture", "[0,0,0]"],
+    ["a-invalid", "fixture", "{bad"], ["a-short", "fixture", "[1]"]]) {
+    insert.run(id, "beta", id, "Excluded");
+    embed.run(id, model, json, null);
+  }
+  db.close();
+  db = new Database(file, { readonly: true });
+  const query = { gardens: ["beta", "alpha", "beta"], queryVector: [1,0,0], model: "fixture" };
+  const worker = await readVectorCandidates(db, query, true);
+  assert.deepEqual(worker, await readVectorCandidates(db, query));
+  assert.deepEqual(worker.map(r => r.content), Array.from({ length: 60 }, (_, i) =>
+    "Passage beta-" + String(i).padStart(3, "0")));
+  assert.deepEqual(await readVectorCandidates(db, { ...query, queryVector: [0,0,0] }, true), []);
+  // Keep the older schema above as a separate read-only fallback. A larger
+  // populated library can join the two covering indexes without copying text.
+  db.close();
+  db = new Database(file);
+  db.exec(`
+    CREATE INDEX idx_semantic_chunks_content_hash ON semantic_chunks(content_hash);
+    CREATE INDEX idx_semantic_chunks_garden_id ON semantic_chunks(garden_slug,id);
+    INSERT INTO semantic_chunks (rowid,id,garden_slug,content_hash,content)
+      VALUES (9007199254740993,'zz-duplicate','alpha','beta-000','Authorized duplicate');
+    INSERT INTO semantic_chunks VALUES ('0-private','private','beta-000','Private duplicate');
+  `);
+  const insertMissing = db.prepare("INSERT INTO semantic_chunks VALUES(?,?,?,?)");
+  db.transaction(() => {
+    for (let i = 0; i < 2_000; i++) insertMissing.run("empty-" + i, "alpha", "missing", "");
+  })();
+  db.close();
+  const statements = [];
+  db = new Database(file, { readonly: true, verbose: sql => statements.push(sql) });
+  assert.deepEqual(await readVectorCandidates(db, query, true), worker);
+  assert.ok(statements.some(sql => sql.includes("INDEXED BY idx_semantic_chunks_content_hash")));
+  const small = { ...query, gardens: ["beta"] };
+  assert.deepEqual(await readVectorCandidates(db, small, true), worker);
+  db.close();
+  db = new Database(file);
+  db.exec("DROP INDEX idx_semantic_chunks_garden_id");
+  db.close();
+  db = new Database(file, { readonly: true });
+  assert.deepEqual(await readVectorCandidates(db, query, true), worker);
+
+  const unaligned = new Uint8Array(binary.length + 3);
+  unaligned.set(binary, 1);
+  const decoded = decodeVector({ vector_blob: unaligned.subarray(1) });
+  assert.deepEqual([...decoded], [1,0,0]);
+  assert.equal(cosineSimilarity([2, -1, 3], decoded), 2 / Math.sqrt(14));
+  unaligned.fill(0);
+  assert.deepEqual([...decoded], [1,0,0], "stored values remain owned by the caller");
+});
 
 function knowledgeNode(overrides) {
   return {
@@ -583,6 +655,24 @@ $$`, { targetWords: 8, maxWords: 12, overlapWords: 0 });
       });
       assert.equal(result.chunks[0]?.pageRelPath, "learning/neurons/lif.md", query);
     }
+  });
+
+  test("a concept must be named and a source anchor must match through its final digit", async (t) => {
+    const { root, garden } = makeRetrievalGarden();
+    const database = new Database(":memory:");
+    t.after(() => {
+      database.close();
+      fs.rmSync(root, { recursive: true, force: true });
+    });
+    const lookup = query => retrieveGraphRag({ query, gardens:[garden], database, embeddingProvider:null });
+    for (const q of ["How does LIF work?", "Spike thresholds", "the leaky integrate-and-fire neuron"]) {
+      assert.ok((await lookup(q)).resolvedConceptIds.length, q);
+    }
+    for (const q of ["shelf life", "liftoff", "lifting equipment"]) {
+      assert.deepEqual((await lookup(q)).resolvedConceptIds, [], q);
+    }
+    const score = async q => (await lookup(q)).chunks.find(c=>c.pageRelPath.endsWith("/lif.md"))?.score ?? 0;
+    assert.ok((await score("neuron S1.P4")) > (await score("neuron S1.P40")) + 0.2);
   });
 
   test("retrieves both training and comparison evidence for a tradeoff question", async (t) => {

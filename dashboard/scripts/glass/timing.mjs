@@ -21,7 +21,8 @@ export function glassPairPlan(index, themeIndex) {
   };
 }
 
-export function glassTrialSettings({ depthTrial = false, controlOnly = false, lowEndTrial = false }, candidate) {
+export function glassTrialSettings({ depthTrial = false, controlOnly = false, lowEndTrial = false, painterTrial = false }, candidate) {
+  if (painterTrial) return { controlPainter: !candidate, pauseHidden: true, noDepth: true, depthTrial: false };
   // Measure both real WebGL contexts with the product defaults in both
   // launches. Only Chromium's device policy changes between processes.
   if (lowEndTrial) return { depthTrial: true, pauseHidden: true, noDepth: true };
@@ -103,14 +104,14 @@ export function readGlassTrace(events, hz) {
 }
 
 // Use the same fixed policy choices as the long tab comparison. Keep the
-// ordinary control free of all three switches in each fresh Electron process.
+// ordinary control free of managed switches in each fresh Electron process.
 export function glassRendererFlags(mode, candidate) {
   const { rendererPolicy, soakRendererTrial } = rendererPolicies;
   if (mode !== "low-end" && !soakRendererTrial(mode, "defaults")) throw Error("Invalid glass trial");
   const { lowEnd, limit, smallHeap } = rendererPolicy(mode);
   if (!lowEnd) throw Error("Expected a low-memory renderer policy");
   if (!candidate) return [];
-  const flags = ["--enable-low-end-device-mode"];
+  const flags = ["--enable-low-end-device-mode", "--disable-rgba-4444-textures"];
   if (limit) flags.push("--renderer-process-limit=" + limit);
   if (smallHeap) flags.push("--js-flags=--optimize-for-size");
   return flags;
@@ -126,7 +127,7 @@ function validCounts(counts) {
   return ["uploads", "draws", "scans"].every(key => Number.isSafeInteger(counts?.[key]) && counts[key] >= 0);
 }
 
-export function compareTrials(pairs, hz, { controlOnly = false, unified = false, depthTrial = false, lowEndTrial = false, rendererTrial } = {}) {
+export function compareTrials(pairs, hz, { controlOnly = false, unified = false, depthTrial = false, lowEndTrial = false, rendererTrial, painterTrial = false } = {}) {
   if (!pairs.length) throw Error("Missing matched runs");
   if (!Number.isFinite(hz) || hz <= 0) throw Error("Display refresh rate unavailable");
   const review = [];
@@ -153,6 +154,7 @@ export function compareTrials(pairs, hz, { controlOnly = false, unified = false,
     }
     if (samples.some(s => s.ramp?.maxError !== 0 || s.ramp?.distinct?.length !== 3 ||
         s.ramp.distinct.some(n => n !== 256))) review.push("Color ramp did not preserve all 256 channel values");
+    if (samples.some(s => s.ramp?.cssMaxError !== 0)) review.push("CSS tiles did not preserve all 256 channel values");
   }
   if (depthTrial || lowEndTrial) {
     const confirmed = (contexts, depth) => contexts?.length === 2 &&
@@ -246,6 +248,25 @@ export function compareTrials(pairs, hz, { controlOnly = false, unified = false,
         copiesPerUploadDeltaPct: deltas.map(rounded),
         medianAbsoluteDeltaPct: rounded(median(deltas.map(Math.abs))),
       };
+    }
+  }
+  if (painterTrial) {
+    const active = s => Number.isSafeInteger(s?.wallpaperFrames) && s.wallpaperFrames > 0 &&
+      Number.isSafeInteger(s.sampledRevisions) && s.sampledRevisions > 0 &&
+      s.sampledRevisions <= s.wallpaperFrames + 1;
+    if (samples.some(s => !active(s.noTrace) || !active(s.withTrace) ||
+      s.windowHidden?.wallpaperFrames !== 0 || s.windowHidden?.sampledRevisions !== 0)) {
+      review.push("Missing live wallpaper work or drawing while hidden");
+    } else {
+      const rate = sample => (sample.noTrace.rendererCpuMs + sample.noTrace.gpuCpuMs) / sample.noTrace.wallpaperFrames;
+      if (samples.some(s => !Number.isFinite(rate(s)) || rate(s) <= 0)) throw Error("No CPU measurement for visible work");
+      const ratios = pairs.map(p => rate(p.candidate) / rate(p.baseline));
+      byMetric.cpuMsPerWallpaperFrame = { baseline: median(pairs.map(p => rate(p.baseline))),
+        candidate: median(pairs.map(p => rate(p.candidate))), medianRatio: median(ratios), ratios };
+      if (pairs.some(p => Math.abs(p.candidate.noTrace.wallpaperFrames / p.baseline.noTrace.wallpaperFrames - 1) > .05 ||
+          Math.abs(p.candidate.noTrace.sampledRevisions / p.baseline.noTrace.sampledRevisions - 1) > .05)) {
+        review.push("Wallpaper or sampled revision counts differ by over five percent");
+      }
     }
   }
   return { pairs: pairs.length, byMetric, review, sceneWork, visiblePrivateMiB };

@@ -1,6 +1,15 @@
 import type Database from "better-sqlite3";
 import type { ChunkRow } from "./semantic-retrieval.ts";
 
+// Keep both letters in a bare conversion question. General text search
+// discards single letters, leaving words like "once" as the entire query.
+// Match only the whole request so a named topic or a new course wins.
+export function formulaSymbols(request: string): [string, string] | undefined {
+  const m = /^(?:(?:so|then|please)[, ]+)?(?:(?:how (?:do|can|would) (?:i|we|you) )?(?:get|find|calculate|derive|express|write|solve for)|what(?:'s| is)) ([a-z]) (?:from|in terms of|given|(?:once|if|when) (?:i|we|you) (?:know|have)) ([a-z])[?!.]*$/i
+    .exec(request.trim().replace(/\s+/g," "));
+  if (m && m[1].toLowerCase() !== m[2].toLowerCase()) return [m[1],m[2]];
+}
+
 export interface LexicalQuery {
   gardens: string[];
   match: string;

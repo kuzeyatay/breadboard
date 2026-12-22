@@ -22,6 +22,12 @@ app.whenReady().then(async () => {
       }
       const chunks=[]; for await (const chunk of req) chunks.push(chunk);
       res.setHeader('content-type', 'application/json');
+      if (req.url === '/api/speech/upload-check') {
+        const received = Buffer.concat(chunks);
+        const ordered = received.every((byte, index) => byte === index % 251);
+        res.end(JSON.stringify({ ordered, length: received.length, declared: req.headers['content-length'] }));
+        return;
+      }
       res.end(JSON.stringify({method:req.method, type:req.headers['content-type'], body:Buffer.concat(chunks).toString('base64')})); return;
     }
     res.setHeader('content-type','text/html'); res.end('<!doctype html><body>Voice test</body>');
@@ -52,6 +58,12 @@ app.whenReady().then(async () => {
   }
   const pcm = await window.webContents.executeJavaScript(`fetch('/api/speech/livekit?id=fixture&sequence=0',{method:'PUT',body:new Uint8Array([0,1,128,255])}).then(r=>r.json())`);
   assert.equal(pcm.method, 'PUT'); assert.equal(pcm.body, Buffer.from([0,1,128,255]).toString('base64'));
+  const large = await window.webContents.executeJavaScript(`(async () => {
+    const bytes = new Uint8Array(2 * 1024 * 1024 + 17);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
+    return (await fetch('/api/speech/upload-check', {method:'POST', body:bytes})).json();
+  })()`);
+  assert.deepEqual(large, { ordered: true, length: 2097169, declared: '2097169' });
   const form = await window.webContents.executeJavaScript(`(async()=>{const form=new FormData();form.append('file',new Blob(['spoken fixture'],{type:'audio/wav'}),'test.wav');return (await fetch('/api/speech/transcribe',{method:'POST',body:form})).json()})()`);
   assert.match(form.type, /^multipart\/form-data; boundary=/);
   assert.match(Buffer.from(form.body,'base64').toString(), /spoken fixture/);

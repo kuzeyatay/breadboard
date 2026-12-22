@@ -544,6 +544,7 @@ test("native Scriberr is enabled by default, optional, and bypassed for an exter
   assert.equal(scriberr.env["HOST"], "127.0.0.1");
   assert.equal(scriberr.env["PORT"], "8091");
   assert.equal(scriberr.env["SCRIBERR_LAZY_MODEL_INIT"], "true");
+  assert.equal(scriberr.env["OMP_WAIT_POLICY"], "PASSIVE");
   assert.match(scriberr.env["PATH"] ?? "", /bin/);
   assert.ok(!scriberr.command.toLowerCase().includes("docker"));
   const external = fixture("packaged", { scriberrEnabled: true, scriberrBaseUrl: "http://127.0.0.1:9999" });

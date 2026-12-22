@@ -2,6 +2,8 @@
 
 15 December 2026 · Windows · Electron 43.8.10 · 16 logical processors · 60 Hz at 125%
 
+**Color correction after the original run.** The 26-tab figures below predate the change to full-color CSS textures. Memory Saver now passes `--disable-rgba-4444-textures` alongside the original three switches. The earlier canvas check missed the grid pattern and color banding on CSS surfaces. The 26-tab memory savings with full-color textures have yet to be measured.
+
 **Memory Saver is on by default.** The [matched development runs](development-renderers-2026-12-15.json) saved **34.6% of renderer and graphics commit after returning to all tabs** and **24.4% after 30 minutes idle**. While all pages stayed loaded, the first ten one-minute readings showed a median reduction of 29.2% with a range of 29.1–30.3%. First-click p95 more than doubled and CPU time rose. A [moderate setting](development-twelve-2026-12-15.json) recovered some responsiveness and remains a test configuration. Ordinary placement is available by turning Memory Saver off.
 
 | Same build and 26-tab workload | Ordinary | Moderate | Memory saver |
@@ -67,7 +69,9 @@ The [hardware presentation test](glass-renderers-2026-12-15.json) passed the 5% 
 | Input to presentation p95, ms | 33.108 | 33.104 | 33.124 | 33.112 |
 | Missed refreshes, % | 0 | 0 | 0 | 0 |
 
-Both settings kept hardware WebGL and compositing, matched buffer dimensions and all 256 values in each color channel. All 20 test samples recorded zero hidden scans, draws or uploads and resumed on return. The median paired GPU commit difference in this fixture was 93 MiB lower in dark mode and 82 MiB lower in light mode. These savings are separate from the desktop results above.
+Both settings kept hardware WebGL and compositing, matched buffer dimensions and all 256 values in each color channel of the test canvas. All 20 test samples recorded zero hidden scans, draws or uploads and resumed on return. The median paired GPU commit difference in this fixture was 93 MiB lower in dark mode and 82 MiB lower in light mode. These savings are separate from the desktop results above.
+
+The [updated color test](../../dashboard/scripts/glass/record.mjs) also checks ordinary CSS tiles. In the original configuration the maximum channel error was 8 on CSS and 0 on canvas. With full-color textures both errors fell to 0. Five new matched pairs per theme measured 59.888 FPS in dark mode with either setting and 59.888 FPS off versus 59.887 FPS on in light mode. The [Terminal test](../../dashboard/tests/terminal-glass-motion-ui.test.mjs) checks the first frame over a saved wallpaper and measures the ring itself inside a light glass panel before playback.
 
 ## Scope and reproduction
 

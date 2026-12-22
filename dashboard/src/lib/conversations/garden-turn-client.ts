@@ -1,4 +1,5 @@
 export interface GardenTurnCheckpointMessage {
+  decisionTurn?: boolean;
   branchGroupId?: string;
   role: "user" | "assistant";
   content: string;

@@ -706,9 +706,12 @@ export async function PATCH(
         // A snapshot taken while the browser still held the answer back carries
         // it empty. Never let that blank a finished answer: the canonical text
         // (or the mirror's own) stays.
-        const content = message.role === "assistant" && !message.content.trim()
-          ? (canonical?.status === "complete" && canonical.content?.trim() ? canonical.content : prior?.content ?? message.content)
-          : message.content;
+        const stoppedAnswer = message.role === "assistant" && canonical?.status === "aborted";
+        const content = stoppedAnswer && canonical.content?.trim()
+          ? canonical.content
+          : message.role === "assistant" && !message.content.trim()
+            ? (canonical?.status === "complete" && canonical.content?.trim() ? canonical.content : prior?.content ?? message.content)
+            : message.content;
         insert.run(
           sessionAccess.id,
           message.role,
@@ -735,6 +738,7 @@ export async function PATCH(
         if (
           conversation &&
           message.role === "assistant" &&
+          !stoppedAnswer &&
           message.content.trim() &&
           canonical?.client_message_id
         ) {

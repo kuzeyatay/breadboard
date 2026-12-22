@@ -6,6 +6,23 @@ import { atomicWriteFile } from "./runtime-config";
 
 export const DOWNLOAD_SETTINGS_FILE = "download-settings.json";
 
+// Set before the normal will-download handler runs. An extension may suggest
+// a relative filename and ask for a dialog, never supply a destination root.
+const suggestions = new WeakMap<DownloadItem, { filename?: string; prompt: boolean }>();
+
+export function suggestDownload(item: DownloadItem, filename: string | undefined, prompt: boolean): void {
+  suggestions.set(item, { filename, prompt });
+}
+
+export function relativeDownloadName(value: unknown): string | undefined {
+  if (value === undefined) return;
+  if (typeof value !== "string" || value.length > 1024) throw new Error("Invalid download filename.");
+  const parts = value.split(/[\\/]/);
+  if (parts.length > 16 || parts.some(part => !part || part.length > 255 || /[<>:"|?*\x00-\x1f]|[. ]$/.test(part)
+    || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) throw new Error("Invalid download filename.");
+  return parts.join(path.sep);
+}
+
 /** Shared by regular downloads and PDF exports, across windows and restarts. */
 export class DownloadSettings {
   private state: DownloadSettingsState;
@@ -51,15 +68,23 @@ export class DownloadSettings {
   private configure(item: DownloadItem): void {
     // Other native download flows may already own an explicit destination.
     if (item.getSavePath()) return;
-    const filename = path.basename(item.getFilename().replace(/\\/g, "/"))
+    const suggestion = suggestions.get(item);
+    const filename = path.basename((suggestion?.filename ?? item.getFilename()).replace(/\\/g, "/"))
       .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/, "") || "download";
     const safeName = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(filename) ? `_${filename}` : filename;
-    const { directory, askWhereToSave } = this.read();
-    const defaultPath = path.join(directory, safeName);
-    item.setSaveDialogOptions({ defaultPath });
-    if (askWhereToSave) return;
+    let { directory } = this.state;
+    item.setSaveDialogOptions({ defaultPath: path.join(directory, safeName) });
+    if (this.state.askWhereToSave || suggestion?.prompt) return;
     try {
       fs.mkdirSync(directory, { recursive: true });
+      if (suggestion?.filename) {
+        for (const part of suggestion.filename.split(path.sep).slice(0, -1)) {
+          directory = path.join(directory, part);
+          if (!fs.existsSync(directory)) fs.mkdirSync(directory);
+          const entry = fs.lstatSync(directory);
+          if (entry.isSymbolicLink() || !entry.isDirectory()) throw new Error("Invalid download directory.");
+        }
+      }
       fs.accessSync(directory, fs.constants.W_OK);
       const ext = path.extname(safeName);
       const stem = safeName.slice(0, safeName.length - ext.length);

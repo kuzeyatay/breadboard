@@ -1839,7 +1839,6 @@ def _start_agent_build(sid: str, session: dict) -> None:
             ready.set()
             return
 
-        worker = None
         notify_registered = False
         home_token = None
         profile_home = current.get("profile_home")
@@ -1910,15 +1909,7 @@ def _start_agent_build(sid: str, session: dict) -> None:
             # override is still active here.
             current["config_model_seen"] = _config_model_target()
 
-            try:
-                worker = _SlashWorker(
-                    key,
-                    getattr(agent, "model", _resolve_model()),
-                    profile_home=current.get("profile_home"),
-                )
-                _attach_worker(sid, current, worker)
-            except Exception:
-                pass
+            _restart_slash_worker(sid, current)
 
             try:
                 from tools.approval import (
@@ -3598,27 +3589,41 @@ def _tool_lifecycle_required_for_ui(name: str) -> bool:
     return name == "clarify"
 
 
-def _restart_slash_worker(sid: str, session: dict):
-    worker = session.get("slash_worker")
-    if worker:
-        try:
-            worker.close()
-        except Exception:
-            pass
-    try:
-        new_worker = _SlashWorker(
+def _session_slash_worker(sid: str, session: dict, *, refresh: bool = False):
+    # Breadboard submits prompts and tool calls through the live agent.
+    # Only a command that falls through slash.exec needs a separate CLI.
+    # Standalone terminals still prepare their command worker on startup.
+    # Serialize creation per session so two first commands cannot orphan a
+    # subprocess. Never hold the gateway registry lock while starting one.
+    with session.setdefault("slash_worker_lock", threading.Lock()):
+        worker = session.get("slash_worker")
+        if worker:
+            if not refresh:
+                return worker
+            session["slash_worker"] = None
+            try:
+                worker.close()
+            except Exception:
+                pass
+        elif refresh and session.get("source") == "breadboard":
+            return None
+
+        worker = _SlashWorker(
             session["session_key"],
             getattr(session.get("agent"), "model", _resolve_model()),
             profile_home=session.get("profile_home"),
         )
+        # A concurrent close/disconnect may have popped this session.
+        _attach_worker(sid, session, worker)
+        return worker
+
+
+def _restart_slash_worker(sid: str, session: dict):
+    try:
+        _session_slash_worker(sid, session, refresh=True)
     except Exception:
-        session["slash_worker"] = None
-        return
-    # Route through the same store-iff-still-mapped guard as the spawn sites:
-    # the post-turn restart runs as `running` flips false, exactly when a
-    # close_on_disconnect reap can pop this session — a bare store would orphan
-    # the fresh worker (it self-heals only on gateway exit via the watchdog).
-    _attach_worker(sid, session, new_worker)
+        # Defer hard failure to slash.exec. Chat can keep working without it.
+        pass
 
 
 def _persist_model_switch(result) -> None:
@@ -5990,19 +5995,7 @@ def _init_session(
             except Exception:
                 pass
     _register_session_cwd(_sessions[sid])
-    try:
-        _attach_worker(
-            sid,
-            _sessions[sid],
-            _SlashWorker(
-                key,
-                getattr(agent, "model", _resolve_model()),
-                profile_home=_sessions[sid].get("profile_home"),
-            ),
-        )
-    except Exception:
-        # Defer hard-failure to slash.exec; chat still works without slash worker.
-        _sessions[sid]["slash_worker"] = None
+    _restart_slash_worker(sid, _sessions[sid])
     try:
         from tools.approval import register_gateway_notify, load_permanent_allowlist
 
@@ -17024,17 +17017,10 @@ def _(rid, params: dict) -> dict:
         except Exception as e:
             return _ok(rid, {"output": f"Plugin command error: {e}"})
 
-    worker = session.get("slash_worker")
-    if not worker:
-        try:
-            worker = _SlashWorker(
-                session["session_key"],
-                getattr(session.get("agent"), "model", _resolve_model()),
-                profile_home=session.get("profile_home"),
-            )
-            _attach_worker(params.get("session_id", ""), session, worker)
-        except Exception as e:
-            return _err(rid, 5030, f"slash worker start failed: {e}")
+    try:
+        worker = _session_slash_worker(params.get("session_id", ""), session)
+    except Exception as e:
+        return _err(rid, 5030, f"slash worker start failed: {e}")
 
     try:
         output = worker.run(cmd)
@@ -17048,7 +17034,8 @@ def _(rid, params: dict) -> dict:
             worker.close()
         except Exception:
             pass
-        session["slash_worker"] = None
+        if session.get("slash_worker") is worker:
+            session["slash_worker"] = None
         return _err(rid, 5030, str(e))
 
 

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import { connectedAppUsageInstructions } from '../src/lib/hermes/connected-app-context.ts';
+import { nangoActionSummariesForConnections } from '../src/lib/nango/actions.ts';
 import { API_ANYTHING_CONNECTION } from '../scripts/api-anything-contract.mjs';
 import { MCP_INSTALLER_CONNECTION, MCP_INSTALLER_CONTEXT } from '../src/lib/hermes/mcp-installer-context.ts';
 import { WORKSPACE_CONNECTION, WORKSPACE_CONTEXT, WORKSPACE_SKILLS_CONTEXT, SPACE_TEMPLATE_CONTEXT } from '../src/lib/hermes/workspace-context.ts';
@@ -117,6 +118,28 @@ test('typed turns retain eagerly discovered actions and app-specific usage instr
   assert.match(result.systemContext,/never silently correct a recipient address/);
 });
 
+test('typed menus keep action names, risks and key arguments across the whole catalog', async () => {
+  const apps=['gmail','github','google-calendar'];
+  const actions=nangoActionSummariesForConnections(apps);
+  const registry=declaration('lib/hermes/unified-tool-registry.ts','connectedAppRegistryForTurn',{
+    ...localRegistry, listMcpConnections:()=>[], isUnguardedBambuConnection:()=>false,
+    composioConnectedIntegrationSlugs:async()=>apps, COMPOSIO_RUNTIME_NAME:'connected-apps',
+    connectedAppUsageInstructions,nangoActionSummariesForConnections,
+  });
+  const result=await registry({runtime:{listCapabilities:async()=>({mcp:{},tools:[]})},directory:'fixture',userId:7,mode:'knowledge'});
+  const menu=result.systemContext.split('Connected apps (').at(-1);
+  assert.ok(menu.length < 4200, `menu cost ${menu.length} characters`);
+  assert.match(menu,/__breadboard_list_tools.*"action"/);
+  assert.match(menu,/gmail_send_message \[write; gmail\].*gardenSlugs\?\[\] to\[\].*subject body/);
+  assert.match(menu,/google_calendar_get_event \[read; google-calendar\].*eventId/);
+  assert.match(menu,/every write or destructive connected-app action pauses/i);
+  assert.equal(result.toolCount, actions.length+4);
+  for (const action of actions) {
+    assert.ok(menu.includes(`${action.name} [${action.risk}`), action.name);
+    assert.ok(result.catalog.some(app=>app.tools.includes(action.name)));
+  }
+});
+
 test('lazy connected-app discovery validates scope and does not weaken action approval', async () => {
   const state={authorized:true,userId:7,conversationId:10,run:true,selected:true,decision:true};
   const discovered=[],executed=[];
@@ -157,6 +180,10 @@ test('lazy connected-app discovery validates scope and does not weaken action ap
   assert.match(data.instructions.join('\n'),/gmail_send_message/);
   assert.equal(discovered[0].userId,7);
   assert.equal(discovered[0].signal,discoveryRequest.signal);
+  const single=await POST(request('__breadboard_list_tools',{args:{action:'gmail_send_message'}}));
+  assert.deepEqual((await single.json()).data.tools,[actions[1]]);
+  const missing=await POST(request('__breadboard_list_tools',{args:{action:'unconnected_app'}}));
+  assert.deepEqual((await missing.json()).data.tools,[]);
   assert.equal(executed.length,0,'discovery must not execute actions');
   assert.equal((await POST(request('gmail_send_message'))).status,428);
   assert.equal(executed.length,0,'discovering a write action is not approval');

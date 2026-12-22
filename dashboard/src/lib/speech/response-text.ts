@@ -60,7 +60,7 @@ export async function responseTextForSpeech(content: string, options: SpeechOpti
   const literal = (source: string) => `\uE002${literals.push(source) - 1}\uE003`;
   let text = repairDamagedLatex(content).replace(REGIONS, (match, fence, language, body, ticks, code, display, bracket, paren, inline) => {
     if (fence) {
-      if (/^(weather-results|image-results)\s*$/i.test(language.trim())) return ' ';
+      if (/^(weather-results|image-results|bb-plot)\s*$/i.test(language.trim())) return ' ';
       if (/^(math|latex|tex)\s*$/i.test(language.trim())) return mark(body);
       return literal(options.codeOmission ?? body.trim());
     }

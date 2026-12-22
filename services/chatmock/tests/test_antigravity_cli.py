@@ -3,6 +3,8 @@ import os
 import sys
 import tempfile
 import textwrap
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,6 +23,11 @@ FAKE_AGY = textwrap.dedent(
     args = sys.argv[1:]
     with open(os.environ["FAKE_AGY_LOG"], "a", encoding="utf-8") as log:
         log.write(json.dumps(args) + "\n")
+    with open(os.environ["FAKE_AGY_LOG"] + ".auto-update", "a", encoding="utf-8") as log:
+        log.write(os.environ.get("AGY_CLI_DISABLE_AUTO_UPDATE", "<unset>") + "\n")
+    if args[:1] == ["update"]:
+        print("You are already on the latest version.")
+        sys.exit(0)
     if args[:1] == ["models"]:
         print("gemini-4-neon-xhigh  Gemini 4 Neon (XHigh)")
         print("gemini-4-neon-high   Gemini 4 Neon (High)")
@@ -64,10 +71,14 @@ class AntigravityCliTests(unittest.TestCase):
         )
         self.env.start()
         agy._models_cache = None
+        # Updates are covered by their own test; elsewhere they would race the
+        # call log from a background thread.
+        agy._last_update = time.monotonic()
 
     def tearDown(self):
         self.env.stop()
         agy._models_cache = None
+        agy._last_update = None
         self.dir.cleanup()
 
     def calls(self):
@@ -138,6 +149,31 @@ class AntigravityCliTests(unittest.TestCase):
         with self.assertRaises(ProviderError) as images:
             agy.request_chat(None, {"messages": [{"role": "user", "content": "draw"}]}, "gemini-3.1-flash-image", stream=False)
         self.assertEqual(images.exception.code, "antigravity_no_images")
+
+    def test_agy_never_starts_its_own_updater_and_is_updated_hidden_instead(self):
+        # agy's detached self-updater flashed a terminal window on Windows;
+        # every copy Breadboard starts must have it switched off.
+        agy._last_update = None
+        agy.available_models()
+        agy.request_chat(None, {"messages": [{"role": "user", "content": "hi"}]}, "gemini-4-neon-high", stream=False)
+        for thread in threading.enumerate():
+            if thread.name == "agy-update":
+                thread.join(timeout=30)
+        argvs = [call for call in self.calls() if isinstance(call, list)]
+        self.assertEqual(argvs.count(["update"]), 1)  # once per interval, not per call
+        self.assertIn(["models"], argvs)
+        switches = Path(str(self.log) + ".auto-update").read_text(encoding="utf-8").split()
+        self.assertEqual(len(switches), len(argvs))
+        self.assertEqual(set(switches), {"true"})
+
+    def test_updates_stay_off_when_the_person_turned_them_off(self):
+        agy._last_update = None
+        os.environ["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+        agy.available_models()
+        for thread in threading.enumerate():
+            if thread.name == "agy-update":
+                thread.join(timeout=30)
+        self.assertNotIn(["update"], self.calls())
 
     def test_missing_cli_says_how_to_install(self):
         with mock.patch.object(agy, "executable_candidates", return_value=[]):

@@ -386,7 +386,7 @@ test("completed research clears its writing phase and reports aggregated model u
   assert.match(inline, /"run\.usage"/);
   assert.match(inline, /usage=\{usage\}/);
   assert.match(inline, /setNote\(null\)/);
-  assert.match(inline, /notifyTaskCompleted\(query\)/);
+  assert.match(inline, /notifyTaskCompleted\(query, \{ runId \}\)/);
   assert.match(inline, /!terminal && \(progress\?\.currentQuery \|\| note\)/);
   assert.doesNotMatch(inline, /summary=\{note/);
   assert.match(engine, /onUsage\?\.\(res\.usage\)/);

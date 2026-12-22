@@ -5,7 +5,7 @@ import { dashboardDataDir } from "../runtime-paths.ts";
 import { addProxyMcpConnection, proxyMcpTools, setProxyMcpConnectionConnected } from "../agent-runtime/mcp-proxy.ts";
 import { listMcpConnections, mcpSlug, parseMcpConfig, runtimeMcpConfig, saveMcpConnection, setMcpConnectionEnabled } from "./mcp-connections.ts";
 import { ApiError } from "./route-core.ts";
-import { MCP_INSTALLER_CONNECTION } from "./mcp-installer-context.ts";
+import { MCP_INSTALLER_GUIDE } from "./mcp-installer-context.ts";
 import { resolveHostExecutable, withHostPath } from "../../../scripts/host-path.mjs";
 import { AUTHOR_MCP_TOOL, authorMcpServer, readAuthoredMcp } from "./authored-mcp.ts";
 
@@ -402,7 +402,7 @@ export async function callMcpInstaller(input: {
   permissionGranted: boolean;
   signal?: AbortSignal;
 }): Promise<{ data: unknown; installedSlug?: string }> {
-  if (input.tool === "__breadboard_list_tools") return { data: { tools: TOOLS } };
+  if (input.tool === "__breadboard_list_tools") return { data: { tools: TOOLS, guide: MCP_INSTALLER_GUIDE } };
   if (input.tool === "read_authored") {
     const slug = String(input.args.connection ?? "");
     if (!input.selectedConnections?.includes(slug)) throw new ApiError(404,"authored_mcp_missing","Choose an available custom server.");

@@ -263,6 +263,49 @@ test("target returns the shortest chain of relations as sentences, skipping fold
   assert.deepEqual(missing.availableMatches.map((match) => match.id), ["page:resonance"]);
 });
 
+test("a cheaper route keeps its original place among equal costs", () => {
+  const map = fixture();
+  const page = map.nodes[0], scored = map.edges[0];
+  const id = name => "page:" + name;
+  map.nodes = ["start","a","b","x","y","end"].map(name => ({
+    ...page, id:id(name), title:name, relPath:name+".md", slug:name, kind:"markdown",
+  }));
+  function connect(a,b,score,relationType="depends-on") {
+    return {...scored, id:a+b, source:id(a), target:id(b), score, relationType, direction:"source-to-target"};
+  }
+  // x is discovered before y, but initially at a higher cost. The route
+  // through b later ties the route to y. Discovery order must still win.
+  map.edges = [connect("start","a",.95),connect("start","b",.85),
+    connect("a","x",.95,"related"),connect("a","y",.8),connect("b","x",.8),
+    connect("x","end",.6),connect("y","end",.9)];
+  for (const edges of [map.edges, [...map.edges].reverse()]) {
+    const result = queryThoughtTopologyGraph({...map,edges},{start:id("start"),target:id("end")});
+    assert.deepEqual(result.edges.map(edge=>edge.id),["startb","bx","xend"]);
+    assert.equal(result.path.hops,3);
+  }
+  map.nodes.find(node=>node.id===id("b")).kind = "source";
+  const limited = queryThoughtTopologyGraph(map,{start:id("start"),target:id("end")});
+  assert.deepEqual(limited.edges.map(edge=>edge.id),["starta","ay","yend"]);
+});
+
+test("a narrow walk returns ties in order without rendering descriptions for the whole course", () => {
+  const map = fixture();
+  const extra = {...map.nodes[2],id:"page:extra",title:"Extra",slug:"extra",relPath:"extra.md"};
+  map.nodes.push(extra);
+  let reads=0;
+  const edge={...map.edges[0],id:"excluded",source:map.nodes[2].id,target:extra.id};
+  Object.defineProperty(edge,"explanation",{get(){reads++;return enrichment("Extra evidence");}});
+  map.edges.push(edge);
+  const input={start:"page:oscillation",depth:1,limit:6,includeHierarchy:false};
+  const result=queryThoughtTopologyGraph(map,input);
+  assert.equal(reads,0);
+  assert.deepEqual(result.edges.map(item=>item.id),["edge:strong","edge:weak"]);
+  const extended=queryThoughtTopologyGraph(map,{...input,depth:2});
+  assert.equal(reads,1);
+  assert.ok(extended.edges.some(item=>item.explanation==="Extra evidence"));
+  assert.equal(JSON.stringify(extended).includes('"scored":'),false);
+});
+
 test("linkQuality says when an absent link means nothing", () => {
   const lexical = fixture();
   lexical.build.retrievalMode = "concept-lexical";

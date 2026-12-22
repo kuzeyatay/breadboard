@@ -39,11 +39,17 @@ class GardenRevisionReads:
         size = len(content.encode("utf-16-le", errors="surrogatepass")) // 2
         if not size or offset + size > total:
             return result
-        key = self._key(session, args, "slug")
+        requested = self._key(session, args, "slug")
+        # A first read may omit the active Garden or use a short slug.
+        # The broker's next read uses the canonical Garden and relPath.
+        # Accumulate by the resolved page, never across same-named notes.
+        key = requested
+        if all(isinstance(result.get(k), str) and result[k].strip() for k in ("gardenId", "relPath")):
+            key = self._key(session, result, "relPath")
         with self._lock:
             prior = self._partials.get(key)
             if offset == 0 or prior is None or prior[0] != total:
-                prior = (total, {})
+                prior = (total, {}, requested)
                 self._partials[key] = prior
             prior[1][offset] = (size, content)
             self._partials.move_to_end(key)
@@ -62,7 +68,7 @@ class GardenRevisionReads:
             # JSON chunks may split a surrogate pair at a UTF-16 boundary.
             body = "".join(pieces).encode("utf-16-le", errors="surrogatepass").decode("utf-16-le", errors="surrogatepass")
             receipt = hashlib.sha256(json.dumps([key, body], ensure_ascii=True).encode()).hexdigest()
-            self._bodies[receipt] = (key, body)
+            self._bodies[receipt] = ((key, prior[2], requested), body)
             self._bodies.move_to_end(receipt)
             self._bound(self._bodies)
             return {**result, "revisionBodyReadId": receipt}
@@ -75,7 +81,7 @@ class GardenRevisionReads:
             raise ValueError("Use originalBodyReadId or originalText, not both.")
         with self._lock:
             record = self._bodies.get(receipt) if isinstance(receipt, str) else None
-            if record is None or record[0] != self._key(session, args, "pageSlug"):
+            if record is None or self._key(session, args, "pageSlug") not in record[0]:
                 raise ValueError("Read this complete page with garden_get_page first, using the same gardenId and page path, then use its revisionBodyReadId. No revision was submitted.")
             return {key: value for key, value in args.items() if key != "originalBodyReadId"} | {"originalText": record[1]}
 

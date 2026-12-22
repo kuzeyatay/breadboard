@@ -13,7 +13,9 @@ import test from "node:test";
 import Database from "better-sqlite3";
 import { canStartInitiative, routineFailureSignal } from "../src/lib/initiative/opportunities.ts";
 import { retryingModelFetch } from "../src/lib/initiative/model-request.ts";
-import { discoveryLead, discoveryObservations, discoveryProfile, researchDiscovery } from "../src/lib/initiative/discovery.ts";
+import { discoveryLead, discoveryMessage, discoveryObservations, discoveryProfile, researchDiscovery } from "../src/lib/initiative/discovery.ts";
+import { editedFinding, readerInput } from "../src/lib/initiative/reader.ts";
+import { eventsConflict } from "../src/lib/recommendations/planning-context.ts";
 
 import {
   DAILY_BACKGROUND_CALLS,
@@ -377,7 +379,7 @@ test("research is told to read, not act, and to say when there is nothing", () =
   // Breadboard wrote the prompt, quoting the owner: nothing is routed from it.
   assert.match(runtime, /unattended: true,[\s\S]{0,200}?backgroundTask: true,\s+superAgent: true,\s+yoloMode: act,/);
   assert.match(runtime, /item\.origin === "agent" && ownerGaveStandingAuthority\(userId\),/);
-  assert.match(runtime, /briefPrompt\(owner, watching, new Date\(\)\)\);/);
+  assert.match(runtime, /briefPrompt\(owner, watching, now, \{ today, sources \}\)/);
   const watched = researchPrompt(
     { origin: "agent", title: "Trelaw invoice", situation: "", goal: "", question: "Paid yet?", sourceQuote: "" },
     "Runs a landscaping business.",
@@ -441,7 +443,37 @@ const direction = { title: "Community audio archives", goal: "Keep the interview
   category: "archives", query: "community oral history preservation free public collections",
   source_quote: "digitising our town’s oral history collection" };
 
+test("a rejected resource leaves its missing evidence and next-step gaps for the next day's planner", async () => {
+  const scene = world();
+  const { deps, calls } = scene;
+  deps.ownerModel = async () => observation;
+  deps.signals = async () => [];
+  deps.scout = async () => ({ candidates: [] });
+  const plans = [];
+  deps.planDiscovery = async (_, input) => {
+    plans.push(input);
+    return { direction: plans.length === 1 ? direction : null };
+  };
+  deps.discover = async () => ({ ...scene.finding, claim: "A private archive offers free transfer to its members.",
+    whyItMatters: "They could transfer your interviews.", sourceUrls: ["https://archive.example/members"] });
+  deps.judge = async () => ({ ...strong, sourced: 0, actionable: 1 });
+  const first = await runInitiativePass(1, deps);
+  assert.equal(first.trace.researched[0].rejected, "weak");
+  scene.setNow(new Date(deps.now().getTime() + 86_400_000));
+  await runInitiativePass(1, deps);
+  const [previous] = plans[1].previousInvestigations;
+  assert.ok(previous.includes(direction.query));
+  assert.match(previous, /evidence did not establish the claim or fit/);
+  assert.match(previous, /no concrete step/);
+  assert.deepEqual(plans[1].previouslyTold, []);
+  assert.equal(calls.sent.length, 0);
+});
+
 test("private research notes cannot fill in a missing explanation for the reader", () => {
+  assert.equal(parseJudge({reason:"missing scores"}),null);
+  assert.equal(parseJudge([]),null);
+  assert.deepEqual(parseJudge({scores:strong}),strong);
+  assert.equal(parseJudge({specific:0}).specific,0);
   const message = "You were checking the current equation. Compare your answer with the simulation.\n\nWant me to run it?";
   assert.deepEqual(parseJudge({ ...strong, trigger: 1, benefit: 2 }, message), strong);
   for (const refs of [{}, { trigger: 1, benefit: 1 }, { trigger: 0, benefit: 2 }, { trigger: 1, benefit: 3 }]) {
@@ -464,6 +496,71 @@ test("a new scout response missing the opening still gets the reader check", asy
   assert.equal((await runInitiativePass(1, deps)).outcome, "quiet");
   assert.equal(calls.compose, 0);
   assert.deepEqual(calls.sent, []);
+});
+
+test("a suggestion needs a personal reason, something usable now and timely evidence even at a high total score", () => {
+  for (const scores of [{ ...strong, timely: 0 }, { ...strong, actionable: 1 }, { ...strong, specific: 1 }]) {
+    for (const kind of [{ unsolicited: true }, { discovery: true }]) {
+      assert.equal(findingGate(candidate({ ...kind, scores }), emptyLedger, at(14).getTime()).reason, "weak");
+    }
+    // The owner specifically asked to be kept informed about this.
+    assert.equal(findingGate(candidate({ scores }), emptyLedger, at(14).getTime()).ok, true);
+  }
+});
+
+test("the editor uses the actual dated conversation and a checked passage, keeping the links and caveats intact", () => {
+  const { finding } = world();
+  const quote = "Why is the invoice total different after I sort the rows?";
+  const work = '- "December sales" 2026-12-03 "' + quote + '"';
+  const ownerModel = "Private side project\n\nWhat they worked on with you this week:\n" + work +
+    "\n\nWhere their days go:\n" + "Activity ".repeat(600);
+  assert.ok(discoveryProfile(ownerModel, 800).includes(work));
+  const evidence = "Row 12 contains order A before sorting and order B afterwards.";
+  const unverified = "I couldn't check your other sheets.";
+  const source = { ...finding, evidence, unverified, sourceUrls: ["https://example.org/orders"],
+    sourceTitles: ["Order totals"], condition: "This works if order numbers are unique.", expiresAt: at(17).getTime() };
+  const input = JSON.parse(readerInput({now:at(14), item:{sourceQuote:quote,title:"Invoice"}, finding:source,ownerModel}));
+  assert.equal(input.matchingWork, work);
+  assert.deepEqual(input.sourceTitles, source.sourceTitles);
+  assert.doesNotMatch(JSON.stringify(input), /Private side project|Where their days go/);
+  const answer = {decision:"send", support:evidence, opening:"You asked why the December sales total changed after sorting.",
+    claim:"I found a different order in row 12 after you sorted it.",
+    application:"Look up the order number instead so the total stays with the sale. " + unverified,
+    offer:"Want me to write the lookup formula for that sheet?", sourceUrls:["https://wrong.test/"], expiresAt:null};
+  const result = editedFinding(answer, source);
+  assert.equal(result.expiresAt, source.expiresAt);
+  assert.deepEqual(result.sourceUrls,source.sourceUrls);
+  const message = discoveryMessage(result);
+  assert.ok(message.startsWith(answer.opening) && message.includes(source.condition) && message.includes(source.sourceUrls[0]));
+  assert.equal(message.split(unverified).length, 2);
+  assert.doesNotMatch(message, /wrong\.test|Row 12 contains order A/);
+  for (const bad of [{support:"A made up source"}, {support:"Row 12"}, {claim:"See tab-manager.js:2050"},
+    {claim:"See page 2, passage 3"}, {application:"Visit https://wrong.test"}, {offer:"Want me to help?"}, {offer:answer.opening}]) {
+    assert.equal(editedFinding({...answer,...bad}, source), null);
+  }
+  assert.equal(editedFinding({decision:"quiet"}, source).worthTelling, false);
+});
+
+test("a writer outage followed by a judge outage spends no extra research and delivers the reviewed message once", async () => {
+  const { deps, calls, setNow, store } = world();
+  let edits = 0, reviews = 0;
+  const opening = "You wanted to publish your desktop app without an unsigned installer warning.";
+  deps.editSuggestion = async (_, {finding}) => ++edits === 1 ? null : { ...finding, opening };
+  deps.judge = async (_, {readerMessage}) => {
+    assert.ok(readerMessage.startsWith(opening));
+    return ++reviews === 1 ? null : strong;
+  };
+  for(let retry=0; retry<2; retry++) {
+    assert.equal((await runInitiativePass(1, deps)).reason, "judgment_incomplete");
+    assert.equal(store.pendingJudgment(1,store.settings(1),deps.now().getTime()).expiresAt, at(14).getTime()+WORK_INTERVAL_MS);
+    setNow(new Date(deps.now().getTime()+TICK_INTERVAL_MS));
+  }
+  const result = await runInitiativePass(1,deps);
+  assert.equal(result.outcome,"raised");
+  assert.equal(calls.sent.length,1);
+  assert.ok(calls.sent[0].text.startsWith(opening));
+  assert.deepEqual([calls.research, edits, reviews, calls.compose], [1,2,2,0]);
+  assert.equal(store.pendingJudgment(1,store.settings(1),deps.now().getTime()),null);
 });
 
 test("a study discovery connects the original question to a concrete experiment before the link", async () => {
@@ -572,7 +669,7 @@ test("discovery earns a research slot from existing context, remembers the attem
   const scene = world();
   const { deps, store, calls } = scene;
   const now = deps.now().getTime();
-  store.markScoutRevision(1, 4);
+  store.markScoutRevision(1, SCOUT_REVISION);
   store.saveInterestMap(1, "Local history volunteer.", now);
   store.markSignalsSeen(1, ["local:recordings"], now);
   deps.ownerModel = async () => "Local history volunteer.";
@@ -1085,7 +1182,7 @@ test("the brief is looked up by an agent turn and read out of its markers", () =
   assert.equal(parseBrief("no markers"), null);
   // A brief that came back with a label on it is not sent.
   const runtime = source("../src/lib/initiative/runtime.ts");
-  assert.match(runtime, /return checkOwnerMessage\(text, \{ maxChars: 1_500 \}\) \? null : text;/);
+  assert.match(runtime, /return checkOwnerMessage\(text, \{ maxChars: 850 \}\) \? null : text;/);
 });
 
 test("on Telegram it shows a draft before sending to someone else, then keeps an eye on the sequel", () => {
@@ -1231,13 +1328,14 @@ test("only what the owner typed counts as them being at the keyboard", () => {
   // "buzz_" is a literal prefix: the underscore is not a wildcard.
   assert.deepEqual(kept.map((row) => row.id), ["typed-uuid", "buzzword-typed", null]);
   const runtime = source("../src/lib/initiative/runtime.ts");
-  assert.match(runtime, /function ownerActive[\s\S]*?c\.scheduled_chat_job_id IS NULL AND c\.hook_id IS NULL[\s\S]*?typedByOwnerSql\("m"\)/);
+  assert.match(runtime, /function ownerActive[\s\S]*?c\.scheduled_chat_job_id IS NULL AND c\.hook_id IS NULL[\s\S]*?ownerChatSql\(\)/);
 });
 
-test("the scout works out who they are and puts obligations first, for any kind of person", () => {
+test("the scout considers recent work alongside genuine obligations", () => {
   assert.match(SCOUT_SYSTEM, /WORK OUT WHO THEY ARE FROM THE EVIDENCE/);
   assert.match(SCOUT_SYSTEM, /student, employee, founder, developer, freelancer/);
-  assert.match(SCOUT_SYSTEM, /THE MOST VALUABLE SUBJECTS ARE THEIR OBLIGATIONS/);
+  assert.match(SCOUT_SYSTEM, /new or changed obligations priority/);
+  assert.match(SCOUT_SYSTEM, /specific obstacle/);
   assert.match(SCOUT_SYSTEM, /Always mark a real deadline protected/);
   assert.match(SCOUT_SYSTEM, /Never fill the list from a single project/);
   // The old quota made every list about one code project.
@@ -1316,14 +1414,32 @@ test("a background prompt quoting the owner selects no skill from its wording", 
 // ------------------------------------------------------ when the day starts
 
 const { dailyRhythm, clockTime } = await import("../src/lib/initiative/places.ts");
-const { briefDue, BRIEF_NO_SHOW_GRACE_MS } = await import("../src/lib/initiative/gate.ts");
+const { briefDue } = await import("../src/lib/initiative/gate.ts");
+const { morningCheckThrottle, ownerMorningActivity, todayAgenda } = await import("../src/lib/initiative/morning.ts");
+
+test("the morning brief gets remaining local events, preparation notes and calendar names without inventing conflicts", () => {
+  const lab = { title:"Lab", calendar:"Circuits", start:"2026-12-04T10:00:00", end:"2026-12-04T12:00:00",
+    location:"B3", description:"Bring the\n discharge plot", edited:true };
+  const cutoff = { ...lab,title:"Project registration deadline",calendar:"Course administration" };
+  const list = todayAgenda([cutoff,lab,{...lab},{...lab,title:"Past",end:"2026-12-04T09:00:00"},
+    {...lab,title:"Tomorrow",start:"2026-12-05T10:00:00",end:"2026-12-05T11:00:00"}],at(9));
+  assert.equal(list.length,2);
+  assert.equal(list.find(item=>item.title===lab.title).detail,"Bring the discharge plot");
+  assert.equal(list.find(item=>item.title===lab.title).calendar,"Circuits");
+  assert.equal(list.find(item=>item.title===cutoff.title).deadlineMarker,true);
+  assert.match(briefPrompt("",[],at(9),{today:list}),/Bring the discharge plot/);
+  assert.doesNotMatch(briefPrompt("",["Forbidden watch"],at(9),{today:list,sources:{calendar:false,tasks:false}}), /Bring the discharge plot|Forbidden watch/);
+  const event = (id,title) => ({id,title,calendar:{kind:"event",start:lab.start,end:lab.end}});
+  assert.equal(eventsConflict(event("a",lab.title),event("b",cutoff.title)),false);
+  assert.equal(eventsConflict(event("a",lab.title),event("b","Project deadline review meeting")),true);
+});
 
 function opened(daysAgo, hour, minute = 0, app = "Breadboard") {
   const start = new Date(2026, 11, 4 - daysAgo, hour, minute).getTime();
-  return { start, end: start + 30_000, app, process: app, title: "New tab", kind: "breadboard" };
+  return { start, end: start + 120_000, app, process: app, title: "New tab", kind: "breadboard" };
 }
 
-test("when someone's day starts is learned from when they first open Breadboard", () => {
+test("recent sustained activity sets a morning rhythm without learning from a passing glance", () => {
   const now = new Date(2026, 11, 4, 7, 0).getTime();
   const slices = [
     opened(1, 9, 40), opened(1, 14, 0),
@@ -1332,8 +1448,7 @@ test("when someone's day starts is learned from when they first open Breadboard"
     opened(2, 1, 30),
     opened(3, 9, 50),
     opened(4, 11, 0),
-    // Other apps say nothing about opening Breadboard.
-    opened(1, 6, 0, "Firefox"),
+    { ...opened(1, 6, 0, "Firefox"), end: opened(1, 6).start + 30_000 },
   ];
   const rhythm = dailyRhythm(slices, { now });
   assert.equal(rhythm.daysObserved, 4);
@@ -1354,13 +1469,82 @@ test("the morning brief goes out when they show up, not at a fixed hour", () => 
   // Up during quiet hours: it waits for them to end.
   assert.equal(briefDue({ ...base, now: day(7, 0), firstSeenTodayAt: day(6, 30).getTime() }), false);
   assert.equal(briefDue({ ...base, now: day(8, 5), firstSeenTodayAt: day(6, 30).getTime() }), true);
-  // Not at the PC by their usual start plus grace: it goes to the phone.
-  const noShow = new Date(day(10).getTime() + BRIEF_NO_SHOW_GRACE_MS + 60_000);
-  assert.equal(briefDue({ ...base, now: day(11), firstSeenTodayAt: null }), false);
-  assert.equal(briefDue({ ...base, now: noShow, firstSeenTodayAt: null }), true);
+  // An ordinary fallback needs no extra 90-minute delay.
+  assert.equal(briefDue({ ...base, now: day(9,59), firstSeenTodayAt: null }), false);
+  assert.equal(briefDue({ ...base, now: day(10), firstSeenTodayAt: null }), true);
+  const early = { ...base, briefOnActivity:true, typicalStartMinutes:4*60 };
+  assert.equal(briefDue({ ...early, now:day(8,30),firstSeenTodayAt:null }),false);
+  assert.equal(briefDue({ ...early, now:day(11,35),firstSeenTodayAt:day(11,32).getTime() }),true);
   // The morning passes; and with nothing learned it keeps to after quiet hours.
   assert.equal(briefDue({ ...base, now: day(15), firstSeenTodayAt: day(9, 15).getTime() }), false);
   assert.equal(briefDue({ ...base, typicalStartMinutes: null, now: day(8, 30), firstSeenTodayAt: null }), true);
+});
+
+test("a real start can precede 4am, but background work, duplicate samples and late sessions cannot wake the owner", () => {
+  const now = opened(0, 7).start;
+  const early = opened(0, 3, 39, "Firefox");
+  const sample = { ...early, end: early.start + 60_000 };
+  const second = { start: sample.end, end: early.end };
+  assert.equal(dailyRhythm([second, sample, sample], { now }).firstSeenTodayAt, early.start);
+  assert.equal(dailyRhythm([sample, sample], { now }).firstSeenTodayAt, null);
+  assert.equal(dailyRhythm([early, opened(0, 2, 55)], { now }).firstSeenTodayAt, null);
+  assert.equal(dailyRhythm([], { now, ownerActivity: [early.start] }).firstSeenTodayAt, early.start);
+  assert.equal(dailyRhythm([opened(0, 13)], { now: opened(0, 15).start }).firstSeenTodayAt, null);
+  const older = Array.from({length: 10}, (_, i) => opened(i + 8, 10));
+  const recent = Array.from({length: 7}, (_, i) => opened(i + 1, 5));
+  assert.equal(dailyRhythm([...recent, ...older], { now }).typicalStartMinutes, 300);
+  const check = morningCheckThrottle();
+  assert.equal(check(1, new Date(early.start)), true);
+  assert.equal(check(1, new Date(early.start + 10_000)), false);
+  assert.equal(check(2, new Date(early.start + 10_000)), true);
+  check(1, new Date(now), true);
+  assert.equal(check(1, new Date(now + 61_000)), false);
+  assert.equal(check(1, new Date(now + 86_400_000)), true);
+});
+
+test("only owner messages in eligible chats can establish a start", () => {
+  const db = new Database(":memory:");
+  try {
+    db.exec(`CREATE TABLE clusters(id, user_id, memory_scope);
+      INSERT INTO clusters VALUES (1,1,'garden_only'), (2,2,NULL);
+      CREATE TABLE conversations(id, user_id, temporary, buzz_room_id, hook_id, scheduled_chat_job_id, default_garden_id);
+      INSERT INTO conversations VALUES (1,1,0,NULL,NULL,NULL,NULL),(2,2,0,NULL,NULL,NULL,NULL),
+        (3,1,1,NULL,NULL,NULL,NULL),(4,1,0,1,NULL,NULL,NULL),(5,1,0,NULL,1,NULL,NULL),
+        (6,1,0,NULL,NULL,1,NULL),(7,1,0,NULL,NULL,NULL,1),(8,1,0,NULL,NULL,NULL,2);
+      ALTER TABLE conversations ADD COLUMN origin_label TEXT;
+      UPDATE conversations SET origin_label='Primary';
+      INSERT INTO conversations VALUES (9,1,0,NULL,NULL,NULL,NULL,'Telegram'),(10,1,0,NULL,NULL,NULL,NULL,'WhatsApp');
+      CREATE TABLE conversation_messages(conversation_id, role, created_at, client_message_id);
+      INSERT INTO conversation_messages SELECT id,'user','2026-12-10 04:32:00','telegram-1' FROM conversations;
+      INSERT INTO conversation_messages VALUES(1,'assistant','2026-12-10 04:03:00','anything'),
+        (1,'user','2026-12-10 04:03:00','initiative-12'),(1,'user','2026-12-10 04:10:00','schedule-6');`);
+    assert.deepEqual(ownerMorningActivity(db,1,0), [Date.parse("2026-12-10T04:32:00Z")]);
+  } finally { db.close(); }
+});
+
+test("the early brief is opt-in, rechecks permission, and never exempts a discovery from quiet hours", async () => {
+  const now = at(4,32), seen = at(4,29).getTime();
+  const scene = world({ now, deps: {
+    ownerActive: () => true,
+    rhythm: async () => ({firstSeenTodayAt: seen, typicalStartMinutes: 375, daysObserved: 7}),
+  } });
+  assert.equal((await runMorningBrief(1,scene.deps)).reason, "not_morning");
+  const settings = scene.store.updateSettings(1, {briefOnActivity:true});
+  assert.equal(scene.store.updateSettings(1, {mode:"on"}).briefOnActivity, true);
+  assert.equal(sendGate({...open, settings, now}).reason, "quiet_hours");
+  for (const firstSeenTodayAt of [null, seen - 86_400_000, seen + 600_000]) {
+    assert.equal(briefDue({...settings, now, firstSeenTodayAt, typicalStartMinutes: 240}),false);
+  }
+  assert.equal((await runMorningBrief(1,scene.deps)).outcome,"sent");
+  assert.equal((await runMorningBrief(1,scene.deps)).reason,"done_today");
+  assert.equal(scene.calls.sent.length,1);
+  const other = world({now, deps:{rhythm: scene.deps.rhythm, brief: async () => {
+    other.store.updateSettings(1,{briefOnActivity:false});
+    return "Your train leaves at 7.";
+  }}});
+  other.store.updateSettings(1,{briefOnActivity:true});
+  assert.equal((await runMorningBrief(1,other.deps)).reason, "quiet_hours");
+  assert.equal(other.calls.sent.length,0);
 });
 
 test("the brief waits for the owner to show up, then goes", async () => {
@@ -1373,5 +1557,37 @@ test("the brief waits for the owner to show up, then goes", async () => {
   rhythm = { ...rhythm, firstSeenTodayAt: new Date(2026, 11, 4, 9, 15).getTime() };
   assert.equal((await runMorningBrief(1, deps)).outcome, "sent");
   assert.equal(calls.sent.length, 1);
-  assert.match(source("../src/lib/initiative/runtime.ts"), /Their day usually starts around/);
+  assert.match(source("../src/lib/initiative/runtime.ts"), /Usual first activity around/);
+});
+
+test("a cold morning start retries once after five minutes and concurrent triggers share one brief", async () => {
+  const scene = world({ now: at(4,32), deps: { rhythm:async()=>({firstSeenTodayAt:at(4,29).getTime()}) } });
+  scene.store.updateSettings(1,{briefOnActivity:true});
+  const {deps, setNow, calls} = scene;
+  const send = deps.send;
+  deps.send=async()=>{ throw Error("offline"); };
+  assert.equal((await runMorningBrief(1,deps)).reason,"brief_delivery_failed");
+  setNow(at(4,36));
+  assert.equal((await runMorningBrief(1,deps)).reason,"brief_incomplete");
+  assert.equal(calls.brief,1);
+  setNow(at(4,37));
+  deps.send=send;
+  const results=await Promise.all([runMorningBrief(1,deps),runMorningBrief(1,deps)]);
+  assert.equal(results.filter(result=>result.outcome==="sent").length,1);
+  assert.equal(calls.sent.length,1);
+  assert.equal(calls.brief,2);
+  assert.equal((await runMorningBrief(1,deps)).reason,"done_today");
+});
+
+test("a morning brief that outlasts the morning or loses access to a source stays quiet", async () => {
+  for (const change of ["calendar", "noon"]) {
+    const scene=world({now:at(11,58)});
+    scene.deps.brief=async()=>{
+      if(change==="calendar") scene.store.updateSettings(1,{sources:{calendar:false}});
+      else scene.setNow(at(12,1));
+      return "Your next appointment starts at one.";
+    };
+    assert.equal((await runMorningBrief(1,scene.deps)).reason,change==="calendar"?"sources_changed":"not_morning");
+    assert.equal(scene.calls.sent.length,0);
+  }
 });

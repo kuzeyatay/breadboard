@@ -76,7 +76,7 @@ test("full Garden chat shows pending reviews on reload and completion, scoped to
       window.selectChat=(id,isOwn=true)=>{setConversation(id);setActiveChat({isOwn})};
       window.start=()=>{setBusy(true);setMessages([...original,{id:'msg_49',role:'assistant',content:'Preparing another revision.'}])};
       window.finish=()=>setBusy(false);
-      return <div ref={scroll} style={{height:700,overflow:'auto'}}>
+      return <div ref={scroll} style={{height:3200,overflow:'auto'}}>
         {mounted ? ${provider.getText(tree)}
           <ChatTranscript clusterName='EM 1' clusterSlug={clusterSlug} chatSessionId={893}
             messages={messages} branchGroups={{}} modelChangesFor={()=>[]} naturalRewriteFor={()=>undefined}
@@ -86,7 +86,7 @@ test("full Garden chat shows pending reviews on reload and completion, scoped to
         </InlineProposalCardsProvider> : null}
       </div>;
     }createRoot(document.getElementById('root')).render(<App/>);
-  `},bundle:true,write:false,format:"iife",platform:"browser",jsx:"automatic",alias:{"@":path.join(root,"src")},logLevel:"silent"});
+  `},bundle:true,write:false,outfile:"app.js",loader:{".css":"empty",".woff":"empty",".woff2":"empty",".ttf":"empty"},format:"iife",platform:"browser",jsx:"automatic",alias:{"@":path.join(root,"src")},logLevel:"silent"});
   const base={kind:"page_revision",gardenId:"em-1",gardenName:"EM 1",title:"From Abstract Vector Spaces to Electromagnetic Fields",pageSlug:"vector-spaces",folder:"",characters:120,createdAt:"2026-09-23T14:27:26Z"};
   let proposals=[{...base,id:11,assistantMessageId:"msg_28",gardenId:"circuits",gardenName:"Circuits",content:"First revision"},
     {...base,id:12,assistantMessageId:"msg_45",content:"Integrated Cartesian explanation"}];
@@ -109,7 +109,7 @@ test("full Garden chat shows pending reviews on reload and completion, scoped to
         proposals=proposals.filter(p=>p.id!==id);
         return route.fulfill({json:{document:{slug:"vector-spaces",content:"Applied revision"}}});
       }
-      if(url.pathname==="/app.js")return route.fulfill({contentType:"text/javascript",body:bundle.outputFiles[0].text});
+      if(url.pathname==="/app.js")return route.fulfill({contentType:"text/javascript; charset=utf-8",body:bundle.outputFiles.find(f=>f.path.endsWith(".js")).text});
       return route.fulfill({contentType:"text/html",body:'<!doctype html><div id="root"></div><script src="/app.js"></script>'});
     });
     await page.goto("http://localhost:53148/");
@@ -162,6 +162,9 @@ test("revision ownership survives reload, streaming, virtualized remounts and re
     import {useQueuedFollowUps} from './src/app/components/hermes/queued-follow-ups';
     import VirtualizedMessageList from './src/app/components/chat/virtualized-message-list';
     import {useChatVirtualBridge} from './src/app/components/use-chat-auto-scroll';
+    import {notificationMessageKeys} from './src/lib/chat-notification-visibility';
+    const sentBubbleRef=()=>undefined,visibleChatMessageText=m=>m.content,isLiveConnection=()=>false,pdfView=null,withGardenPdfView=(_view,attachments)=>attachments;
+    const UserMessageControls=()=>null,IntermediateTurn=()=>null,AssistantResponseEditor=()=>null,MessageEditReview=()=>null,ClarificationCard=()=>null,MessageActionsSlot=({children})=>children??null;
     const gardenAssistantVisibleContent=m=>m.content,uiResourcesForUserRequest=r=>r??[];
     const delegatedThinkingUpdates=()=>[],delegatedAgentCompletedLabelForMessage=()=>'';
     const messageRewriteReview=()=>undefined;
@@ -190,7 +193,7 @@ test("revision ownership survives reload, streaming, virtualized remounts and re
           renderItem={message=><div data-message-id={message.id}><TranscriptRow message={message} showActions /></div>} />
         </InlineProposalCardsProvider></div>{headerContent}</main>;
     }createRoot(document.getElementById('root')).render(<App/>);
-  `},bundle:true,write:false,outfile:"app.js",format:"iife",platform:"browser",define:{"process.env.NODE_ENV":'"development"'}});
+  `},bundle:true,write:false,outfile:"app.js",loader:{".css":"empty",".woff":"empty",".woff2":"empty",".ttf":"empty"},format:"iife",platform:"browser",define:{"process.env.NODE_ENV":'"development"'}});
   const base={kind:"page_revision",gardenId:"em-1",gardenName:"EM 1",title:"Why Electromagnetic Fields Matter",pageSlug:"unit/fields",folder:"",characters:120,createdAt:"2026-09-08T12:00:00Z"};
   const proposals=[{...base,id:2,assistantMessageId:"msg_2",rationale:"Original proposal",originalText:"# Introduction\n\nOld opening paragraph.\n\n$\\mathbf E$",content:"# Introduction\n\nStart with **atoms and charge**.\n\n\\[\\mathbf E = \\frac{\\mathbf F}{q}\\]"},
     {...base,id:3,assistantMessageId:"msg_3",rationale:"Updated proposal",originalText:"# Introduction\n\nOld opening paragraph.",content:"# Updated introduction\n\nExplain **electromagnetism** first."}];
@@ -198,7 +201,7 @@ test("revision ownership survives reload, streaming, virtualized remounts and re
   const queries=[],decisions=[];
   const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url,"http://localhost");
-    if(url.pathname==="/app.js"){res.setHeader("Content-Type","text/javascript");res.end(bundle.outputFiles[0].text);return;}
+    if(url.pathname==="/app.js"){res.setHeader("Content-Type","text/javascript; charset=utf-8");res.end(bundle.outputFiles.find(f=>f.path.endsWith(".js")).text);return;}
     if(url.pathname==="/style.css"){res.setHeader("Content-Type","text/css");res.end(css);return;}
     if(/^\/fonts\/KaTeX_[\w-]+\.(?:woff2?|ttf)$/.test(url.pathname)){
       res.end(fs.readFileSync(path.join(root,"node_modules/katex/dist/fonts",path.basename(url.pathname))));return;

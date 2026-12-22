@@ -6,7 +6,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {PDFDocument,rgb} from '@cantoo/pdf-lib';
 import {PDFParse} from 'pdf-parse';
 import {transform} from 'esbuild';
-import {renderInspectionPdfPages} from '../src/lib/hermes/image-inspection.ts';
+import {renderInspectionImage,renderInspectionPdfPages} from '../src/lib/hermes/image-inspection.ts';
 
 async function document(colors) {
   const pdf=await PDFDocument.create();
@@ -42,6 +42,31 @@ test('repeated inspection reuses identical pixels, while pages, crops and change
   for(const pages of [[],[0],[1.5],[3]]) await assert.rejects(renderInspectionPdfPages(bytes,pages,{}));
   const changed=await document([rgb(0,1,0)]);
   assert.notEqual((await renderInspectionPdfPages(changed,[1],{})).pages[0].screenshot.dataUrl,intact);
+});
+
+test('direct PDF raster processing is byte-identical to normalizing the PNG, including crops',async()=>{
+  const pdf=await PDFDocument.create();
+  for (const [width,height] of [[288,178],[100,231]]) {
+    const page=pdf.addPage([width,height]);
+    page.drawRectangle({x:2,y:7,width:55,height:84,color:rgb(.1,.2,.9)});
+    page.drawCircle({x:43,y:69,size:26,color:rgb(.94,.4,.02),opacity:0.6});
+    page.drawLine({start:{x:0,y:0},end:{x:width,y:height},thickness:0.7});
+  }
+  const bytes=Buffer.from(await pdf.save());
+  const parser=new PDFParse({data:bytes});
+  try {
+    const raw=await parser.getScreenshot({partial:[1,2],desiredWidth:1600,imageBuffer:true,imageDataUrl:false});
+    for (const args of [{},{crop:{x:.13,y:.22,width:.71,height:.42}}]) {
+      const {pages}=await renderInspectionPdfPages(bytes,[2,1],args);
+      for (const {pdfPage,...actual} of pages) {
+        const page=raw.pages.find(p=>p.pageNumber===pdfPage);
+        const expected=await renderInspectionImage(Buffer.from(page.data),args);
+        assert.equal(actual.originalWidth,expected.originalWidth);
+        assert.equal(actual.originalHeight,expected.originalHeight);
+        assert.ok(actual.screenshot.dataUrl===expected.screenshot.dataUrl,"identical JPEG");
+      }
+    }
+  } finally {await parser.destroy();}
 });
 
 test('the pixel byte budget evicts older pages without changing the regenerated result',async t=>{

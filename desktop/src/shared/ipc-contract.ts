@@ -59,6 +59,7 @@ export const IPC_CHANNELS = {
   setBrowserNavigation: "breadboard:set-browser-navigation",
   getBrowserBookmarks: "breadboard:get-browser-bookmarks",
   setBrowserBookmarks: "breadboard:set-browser-bookmarks",
+  browserBookmarksChanged: "breadboard:browser-bookmarks-changed",
   getBrowserShortcuts: "breadboard:get-browser-shortcuts",
   setBrowserShortcuts: "breadboard:set-browser-shortcuts",
   getBrowserRecentSearches: "breadboard:get-browser-recent-searches",
@@ -77,6 +78,9 @@ export const IPC_CHANNELS = {
   openLocalPath: "breadboard:open-local-path",
   gestureControl: "breadboard:gesture-control",
   codeDock: "breadboard:code-dock",
+  // Main asks a trusted page's preload for its renderer heap; the page never sees it.
+  heapUsageRequest: "breadboard:heap-usage-request",
+  heapUsage: "breadboard:heap-usage",
 } as const;
 
 /** Open a produced folder in the file explorer, or reveal a produced file. */
@@ -187,6 +191,8 @@ export interface TabView {
  */
 export interface TabsState {
   windowFocused?: boolean;
+  /** Minimized windows may still report a visible document to Chromium. */
+  windowMinimized?: boolean;
   /** Focused and someone is actually there: recent input, or the pointer on this window's screen. */
   windowAttended?: boolean;
   /** Private to the trusted notification overlay. Separate from window focus. */
@@ -237,7 +243,14 @@ export interface BrowserExtensionView {
   name: string;
   version: string;
   iconUrl?: string;
-  action?: { title: string; badge: string; menus: Array<{id: string; title: string; checked?: boolean}> };
+  hasOptions?: boolean;
+  action?: {
+    title: string;
+    badge: string;
+    shortcut?: string;
+    menusOnly?: boolean;
+    menus: Array<{id: string; title: string; checked?: boolean}>;
+  };
 }
 
 /** A Breadboard page asking for the shell's ChatGPT tab on ChatMock's behalf. */
@@ -331,9 +344,13 @@ export interface BrowserHlsStream {
   error?: string;
 }
 
+export type BrowserDownloadsView = "toolbar" | "popover";
+
 export interface BrowserDownloadsSnapshot {
   items: BrowserDownload[];
   error: string | null;
+  /** The toolbar needs activity and new arrivals, never file paths or URLs. */
+  activity?: { progressing: number; autoOpenSequence: number };
 }
 
 /** The saved choice can differ from Chromium's current startup policy. */
@@ -615,6 +632,7 @@ type TabsAction =
   | { type: "browser-toolbar-error"; open: boolean; bottom?: number }
   | { type: "browser-extension-load" }
   | { type: "browser-extension-action"; id: string; menuId?: string }
+  | { type: "browser-extension-options"; id: string }
   | { type: "browser-extension-reload"; id: string }
   | { type: "browser-extension-remove"; id: string }
   /** A page-local notice for the native layer shared by this window's tabs. */
@@ -810,6 +828,7 @@ export function isTabsCommand(value: unknown): value is TabsCommand {
         (typeof command.conversationKey === 'string' && /^[a-zA-Z0-9-]{1,100}$/.test(command.conversationKey));
     case "browser-hls-download":
       return typeof command.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(command.id);
+    case "browser-extension-options":
     case "browser-extension-reload":
     case "browser-extension-remove":
       return isExtensionId(command.id);

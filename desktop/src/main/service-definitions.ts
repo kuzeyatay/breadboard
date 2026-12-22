@@ -1461,6 +1461,7 @@ export function buildServiceDefinitions(input: BuildDefinitionsInput): DesktopSe
         PORT: String(SCRIBERR_PORT),
         APP_ENV: "production",
         SCRIBERR_LAZY_MODEL_INIT: "true",
+        OMP_WAIT_POLICY: "PASSIVE",
         SECURE_COOKIES: "false",
         ALLOWED_ORIGINS: urls.dashboard,
         DATABASE_PATH: path.join(scriberrDataDir, "scriberr.db"),

@@ -1,6 +1,7 @@
 "use client";
 
 import { chatQuestionSelections } from "@/lib/chat-text-selection";
+import { closeInlineAnswer, openInlineAnswer, type InlineAnswerTree } from "@/lib/open-inline-answers";
 import { IMPLEMENT_PLAN_COMMAND } from "@/lib/proposed-plan";
 import { notificationMessageKeys } from "@/lib/chat-notification-visibility";
 import { sendDesktopTabsCommand } from "@/lib/desktop-browser-tabs";
@@ -18,6 +19,7 @@ import { BROWSER_REVEAL_TERMINAL_EVENT, type BrowserInlineNestedThread } from "@
 import { voiceHostMessages } from "@/lib/speech/voice-host-messages";
 import { delegatedResponsePresentation, isDelegationPrompt } from "@/lib/hermes/delegated-response";
 import TurnEditReview, { TurnEditReviewsProvider } from "./turn-edit-review";
+import LiveCodeChanges from "./live-code-changes";
 import {
   useCallback,
   useEffect,
@@ -60,6 +62,8 @@ import {
   chatRowKey,
   estimateChatRowHeight,
 } from "@/app/components/chat/chat-row-identity";
+import type { AttachmentPreparation } from "../use-attachment-preparation";
+import UploadTurnPreview from "../upload-turn-preview";
 import BreadboardLoader from "@/app/components/breadboard-loader";
 import ChatJumpToBottom from "@/app/components/chat-jump-to-bottom";
 import { useComposerInset } from "@/app/components/chat/use-composer-inset";
@@ -203,6 +207,8 @@ import {
 } from "@/app/components/chat-text-selection-ui";
 import {
   chatTextSelectionsOverlap,
+  appendMessageReply,
+  removeMessageReply,
   wholeMessageReply,
   normalizeChatTextSelectionReference,
   type ChatTextSelectionReference,
@@ -230,6 +236,9 @@ import {
   delegatedTurnTotalUsage,
   supersededDelegationAssistantIndices,
   continuedAssistantIndices,
+  continuedReplyParts,
+  isExternalMessagingRow,
+  mergeReplyParts,
 } from "@/lib/hermes/super-agent-activity";
 
 interface Props {
@@ -388,8 +397,7 @@ interface Props {
   onAddDocuments?: () => void;
   onOpenGardenChat?: (chatId: string) => void;
   onPasteFiles?: (files: File[]) => void | Promise<void>;
-  isAddingDocuments?: boolean;
-  attachmentUploadError?: string;
+  attachmentPreparation?: AttachmentPreparation;
   attachments?: ComposerAttachment[];
   onRemoveAttachment?: (index: number) => void;
   onReplaceAttachment?: (index: number, attachment: ComposerAttachment) => void;
@@ -623,7 +631,7 @@ function messageSelectionSourceId(
  * row body does — editing, retrying, branching, "is this the newest answer" —
  * is expressed against the position in the full list, so it travels along.
  */
-type TranscriptRow = { index: number; message: AgentMessage };
+type TranscriptRow = { index: number; message: AgentMessage; replyParts?: number[] };
 
 function externalAgentAbortTerminalResult(
   payload: unknown,
@@ -788,8 +796,7 @@ export default function AgentRuntimePanel({
   onAddDocuments,
   onOpenGardenChat,
   onPasteFiles,
-  isAddingDocuments,
-  attachmentUploadError,
+  attachmentPreparation,
   attachments,
   onRemoveAttachment,
   onReplaceAttachment,
@@ -1034,7 +1041,7 @@ export default function AgentRuntimePanel({
   // Messages typed while the conversation is working queue here; each can be
   // applied to the active chat turn as a course correction, and whatever is
   // still queued when the run settles is sent as ordinary follow-ups.
-  const { queueFollowUp, headerContent: queuedFollowUpsHeader } =
+  const { queueFollowUp, steerNext, headerContent: queuedFollowUpsHeader } =
     useQueuedFollowUps({
       conversationKey: sessionId ?? null,
       runInFlight: queueHeld,
@@ -1234,8 +1241,13 @@ export default function AgentRuntimePanel({
         : lastIndex,
     -1,
   );
-  const newestAssistant =
-    lastAssistantIndex >= 0 ? messages[lastAssistantIndex] : undefined;
+  // The newest reply as it is drawn: a recovery that carries on a delivered
+  // answer reveals the whole reply, not just its own new text.
+  const newestAssistant = useMemo(() => {
+    if (lastAssistantIndex < 0) return undefined;
+    const parts = continuedReplyParts(messages).get(lastAssistantIndex);
+    return parts ? mergeReplyParts(parts.map(part => messages[part]!)) : messages[lastAssistantIndex];
+  }, [messages, lastAssistantIndex]);
   // The fallback model's companion for the newest turn (a gadget or an
   // interactive view). Followed from the moment the question is sent, so its
   // progress continues the thinking row instead of appearing afterwards.
@@ -1312,7 +1324,17 @@ export default function AgentRuntimePanel({
   // retrying, branching and the newest-answer checks all speak in those terms.
   const transcriptRows = useMemo(() => {
     const rows: TranscriptRow[] = [];
+    // A delivered answer and the recovery that carries it on are one reply:
+    // the earlier parts draw no row, the last part's row draws all of them.
+    const replies = continuedReplyParts(messages, supersededDelegationAssistants);
+    const foldedParts = new Set([...replies.values()].flatMap(parts => parts.slice(0, -1)));
     messages.forEach((storedMessage, index) => {
+      if (foldedParts.has(index)) return;
+      const replyParts = replies.get(index);
+      if (replyParts) {
+        rows.push({ index, message: mergeReplyParts(replyParts.map(part => messages[part]!)), replyParts });
+        return;
+      }
       if (
         // Only the hand-back itself is internal. The turn is persisted with the
         // flag on *both* of its messages, so dropping every flagged row also
@@ -1469,6 +1491,11 @@ export default function AgentRuntimePanel({
     }
     return byId;
   }, [activeRun, onAbortInline, deletedInlineSelectionIds, messages, savedInlineSelections, webSelection, sessionId]);
+  // Open cards form a tree: closing one closes the cards asked inside it.
+  const inlineAnswerTree = useMemo<InlineAnswerTree>(() => ({
+    sourceOf: (id) => inlineSelectionThreads.get(id)?.selection.sourceMessageId,
+    answerOf: (id) => inlineSelectionThreads.get(id)?.answerMessageId,
+  }), [inlineSelectionThreads]);
   const chatSelections = useMemo(() => chatQuestionSelections(messages, composerSelection), [messages, composerSelection]);
   const annotationsByMessage = useMemo(() => {
     const byMessage = new Map<string, ChatTextAnnotation[]>();
@@ -1673,7 +1700,7 @@ export default function AgentRuntimePanel({
       }
       return changed ? [...next.values()] : current;
     });
-  }, [deletedInlineSelectionIds, messages]);
+  }, [deletedInlineSelectionIds, messages, setSavedInlineSelections]);
 
   useEffect(() => {
     if (messages.length === 0) return;
@@ -1740,15 +1767,27 @@ export default function AgentRuntimePanel({
     onEditMessage(messageIndex, text, branch.groupId, detachedAttachmentNames);
   }
 
+  // A reply drawn from a delivered answer and the recovery that carried it on
+  // is edited on its own stored turn (the last one): saving the drawn text
+  // there would repeat the earlier answer inside it.
+  function storedAssistantMessage(message: AgentMessage): AgentMessage {
+    if (!message.clientMessageId?.startsWith("recovery:")) return message;
+    const index = messages.findIndex((candidate) => candidate.role === "assistant" &&
+      candidate.clientMessageId === message.clientMessageId);
+    return index >= 0 && continuedReplyParts(messages).has(index) ? messages[index]! : message;
+  }
+
   function beginAssistantMessageEdit(message: AgentMessage, messageId: string, content = message.content) {
+    const stored = storedAssistantMessage(message);
     setEditingAssistantMessageId(messageId);
-    setAssistantMessageEditText(content);
+    setAssistantMessageEditText(stored !== message ? stored.content : content);
   }
 
   async function saveAssistantMessageEdit(
-    message: AgentMessage,
+    drawnMessage: AgentMessage,
     messageId: string,
   ) {
+    const message = storedAssistantMessage(drawnMessage);
     const content = assistantMessageEditText.trim();
     if (!content || !onEditAssistantMessage) return;
     if (content === message.content.trim()) {
@@ -2025,40 +2064,22 @@ export default function AgentRuntimePanel({
       ).find((annotation) => chatTextSelectionsOverlap(annotation, selection));
       if (overlapping?.kind === "answer") {
         setSelectionMenu(null);
-        const thread = inlineSelectionThreads.get(overlapping.id);
-        setOpenInlineAnswers((current) => {
-          const parentIndex = current.findIndex(
-            (openAnswer) =>
-              inlineSelectionThreads.get(openAnswer.id)?.answerMessageId ===
-              thread?.selection.sourceMessageId,
-          );
-          return parentIndex >= 0
-            ? [
-                ...current.slice(0, parentIndex + 1),
-                { id: overlapping.id, anchor: selection.anchor },
-              ]
-            : [{ id: overlapping.id, anchor: selection.anchor }];
-        });
+        // Opening a card leaves the others open, so two questions on one
+        // answer can be read side by side.
+        setOpenInlineAnswers((current) =>
+          openInlineAnswer(current, { id: overlapping.id, anchor: selection.anchor }),
+        );
         window.getSelection()?.removeAllRanges();
         return;
       }
-      // A selection made inside the open "Ask here" answer keeps its popover on
-      // screen: the menu floats above the very answer it is about, which is
-      // what lets a follow-up be asked from an answer, recursively.
-      setOpenInlineAnswers((current) => {
-        const parentIndex = current.findIndex(
-          (openAnswer) =>
-            inlineSelectionThreads.get(openAnswer.id)?.answerMessageId ===
-            selection.sourceMessageId,
-        );
-        return parentIndex >= 0 ? current.slice(0, parentIndex + 1) : [];
-      });
+      // A selection made inside an open "Ask here" answer leaves every card
+      // on screen: the menu floats above the very answer it is about, which
+      // is what lets a follow-up be asked from an answer, recursively.
       setSelectionMenu(selection);
     },
     [
       annotationsByMessage,
       conversationLocked,
-      inlineSelectionThreads,
     ],
   );
 
@@ -2168,12 +2189,9 @@ export default function AgentRuntimePanel({
         ),
       );
       setSavedInlineSelections((current) => [...current, selection]);
-      setOpenInlineAnswers((current) => {
-        const parent = current.findIndex((open) =>
-          inlineSelectionThreads.get(open.id)?.answerMessageId === selection.sourceMessageId,
-        );
-        return [...current.slice(0, parent + 1), { id: selection.id, anchor: selectionMenu.anchor }];
-      });
+      setOpenInlineAnswers((current) =>
+        openInlineAnswer(current, { id: selection.id, anchor: selectionMenu.anchor }),
+      );
     } else {
       setComposerSelection(selection);
       setOpenInlineAnswers([]);
@@ -2186,7 +2204,7 @@ export default function AgentRuntimePanel({
   function replyToMessage(message: AgentMessage, index: number, content: string) {
     const selection = wholeMessageReply(messageSelectionSourceId(message, index), content);
     if (!selection) return;
-    setComposerSelection(selection);
+    setComposerSelection(current => appendMessageReply(current, selection));
     setSelectionMenu(null);
     setOpenInlineAnswers([]);
     window.getSelection()?.removeAllRanges();
@@ -2213,18 +2231,20 @@ export default function AgentRuntimePanel({
     if (!existing) setSavedInlineSelections((current) => [...current, selection]);
     setSelectionMenu(null);
     setOpenInlineAnswers((current) => {
-      const openIndex = current.findIndex((open) => open.id === selection.id);
-      if (openIndex >= 0 && !again) return current.slice(0, openIndex);
-      const parent = current.findIndex((open) =>
-        inlineSelectionThreads.get(open.id)?.answerMessageId === selection.sourceMessageId,
-      );
-      return [...current.slice(0, parent + 1), { id: selection.id, anchor,
-        newQuestion: again && existing?.question !== undefined ? Date.now() : undefined }];
+      if (!again && current.some((open) => open.id === selection.id)) {
+        return closeInlineAnswer(current, selection.id, inlineAnswerTree);
+      }
+      return openInlineAnswer(current, { id: selection.id, anchor,
+        newQuestion: again && existing?.question !== undefined ? Date.now() : undefined });
     });
     window.getSelection()?.removeAllRanges();
   }
 
-  function cancelSelectionQuestion() {
+  function cancelSelectionQuestion(replyId?: string) {
+    if (replyId) {
+      setComposerSelection(current => removeMessageReply(current, replyId));
+      return;
+    }
     const selection = composerSelection;
     setComposerSelection(null);
     if (selection) selectionDraft?.onCancel?.(selection);
@@ -2242,6 +2262,7 @@ export default function AgentRuntimePanel({
     // Voice mode submits through here without going near the send button, so
     // the lock is re-checked rather than left to the disabled control.
     if (conversationLoading) return;
+    if (attachmentPreparation?.busy) return;
     if (!composerSelection || !onAskSelection) {
       onSubmit(voice);
       return;
@@ -2279,14 +2300,6 @@ export default function AgentRuntimePanel({
         (candidate) => candidate.id === annotationId,
       );
       if (highlight) {
-        setOpenInlineAnswers((current) => {
-          const parentIndex = current.findIndex(
-            (openAnswer) =>
-              inlineSelectionThreads.get(openAnswer.id)?.answerMessageId ===
-              highlight.sourceMessageId,
-          );
-          return parentIndex >= 0 ? current.slice(0, parentIndex + 1) : [];
-        });
         setSelectionMenu({ ...highlight, anchor });
         window.getSelection()?.removeAllRanges();
         return;
@@ -2297,25 +2310,13 @@ export default function AgentRuntimePanel({
       // a new inline question, even when the mark has no submitted turn yet.
       setSelectionMenu(null);
       window.getSelection()?.removeAllRanges();
-      setOpenInlineAnswers((current) => {
-        const openIndex = current.findIndex(
-          (openAnswer) => openAnswer.id === annotationId,
-        );
-        if (openIndex >= 0) return current.slice(0, openIndex);
-        const parentIndex = current.findIndex(
-          (openAnswer) =>
-            inlineSelectionThreads.get(openAnswer.id)?.answerMessageId ===
-            thread.selection.sourceMessageId,
-        );
-        return parentIndex >= 0
-          ? [
-              ...current.slice(0, parentIndex + 1),
-              { id: annotationId, anchor },
-            ]
-          : [{ id: annotationId, anchor }];
-      });
+      setOpenInlineAnswers((current) =>
+        current.some((openAnswer) => openAnswer.id === annotationId)
+          ? closeInlineAnswer(current, annotationId, inlineAnswerTree)
+          : openInlineAnswer(current, { id: annotationId, anchor }),
+      );
     },
-    [chatSelections, messages, sessionId, inlineSelectionThreads, savedChatHighlights],
+    [chatSelections, messages, sessionId, inlineSelectionThreads, inlineAnswerTree, savedChatHighlights, composerTextareaRef],
   );
 
   async function deleteInlineSelection(selection: ChatTextSelectionReference) {
@@ -2325,12 +2326,7 @@ export default function AgentRuntimePanel({
       const deleted = await sendDesktopTabsCommand({ type: "browser-selection-delete", id: annotationId, url: selection.sourceUrl });
       if (!deleted) { setWebHighlightDeleteFailure(selection); return; }
     }
-    setOpenInlineAnswers((current) => {
-      const openIndex = current.findIndex(
-        (openAnswer) => openAnswer.id === annotationId,
-      );
-      return openIndex >= 0 ? current.slice(0, openIndex) : current;
-    });
+    setOpenInlineAnswers((current) => closeInlineAnswer(current, annotationId, inlineAnswerTree));
     setSelectionMenu(null);
     setComposerSelection((current) =>
       current?.id === annotationId ? null : current,
@@ -2499,7 +2495,7 @@ export default function AgentRuntimePanel({
               />
             </div>
           ) : null}
-          <SuggestionEmptyStatePresence visible={!conversationLoading && messages.length === 0 && !failureText} className="flex flex-1 flex-col">
+          <SuggestionEmptyStatePresence visible={!conversationLoading && !attachmentPreparation?.turn && messages.length === 0 && !failureText} className="flex flex-1 flex-col">
             {emptyState ?? (
               <p className="py-8 text-center text-sm text-gray-500">
                 Ask the agent anything. It can use tools, and will ask before doing anything sensitive.
@@ -2528,16 +2524,37 @@ export default function AgentRuntimePanel({
                 bridge={transcriptVirtual}
                 // What `space-y-5` drew between rows.
                 gap={20}
+                flowRows={botChat}
                 resetKey={sessionId}
                 getItemKey={transcriptRowKey}
                 readingId={(row: TranscriptRow) => chatAnswerReadingId(row.message)}
                 estimateSize={transcriptRowHeight}
-                renderItem={({ message: originalMessage, index }) => {
+                renderItem={({ message: originalMessage, index, replyParts }) => {
                 const delegatedWorkers = delegatedWorkersForMessage(messages, index);
                 const message = interruptedDelegationMessage(originalMessage, delegatedWorkers);
                 const delegationInterrupted = message !== originalMessage;
-                if (message.role === "assistant" && message.clientMessageId?.startsWith("primary-ack:")) {
-                  return <p className="text-sm leading-relaxed text-foreground" dir="auto">{message.content}</p>;
+                // Standalone updates belong in their own bot bubbles. They have
+                // no generation to replay or regenerate, even between two turns.
+                const acknowledgment = message.clientMessageId?.startsWith("primary-ack:");
+                if (message.role === "assistant" && (acknowledgment || isExternalMessagingRow(message))) {
+                  const sourceId = messageSelectionSourceId(message, index);
+                  return (
+                    <div className={timeSeparators[index] ? "space-y-3" : undefined}>
+                      {timeSeparators[index] ? <ChatTimeSeparator label={timeSeparators[index]} dateTime={message.createdAt} /> : null}
+                      <div dir="auto" data-notification-message={!acknowledgment && !message.pending && message.content.trim()
+                        ? JSON.stringify(notificationMessageKeys(message)) : undefined}>
+                        <ReplyText className={botChat ? "bb-bot-reply" : "text-sm leading-relaxed text-muted-foreground"}>
+                          <SelectableAssistantMarkdown
+                            content={message.content}
+                            sourceMessageId={sourceId}
+                            annotations={annotationsByMessage.get(sourceId) ?? []}
+                            onSelection={receiveTextSelection}
+                            onOpenAnnotation={openAnnotation}
+                          />
+                        </ReplyText>
+                      </div>
+                    </div>
+                  );
                 }
                 if (message.modelChange) {
                   return (
@@ -2744,7 +2761,17 @@ export default function AgentRuntimePanel({
                     rowCorrections.some((correction) => correction.pending)),
                 );
                 const leadingCorrections = progressLayout ? [] : rowCorrections;
-                const answerBody = liveDraft ? "" : responseContent;
+                // One task keeps one thinking header and set of controls.
+                // A bot's separately delivered updates keep their own bubbles
+                // and receipts. Never split paragraphs or expose filtered text.
+                const tail = messages[index]!;
+                const earlierReplies = botChat && replyParts && !liveDraft && !tail.failed && !tail.interrupted &&
+                  tail.content.trim() && responseContent.trim() === message.content.trim()
+                  ? replyParts.slice(0,-1).filter(part => {
+                    const earlier = messages[part]!;
+                    return !earlier.failed && !earlier.interrupted && earlier.content.trim();
+                  }) : [];
+                const answerBody = liveDraft ? "" : earlierReplies.length ? tail.content.trim() : responseContent;
                 const retryResponse = !activeRun && !conversationLocked && !disabled
                   ? onRetryMessage && (message.interrupted || message.failed || index === lastAssistantIndex)
                     ? () => retryAssistantAsBranch(index)
@@ -2766,14 +2793,17 @@ export default function AgentRuntimePanel({
                   ) : null}
                   <div
                     className={message.role === "user" ? "group flex justify-end" : ""}
-                    data-notification-message={message.role === "assistant" && !message.pending && responseContent.trim()
+                    data-notification-message={message.role === "assistant" && !earlierReplies.length && !message.pending && responseContent.trim()
                       ? JSON.stringify(notificationMessageKeys(message)) : undefined}
                   >
                     <div ref={message.role === "user" ? sentBubbleRef(message) : undefined} className={message.role === "user"
                       ? `flex min-w-0 flex-col items-end gap-1 ${editingMessageId === messageBranchId(message, index) ? "w-full" : "w-fit max-w-[75%]"}`
                       : "w-full"}>
                     {leadingCorrections.length > 0 ? (
-                      <div className="mb-3">
+                      // Spaced like a user row of its own (hover actions plus
+                      // the row gap), so the steer follows the question rather
+                      // than reading as the start of the answer.
+                      <div data-turn-corrections className="mb-14">
                         {leadingCorrections.map((correction) => (
                           <CourseCorrectionBubble
                             key={correction.id}
@@ -4132,6 +4162,20 @@ export default function AgentRuntimePanel({
                         {liveTimeline.length || awaitingSteerReply ? (
                           <InlineProgressNotes timeline={liveTimeline} live waiting={awaitingSteerReply} />
                         ) : null}
+                        {earlierReplies.map(part => {
+                          const earlier = messages[part]!;
+                          const sourceId = messageSelectionSourceId(earlier,part);
+                          return (
+                            <div key={sourceId} className="mb-3" dir="auto"
+                              data-notification-message={!earlier.pending ? JSON.stringify(notificationMessageKeys(earlier)) : undefined}>
+                              <ReplyText className="bb-bot-reply">
+                                <SelectableAssistantMarkdown content={earlier.content.trim()} sourceMessageId={sourceId}
+                                  annotations={annotationsByMessage.get(sourceId) ?? []}
+                                  onSelection={receiveTextSelection} onOpenAnnotation={openAnnotation} />
+                              </ReplyText>
+                            </div>
+                          );
+                        })}
                         {editingAssistantMessageId === assistantMessageEditId ? (
                           <form
                             className="w-full border-b border-transparent pb-1 focus-within:border-[var(--line-strong)]"
@@ -4194,7 +4238,11 @@ export default function AgentRuntimePanel({
                         ) : (
                           // An answer a recovery turn carries on is progress inside the
                           // same reply, drawn like the inline progress notes.
-                          <ReplyText className={continuedAssistants.has(index) ? "bb-continued-answer" : botChat ? "bb-bot-reply" : undefined}>
+                          <ReplyText
+                            className={botChat ? "bb-bot-reply" : continuedAssistants.has(index) ? "bb-continued-answer" : undefined}
+                            notificationMessage={earlierReplies.length && !message.pending && answerBody.trim()
+                              ? JSON.stringify(notificationMessageKeys(message)) : undefined}
+                          >
                             {answerBody ? (
                               <TypeInAnswer id={heldAnswerKey} content={answerBody}>{(typedAnswer) => (
                                 <SelectableAssistantMarkdown
@@ -4270,7 +4318,7 @@ export default function AgentRuntimePanel({
                                 beginAssistantMessageEdit(
                                   message,
                                   assistantMessageEditId,
-                                  responseContent,
+                                  earlierReplies.length ? tail.content : responseContent,
                                 )
                             : undefined
                         }
@@ -4323,6 +4371,7 @@ export default function AgentRuntimePanel({
               />
             </div>
           ) : null}
+          {attachmentPreparation?.turn ? <UploadTurnPreview turn={attachmentPreparation.turn} /> : null}
           {messages.some((message) => !message.modelChange) ? (
             <ChatDisclaimer />
           ) : null}
@@ -4442,12 +4491,7 @@ export default function AgentRuntimePanel({
                 setOpenInlineAnswers([]);
                 return;
               }
-              setOpenInlineAnswers((current) => {
-                const openIndex = current.findIndex(
-                  (candidate) => candidate.id === openAnswer.id,
-                );
-                return openIndex >= 0 ? current.slice(0, openIndex) : current;
-              });
+              setOpenInlineAnswers((current) => closeInlineAnswer(current, openAnswer.id, inlineAnswerTree));
             }}
             onDelete={() => {
               if (source) { source.onDelete(); setOpenInlineAnswers([]); }
@@ -4472,6 +4516,11 @@ export default function AgentRuntimePanel({
             {beforeComposer}
           </div>
         ) : null}
+        <LiveCodeChanges
+          active={runInFlight || streaming}
+          conversationId={surface !== "quartz_ai" ? sessionId : null}
+          clientMessageId={newestAssistant?.clientMessageId}
+        />
         <AssistantComposer
           personalizedSuggestions={personalizedSuggestions && !temporaryChat}
           suggestionPageTitle={suggestionPageTitle}
@@ -4514,8 +4563,7 @@ export default function AgentRuntimePanel({
           onAddDocuments={onAddDocuments}
           onOpenGardenChat={onOpenGardenChat}
           onPasteFiles={onPasteFiles}
-          isAddingDocuments={isAddingDocuments}
-          attachmentUploadError={attachmentUploadError}
+          attachmentPreparation={attachmentPreparation}
           attachments={attachments}
           onRemoveAttachment={onRemoveAttachment}
           onReplaceAttachment={onReplaceAttachment}
@@ -4635,6 +4683,7 @@ onSelectCareerOps={onSelectCareerOps}
           capabilityGardenSlug={gardenSlug}
           runState={respondingToInlineSelection || locallyStopped ? "idle" : runState}
           externalRunActive={externalRunActive || respondingToInlineSelection}
+          onSteerNext={steerNext}
           onQueueSteer={(text, queuedAttachments) => {
             queueFollowUp(text, [...(captureQueuedAttachments?.() ?? []), ...queuedAttachments], composerSelection ?? undefined, { steer: steerOnSend });
             setComposerSelection(null);

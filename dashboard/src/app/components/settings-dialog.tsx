@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import ViewportPopover from "@/app/components/viewport-popover";
 import SettingsAgentMemory from "@/app/components/settings-agent-memory";
 import SettingsInteractiveUi from "@/app/components/settings-interactive-answers";
@@ -88,6 +88,22 @@ export default function SettingsDialog({
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
+
+  // The workspace popover sits to the left of the picker. Its right edge
+  // depends on the selected model's trigger width, not just the viewport.
+  useLayoutEffect(() => {
+    const panel = dialogRef.current;
+    if (!panel || !open || anchorRef || presentation !== "popover") return;
+    const fit = () => {
+      panel.style.maxWidth = Math.max(0, panel.getBoundingClientRect().right - 12) + "px";
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => {
+      window.removeEventListener("resize", fit);
+      panel.style.maxWidth = "";
+    };
+  }, [open, presentation, anchorRef]);
 
   useEffect(() => {
     onCloseRef.current = onClose;

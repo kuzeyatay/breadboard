@@ -139,7 +139,11 @@ test("the dock's height reaches the page root once per gesture, not once per fra
   const client = fs.readFileSync(path.join(sourceRoot, "app/dashboard/dashboard-client.tsx"), "utf8");
   // The root write is behind settle(), and settle() is not reached mid-gesture.
   assert.match(client, /if \(!moving\(\)\) return settle\(height\);/);
-  assert.match(client, /const moving = \(\) => dragging\(\) \|\| dock\.style\.transform !== "";/);
+  // The Terminal's bottom dock glides by its frame, so the frame's offset is
+  // what says a glide is still under way, and its style is watched as well.
+  assert.match(client, /const glider = dock\.closest<HTMLElement>\("\[data-terminal-dock-frame\]"\) \?\? dock;/);
+  assert.match(client, /const moving = \(\) => dragging\(\) \|\| glider\.style\.transform !== "";/);
+  assert.match(client, /if \(glider !== dock\) gesture\.observe\(glider, \{ attributes: true, attributeFilter: \["style"\] \}\);/);
   assert.match(client, /follower\.style\.setProperty\("--bb-dock-live-height"/);
   assert.match(client, /attributeFilter: \["data-terminal-resizing", "style"\]/);
   // The controls that ride the dock's edge read the live value first.

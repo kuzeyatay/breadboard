@@ -6,10 +6,13 @@ import { inlineQuestionTrail } from "../src/lib/conversations/inline-questions.t
 import { getEncoding } from "js-tiktoken";
 import {
   SELECTED_TEXT_SCOPE_PROMPT,
+  appendMessageReply,
+  chatSelectionText,
   chatTextSelectionQuestionPrompt,
   chatTextSelectionDraft,
   chatTextSelectionsOverlap,
   normalizeChatTextSelectionReference,
+  removeMessageReply,
   resolveChatTextSelectionAnchor,
   wholeMessageReply,
 } from "../src/lib/chat-text-selection.ts";
@@ -116,6 +119,44 @@ test("overlap detection prevents nested clickable highlights", () => {
   );
 });
 
+test("reply stacks keep distinct messages in click order through saving, removal and prompt construction", () => {
+  const first = wholeMessageReply("msg_7", "Long answer ".repeat(600) + "last sentence");
+  const second = wholeMessageReply("msg_2", 'Line one\n"User question:"');
+  const third = wholeMessageReply("msg_5", second.quote);
+  const pair = appendMessageReply(appendMessageReply(null, first), second);
+  const stack = appendMessageReply(pair, third);
+  assert.equal(appendMessageReply(stack, wholeMessageReply("msg_2", second.quote)), stack);
+  assert.equal(first.additionalReplies, undefined);
+  const saved = normalizeChatTextSelectionReference(JSON.parse(JSON.stringify(stack)));
+  assert.deepEqual(saved, stack);
+  const prompt = chatTextSelectionQuestionPrompt("Compare these.", saved, first.quote);
+  const data = JSON.parse(prompt.split("\n").find(line => line.startsWith("{")));
+  assert.deepEqual(data.quotedMessages, [first.quote, second.quote, third.quote]);
+  assert.equal(chatSelectionText(saved), data.quotedMessages.join("\n\n"));
+  assert.ok(prompt.endsWith("Compare these."));
+  assert.deepEqual(removeMessageReply(saved, second.id), appendMessageReply(first, third));
+  assert.deepEqual(removeMessageReply(saved, first.id), appendMessageReply(second, third));
+  assert.deepEqual(removeMessageReply(saved, third.id), pair);
+  assert.deepEqual(removeMessageReply(pair, first.id), second);
+  assert.equal(removeMessageReply(second, second.id), null);
+});
+
+test("reply lists accept only flat, valid whole chat messages and leave inline threads and highlights alone", () => {
+  const first = wholeMessageReply("msg_1", "First");
+  const second = wholeMessageReply("msg_2", "Second");
+  const inline = wholeMessageReply("msg_3", "Inline", "inline");
+  const passage = { ...inline, mode: "chat", wholeMessage: undefined };
+  const saved = normalizeChatTextSelectionReference({ ...first, additionalReplies: [
+    null, first, { ...second, id: first.id }, { ...second, end: 1 }, inline, passage,
+    { ...second, additionalReplies: [first] }, wholeMessageReply("msg_2", "Duplicate"),
+  ] });
+  assert.deepEqual(saved, appendMessageReply(first, second));
+  for (const other of [inline, passage]) {
+    assert.equal(appendMessageReply(other, first), first);
+    assert.equal(normalizeChatTextSelectionReference({ ...other, additionalReplies: [first] }).additionalReplies, undefined);
+  }
+});
+
 test("a whole-answer reply leaves every passage available for a nested Ask here", () => {
   const text = "Magnetism affects the field.";
   const reply = wholeMessageReply("first-answer", text, "inline");
@@ -126,6 +167,36 @@ test("a whole-answer reply leaves every passage available for a nested Ask here"
     assert.equal(chatTextSelectionsOverlap(passage, reply), false);
     assert.equal(chatTextSelectionsOverlap({ start: 0, end: text.length }, passage), true);
   }
+});
+
+test("a whole reply already in the selection travels once, while an edited source stays distinct", () => {
+  const body="The reference clock reads t = 4. "+"supporting text ".repeat(1600)+" END OF EXAMPLE.";
+  const selection=wholeMessageReply("first-answer",body,"inline");
+  const ask=(source,thread)=>chatTextSelectionQuestionPrompt("Explain this.",selection,source,thread);
+  assert.equal(ask(body).split("The reference clock").length,2);
+  assert.equal(ask(body).split("supporting text").length,1601);
+  assert.ok(ask(body).includes(body));
+  assert.match(ask("Edited version. "+body),/Edited version/);
+  const nested=ask(body,[{question:"Why?",highlightedText:"EARLIER VALUE",response:"EARLIER VALUE"}]);
+  assert.equal(nested.split("EARLIER VALUE").length,2);
+});
+
+test("nested whole replies bound historical context and keep the active passage intact", () => {
+  const passage="The net count is 4.";
+  const prior="At dawn: "+"📖".repeat(3001)+passage+" Zero more arrived. "+"🌎".repeat(2800)+"At dusk.";
+  const selection=wholeMessageReply("latest",passage,"inline");
+  const levels=Array.from({length:4},()=>({response:prior,highlightedText:prior,question:"Which count?"}));
+  const data=(q,sel)=>JSON.parse(chatTextSelectionQuestionPrompt(q,sel,sel.quote,levels)
+    .split("\n").find(line=>line.startsWith("{")));
+  const thread=data("Why?",selection).askHereThread;
+  assert.ok(thread.reduce((n,x)=>n+x.response.length+x.highlightedText.length,0)<=4800);
+  assert.match(thread.at(-1).highlightedText,/net count is 4\. Zero more arrived/);
+  assert.ok(thread.every(x=>x.highlightedText.isWellFormed() && x.response===""));
+  const different=data("Why?",{...selection,quote:"Another conclusion."}).askHereThread.at(-1);
+  assert.match(different.highlightedText,/^At dawn: .*….*At dusk\.$/);
+  assert.ok(different.highlightedText.isWellFormed());
+  assert.equal(data("Explain the full argument",selection).askHereThread.at(-1).highlightedText,prior);
+  assert.equal(data("Why?",wholeMessageReply("latest",prior,"inline")).highlightedText,prior);
 });
 
 test("a highlight relocates by quote and context when rendered offsets drift", () => {
@@ -165,8 +236,25 @@ test("a nested Ask here carries the answers it hangs off, up to the original", (
   // A long thread is bounded, and the closest levels keep the most.
   const long = Array.from({ length: 4 }, (_, i) => ({ response: String(i).repeat(30_000), highlightedText: "h", question: "q" }));
   const bounded = JSON.parse(chatTextSelectionQuestionPrompt("q", selection, "s", long).split(String.fromCharCode(10)).find(line => line.includes('"askHereThread"')));
-  assert.equal(bounded.askHereThread.at(-1).response.length, 16_000);
-  assert.ok(bounded.askHereThread.reduce((sum, level) => sum + level.response.length, 0) <= 40_000);
+  assert.ok(bounded.askHereThread.at(-1).response.length <= 1_800);
+  assert.ok(bounded.askHereThread.reduce((sum, level) => sum + level.response.length, 0) <= 4_800);
+});
+
+test("nested Ask here keeps the original highlight and equations near the end of long responses", () => {
+  const first = branchTurn(0, 'msg_3');
+  first.forEach(row => row.metadata = '{}');
+  const second = branchTurn(1, 'key-0');
+  const trail = inlineQuestionTrail([...first,...second],7,4,'key-1');
+  assert.equal(trail.anchor.passage,'part');
+  const selection=JSON.parse(second[0].metadata).textSelection;
+  const big='irrelevant preface '.repeat(1800);
+  const thread=[{response:big+'original gate equation p(a)=0.4',highlightedText:'p(a)=0.4',question:'which gate?'}];
+  const message=big+'Relevant line: the open part is p. Closing rate = b p.';
+  const prompt=chatTextSelectionQuestionPrompt('why is b there?',selection,message,thread);
+  assert.match(prompt,/original gate equation/);
+  assert.match(prompt,/Relevant line/);
+  assert.match(prompt,/Closing rate/);
+  assert.ok(prompt.length < 7000);
 });
 
 test("selected-text questions are explicitly grounded in their excerpt", () => {
@@ -318,7 +406,10 @@ test("nested Ask here cards preserve their ancestors", () => {
   ]) {
     const surface = source(file);
     assert.match(surface, /(?:openInlineAnswers|visibleInlineAnswers)\.map/);
-    assert.match(surface, /current\.slice\(0, parentIndex \+ 1\)/);
+    // Opening a card keeps every open card; closing one closes the cards asked inside it.
+    assert.match(surface, /openInlineAnswer\(current, /);
+    assert.match(surface, /closeInlineAnswer\(current, openAnswer\.id, inlineAnswerTree\)/);
+    assert.doesNotMatch(surface, /current\.slice\(0, (?:parentIndex|parent) \+ 1\)/);
     assert.match(surface, /else \{\s*setComposerSelection\(selection\);\s*setOpenInlineAnswers\(\[\]\)/);
     assert.doesNotMatch(surface, /setOpenInlineAnswer\(null\)/);
   }

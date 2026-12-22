@@ -34,6 +34,32 @@ function parityArguments(f, extra = []) {
   ];
 }
 
+test("the session project lists offline but refuses an unmeasured or mixed run", t => {
+  const { repoRoot, executablePath } = fixture(t);
+  const parse = (extra, baseEnv = {}) => parseQaRunnerOptions({
+    repoRoot, baseEnv, argv: ["--project=packaged-session", "--skip-desktop-build", ...extra],
+  });
+  assert.equal(parse(["--list"]).skipDesktopBuild, true);
+  assert.throws(() => parse([]), /BREADBOARD_QA_PACKAGED_EXE/);
+  const env = { BREADBOARD_QA_PACKAGED_EXE: executablePath };
+  assert.throws(() => parse(["--project=packaged"], env), /separately/);
+  assert.throws(() => parse(["--hot-dashboard"], env), /separately/);
+  assert.equal(parse([], env).packagedParity, false);
+});
+
+test("the repo session explicitly uses the local desktop and cannot mix builds or traces", t => {
+  const { repoRoot, executablePath } = fixture(t);
+  const parse = (extra, baseEnv = {}) => parseQaRunnerOptions({
+    repoRoot, baseEnv, argv: ["--project=repo-session", "--skip-desktop-build", ...extra],
+  });
+  assert.throws(() => parse([], { BREADBOARD_QA_PACKAGED_EXE: executablePath }), /separately/);
+  assert.throws(() => parse(["--project=packaged"]), /separately/);
+  assert.throws(() => parse(["--hot-dashboard"]), /separately/);
+  assert.throws(() => parse(["--trace"]), /separately/);
+  assert.equal(parse([]).env.BREADBOARD_QA_REPO_SESSION, "1");
+  assert.equal(parse([]).env.BREADBOARD_QA_NO_TRACE, "1");
+});
+
 test("packaged parity hands one validated CLI authority into the Playwright environment", (t) => {
   const f = fixture(t);
   const baseEnv = { PATH: process.env.PATH, KEEP_ME: "yes" };

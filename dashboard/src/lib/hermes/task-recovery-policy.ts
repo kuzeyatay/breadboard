@@ -12,6 +12,8 @@ export interface RecoveryToolResult {
   toolName?: unknown; success?: unknown; summary?: unknown; failure?: RecoveryFailure;
   /** What the call asked for (a computer_use action, a terminal command), when the runtime sent it. */
   operation?: unknown;
+  /** Classified before truncating a long command for the saved transcript. */
+  terminalLookup?: boolean;
 }
 
 // Only evidence lookups can be superseded by another lookup. Unknown tools,
@@ -26,15 +28,24 @@ const EVIDENCE_LOOKUPS = new Set([
 ]);
 
 /** The action or command a tool call asked for, read from its arguments. */
-export function toolOperation(details: unknown): string | undefined {
+export function toolOperation(details: unknown, limit = 500): string | undefined {
   const args = details && typeof details === "object" ? (details as Record<string, unknown>).args : undefined;
   if (!args || typeof args !== "object") return undefined;
   const record = args as Record<string, unknown>;
   for (const key of ["action", "command", "cmd"]) {
     const value = record[key];
-    if (typeof value === "string" && value.trim()) return value.trim().slice(0, 500);
+    if (typeof value === "string" && value.trim()) return value.trim().slice(0, limit);
   }
   return undefined;
+}
+
+export function recoveryOperation(toolName: string, details: unknown) {
+  const command = toolOperation(details, Infinity);
+  return {
+    operation: command?.slice(0, 500),
+    ...(toolName === 'terminal_execute_command' && command && command.length > 500
+      ? { terminalLookup: terminalLookup(command) } : {}),
+  };
 }
 
 /** Preserve actual tool diagnostics even when the display summary is generic. */
@@ -59,7 +70,7 @@ export function recoveryToolFailure(tool: RecoveryToolResult & { details?: Recor
 const READ_ONLY_TOOLS = new Set(['skill_open', 'skill_search', 'skill_list', 'tool_describe']);
 const READ_ONLY_COMPUTER_USE = /^(?:list_windows|list_apps|capture|screenshot|get_[a-z_]+|read_[a-z_]+|find_[a-z_]+)\b/i;
 // PowerShell's Get-* verbs only read by convention, so any of them counts.
-const READ_ONLY_COMMAND = /^(?:Get-[A-Za-z]+|gc|cat|type|more|head|tail|gci|ls|dir|gi|Test-Path|Resolve-Path|Select-String|sls|findstr|grep|rg|find|where(?:\.exe)?|which|wc|Measure-Object|pwd|echo|Write-Output|Write-Host|Select-Object|select|Where-Object|\?|Sort-Object|Format-(?:Table|List|Wide)|ft|fl|Out-String|ConvertTo-Json|ConvertFrom-Json|uname|whoami|hostname|printenv|git (?:status|log|diff|show|branch|rev-parse|ls-files)|(?:python3?|py)(?:\.exe)? -m pip (?:show|list|freeze)|pip3? (?:show|list|freeze)|npm (?:ls|list|view)|[\w.-]+ (?:--version|-V)$)(?=\s|$)/i;
+const READ_ONLY_COMMAND = /^(?:Get-[A-Za-z]+|Join-Path|Split-Path|ForEach-Object|foreach|%|Get-Unique|Group-Object|gc|cat|type|more|head|tail|gci|ls|dir|gi|Test-Path|Resolve-Path|Select-String|sls|findstr|grep|rg|find|where(?:\.exe)?|which|wc|Measure-Object|pwd|echo|Write-Output|Write-Host|Select-Object|select|Where-Object|\?|Sort-Object|Format-(?:Table|List|Wide)|ft|fl|Out-String|ConvertTo-Json|ConvertFrom-Json|uname|whoami|hostname|printenv|git (?:status|log|diff|show|branch|rev-parse|ls-files)|(?:python3?|py)(?:\.exe)? -m pip (?:show|list|freeze)|pip3? (?:show|list|freeze)|npm (?:ls|list|view)|[\w.-]+ (?:--version|-V)$)(?=\s|$)/i;
 const COMMAND_SIDE_EFFECT = /[>]|\b(?:Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Move-Item|Copy-Item|Rename-Item|Start-Process|Invoke-WebRequest|Invoke-RestMethod|Invoke-Expression|iex|Stop-Process|rm|del|mv|cp|mkdir|curl|wget)\b/i;
 // Output thrown away (`2>$null`, `> /dev/null`) is not a write.
 const DISCARDED_OUTPUT = /\d?>\s*(?:\$null|\/dev\/null|NUL)\b/gi;
@@ -76,16 +87,71 @@ function readOnlyCommand(command: string): boolean {
   const text = command.replace(DISCARDED_OUTPUT, ' ');
   if (!text.trim() || text.includes('>')) return false;
   return text.split(/\r?\n|;|&&|\|\|?/).every((part) => {
-    const stage = part.trim().replace(/^\$[\w:]+\s*=\s*/, '').trim();
+    // Block braces belong to the stage around them; each statement inside a
+    // `ForEach-Object { ... }` is judged on its own after the split.
+    const stage = part.trim().replace(/^[{}\s]+|[{}\s]+$/g, '')
+      .replace(/^\$[\w:]+\s*=\s*/, '').replace(/^[{}\s]+|[{}\s]+$/g, '').trim();
     // An empty statement, or a stage that only reads a variable back.
     if (!stage || /^\$[\w:.]+$/.test(stage)) return true;
+    // A value being named (`$p = 'C:\notes\a.md'`, `$n = 40`, `$all = @('a', 'b')`).
+    // A garden note read with `$base = ...; Get-Content $base` counted as work,
+    // and the completion check then blocked a 5.6k-character answer to a
+    // question into 25 more minutes of research (2026-12-16).
+    if (LITERAL_VALUE.test(stage)) return true;
+    if (DOTNET_READ.test(stage)) return true;
+    // A loop reads only if its body does: `% { & tool.exe $_ }` runs a program.
+    const loop = /^(?:ForEach-Object|foreach|%)(?=\s|\(|\{|$)/i.test(stage);
+    if (loop) {
+      const body = stage.includes('{') ? stage.slice(stage.indexOf('{') + 1).trim() : '';
+      return !body || readOnlyCommand(body);
+    }
     if (!READ_ONLY_COMMAND.test(stage)) return false;
     // `Get-Command curl.exe` looks a name up; it does not run it.
     return NAME_LOOKUP.test(stage) || !COMMAND_SIDE_EFFECT.test(stage);
   });
 }
 
+/** Whether a terminal command only reads (every statement and pipeline stage). */
+export function readOnlyTerminalCommand(command: string): boolean {
+  return readOnlyCommand(command);
+}
+
+// Recovery only. A lecture search can change directory, build several paths
+// and filter hits in a single call. Treat a miss like any other failed lookup.
+// Check every stage, including the tail beyond the stored 500 characters.
+// This classification never grants permission to execute a command.
+function terminalLookup(command: string): boolean {
+  if (readOnlyCommand(command)) return true;
+  if (command.length > 12_000 || /[`]|\$\(/.test(command)) return false;
+  const plain = command.replace(/'(?:[^'\r\n]|'')*'|"[^"\r\n]*"/g, '""').replace(DISCARDED_OUTPUT, ' ');
+  if (/['&<>]|::|\.\w+\s*\(/.test(plain) ||
+      COMMAND_SIDE_EFFECT.test(plain)) return false;
+  if (!/\b(?:rg|Get-Item|Get-ChildItem|Get-Content|Select-String|Test-Path)\s/i.test(plain)) return false;
+  const stages = plain
+    .replace(/\(Join-Path\s+\$[\w.]+\s+(?:\$\w+|\(""\s*\+\s*\$\w+\))\)/gi, '""')
+    .replace(/\bif\s*\((?:\$\w+|Test-Path\s+[-\w. $]+)\)\s*\{/gi, ';')
+    .replace(/}\s*else\s*\{/gi, ';')
+    .replace(/\bforeach\s*\(\$\w+\s+in\s+\$\w+\)\s*\{/gi, ';')
+    .replace(/(?:%|where(?:-object)?|foreach-object)\s*\{/gi, ';')
+    .replace(/}/g, ';');
+  return stages.split(/[|;\r\n]/).every(part => {
+    const stage = part.trim().replace(/^\$\w+\s*=\s*/, '');
+    if (!stage || LITERAL_VALUE.test(stage)) return true;
+    if (/^(?:cd|Set-Location)\s+(?:-LiteralPath\s+)?(?:""|\$\w+|[\w./\\:-]+)$/i.test(stage)) return true;
+    if (/^\$[\w.]+(?:\s*(?:\+|-(?:notmatch|match|and|or|eq|ne|like))\s*(?:""|\$[\w.]+))*$/i.test(stage)) return true;
+    // Both branches must consist of reads, conversions or diagnostics.
+    // A missing file reported by the script cannot invalidate a later answer.
+    return !/[{}()=]/.test(stage) && /^(?:rg|ls|Get-Item|Get-ChildItem|Get-Content|Select-String|Select(?:-Object)?|Convert(?:To|From)-Json|Format-(?:List|Table)|Write-(?:Warning|Error|Output)|Test-Path|Join-Path)(?:\s|$)/i.test(stage);
+  });
+}
+
 const NAME_LOOKUP = /^(?:Get-Command|gcm|Get-Help|where(?:\.exe)?|which)(?=\s|$)/i;
+
+// A quoted string, a number, a boolean, or a list of those — with or without
+// a leading `@`, and with `$var` / `$(...)` left inside double quotes.
+const LITERAL_VALUE = /^(?:'[^']*'|"[^"]*"|-?\d+(?:\.\d+)?|\$(?:true|false|null)|@?\(\s*(?:(?:'[^']*'|"[^"]*"|-?\d+)\s*,?\s*)*\))$/i;
+// .NET file-system reads and path arithmetic.
+const DOTNET_READ = /^\[(?:System\.)?IO\.(?:File\]::(?:ReadAll(?:Text|Lines|Bytes)|ReadLines|Exists)|Directory\]::(?:Get(?:Files|Directories)|Enumerate(?:Files|Directories)|Exists)|Path\]::\w+)\s*\(/i;
 
 // Tools name their verb (`workspace_list`, `document_skill_read`,
 // `gmail_get_message`), so a read is recognisable without listing every one.
@@ -117,7 +183,7 @@ export function readOnlyTaskTool(tool: RecoveryToolResult): boolean {
     .find(Boolean) ?? '';
   if (name === 'computer_use') return READ_ONLY_COMPUTER_USE.test(operation);
   if (name === 'terminal_execute_command') {
-    return readOnlyCommand(operation);
+    return tool.terminalLookup ?? terminalLookup(operation);
   }
   return false;
 }
@@ -130,6 +196,12 @@ export function taskFailureCanRecover(failure: RecoveryFailure): boolean {
   if (failure.code === 'browser_not_linked' ||
       /Send a message from the Terminal beside the browser page to connect it\./i.test(failure.message ?? '')) return false;
   const text = `${failure.code ?? ""} ${failure.message ?? ""}`;
+  // The next turn inherits this grant and sealed workspace. It cannot
+  // authorize an unavailable connection, grant permission in a different
+  // chat or change the worker's workspace. The agent can still choose an
+  // alternative in the current turn. Some saved tool errors have only the
+  // public message, including on restart.
+  if (/\b(?:mcp_connection_denied|[a-z_]+_workspace_unavailable|that connection name is unavailable|the receiving chat needs user permission|could not prepare this conversation's workspace)\b/i.test(text)) return false;
   return !/(?:cancel(?:led|ed|lation)|abort(?:ed)?|permission[_ -]denied|access[_ -]denied|forbidden|unauthori[sz]ed|approval[_ -](?:denied|required)|requires? (?:user )?approval|quota|usage[_ -]limit|insufficient[_ -](?:quota|credits)|rate[_ -]limit|resource[_ -]exhausted|out of memory|enospc|disk (?:is )?full|authentication|invalid[_ -](?:api[_ -])?key|sign[ -]?in required|budget[_ -](?:limit|exhaust)|HTTP\s*(?:401|403|429)|not consented|do not retry|not authori[sz]ed for this turn|not (?:selected|available|granted) for this turn)/i.test(text);
 }
 

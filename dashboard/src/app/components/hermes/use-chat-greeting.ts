@@ -34,6 +34,8 @@ interface Options {
 
 export interface SuggestionDetail {
   label: string;
+  /** Checked context for a connected suggestion. Never part of the draft. */
+  reason?: string;
   usefulness?: RecommendationUsefulness;
   conversationId?: string;
   lesson?: import("@/lib/personal-context/suggestions").SuggestionLesson;
@@ -209,6 +211,7 @@ export function useChatGreeting({ scope, temporary, garden, browser = false, pag
       suggestionSources: Object.fromEntries(recommendations.map(item => [item.prompt, item.sourceLabel])),
       suggestionDetails: Object.fromEntries(recommendations.map(item => [item.prompt, {
         label: item.sourceLabel, usefulness: item.usefulness, lesson: item.lesson, conversationId: item.conversationId,
+        reason: item.sourceIds?.some(id=>id.startsWith("connected-action:")) ? item.reason : undefined,
       }])),
       suggestionScopeKey,
     };

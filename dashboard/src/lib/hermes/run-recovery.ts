@@ -11,6 +11,7 @@
 // Both paths end with the run in a terminal state, because a run that can end
 // in neither an answer nor a failure is the bug this module exists to remove.
 
+import db from "../db.ts";
 import { failAssistantMessage } from "../conversations/store.ts";
 import { reconcileOrphanedPendingReplies } from "../conversations/orphaned-replies.ts";
 import { startSessionEventPump } from "./event-stream.ts";
@@ -105,6 +106,11 @@ export function resumeAbandonedRuntimeRuns(now = Date.now()): number {
       continue;
     }
     try {
+      // The new pump hears a turn the runtime still runs within seconds (it
+      // re-reports "busy" every ten); this mark lets it give up on a lost one
+      // sooner than on a fresh dispatch (stream-supervisor.ts).
+      db.prepare(`UPDATE hermes_runs SET dispatch_json=json_set(dispatch_json, '$.takenOverAt', ?)
+        WHERE id=? AND status='active' AND json_valid(dispatch_json)`).run(new Date(now).toISOString(), run.id);
       startSessionEventPump(session);
       recordAuditEvent({
         eventType: "run.resumed",

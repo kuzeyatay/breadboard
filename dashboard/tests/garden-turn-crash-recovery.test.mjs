@@ -11,6 +11,7 @@ process.env.BREADBOARD_DATA_DIR = dataRoot;
 
 const { default: db } = await import("../src/lib/db.ts");
 const store = await import("../src/lib/conversations/store.ts");
+const { interruptedReplyContext } = await import("../src/lib/conversations/interrupted-reply.ts");
 const workspaceSource = fs.readFileSync(
   new URL("../src/app/gardens/[clusterSlug]/workspace-client.tsx", import.meta.url),
   "utf8",
@@ -214,6 +215,56 @@ test("Stop seals a Garden turn before runtime dispatch can revive it", () => {
   `).get();
   assert.equal(legacy.runtime_status, "aborted");
   assert.equal(legacy.runtime_error, "cancelled_by_user");
+});
+
+test("a continuation uses only the visible end of the last stopped main answer", () => {
+  const conversation = store.ensureConversationForLegacyChatSession(1, 1);
+  const turn = store.reserveConversationTurn({
+    conversation, clientMessageId: "garden-main-stop", surface: "garden_chat", content: "Explain the crossing",
+  });
+  const userStop = { conversationId: conversation.id, clientMessageId: turn.userMessage.client_message_id };
+  const before = turn.assistantMessage.order_index + 1;
+  const at = (text, index = before) => interruptedReplyContext(text, conversation, index, db);
+  assert.equal(at("continue"), "");
+  store.cancelConversationTurn(userStop);
+  store.completeAssistantMessage({ ...userStop, content: "(stopped)" });
+  assert.match(at("go on"), /from the beginning/);
+  const text = "earlier paragraph " + "x".repeat(9000) + "\nThe crossing is safe when each";
+  store.failAssistantMessage({ ...userStop, content:text, status:"aborted", error:"cancelled_by_user" });
+  const resume = at("ok, please continue!");
+  assert.match(resume, /complete sentence/);
+  assert.match(resume, /The crossing is safe when each/);
+  assert.doesNotMatch(resume, /earlier paragraph/);
+  assert.ok(resume.length < 720);
+  assert.equal(at("continue", before - 1), "");
+  assert.equal(at("What happens if I continue driving?"), "");
+  assert.equal(at("continue with a new essay on another topic"), "");
+  assert.equal(interruptedReplyContext("continue", { ...conversation, buzz_room_id: 8 }, before, db), "");
+  const highlight = store.reserveConversationTurn({
+    conversation, clientMessageId: "another-highlight", surface:"garden_chat", content:"Separate question",
+    metadata:{ textSelection:{ mode:"inline" } },
+  });
+  store.completeAssistantMessage({ conversationId:conversation.id, clientMessageId:highlight.userMessage.client_message_id, content:"A different topic." });
+  assert.equal(at("resume", highlight.assistantMessage.order_index + 1), resume);
+  const finished = store.reserveConversationTurn({
+    conversation, clientMessageId: "unrelated-main-question", surface:"garden_chat", content:"Plan a picnic",
+  });
+  store.completeAssistantMessage({ conversationId:conversation.id, clientMessageId:finished.userMessage.client_message_id, content:"Leave at noon." });
+  assert.equal(at("resume", finished.assistantMessage.order_index + 1), "");
+});
+
+test("continuing never quotes a protected draft or follows an internal handoff", () => {
+  const conversation = store.ensureConversationForLegacyChatSession(1, 1);
+  for (const [i, metadata] of [{}, {personalContextAllowed:false}, {internalAgentContinuation:true}].entries()) {
+    const clientMessageId = "stopped-private-" + i;
+    const turn = store.reserveConversationTurn({conversation, clientMessageId, surface:"garden_chat", content:"Finish this note", metadata});
+    store.failAssistantMessage({conversationId:conversation.id, clientMessageId, status:"aborted", error:"cancelled_by_user",
+      content:(i === 0 ? "password " + "x".repeat(900) : "") + "protected ending"});
+    const context = interruptedReplyContext("keep going", conversation, turn.assistantMessage.order_index + 1, db);
+    if (i === 2) assert.equal(context, "");
+    else assert.match(context, /interrupted answer/);
+    assert.doesNotMatch(context, /protected ending|password/);
+  }
 });
 
 test("Stop converts a recoverable first-turn placeholder into a terminal cancellation", () => {

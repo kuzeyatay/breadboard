@@ -23,7 +23,8 @@ from .model_identity import with_resolved_model_identity
 from .model_registry import list_public_models, uses_codex_instructions
 from .model_telemetry import record_model_attempt
 from .usage_ledger import request_origin, tap_chatgpt_response
-from .providers import dispatch as provider_dispatch
+from .providers import dispatch as provider_dispatch, local_qwen, store
+from .providers.types import ProviderError
 from .providers.registry import NoDefaultModelError, ResolvedModel, model_entries, resolve_model
 from .providers.store import is_default_sentinel
 from .providers.request_fallback import current_attempt, rejected_response, with_default_fallback
@@ -1134,6 +1135,20 @@ def _responses_create(payload: Dict[str, Any]) -> Response:
     for k, v in build_cors_headers().items():
         resp.headers.setdefault(k, v)
     return resp
+
+
+@openai_bp.get("/v1/models/<path:model_id>")
+def local_model_info(model_id: str) -> Response:
+    # Hermes probes this route before sizing its context compressor. The
+    # training window and generic Qwen catalog value both exceed the live slot.
+    if not local_qwen.matches(model_id):
+        return make_response(jsonify(error={"message": "Model metadata unavailable."}), 404)
+    resolved = resolve_model(model_id)
+    try:
+        size = local_qwen.context_length(store.resolve_credentials(resolved.provider))
+    except ProviderError as exc:
+        return make_response(jsonify(error={"message": str(exc)}), 503)
+    return jsonify(id=resolved.public_model, object="model", owned_by="custom", context_length=size)
 
 
 @openai_bp.route("/v1/models", methods=["GET"])

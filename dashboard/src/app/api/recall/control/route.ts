@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { RecallError } from "@/lib/recall/errors.ts";
 import { readRecallBody, recallErrorResponse } from "@/lib/recall/route-helpers.ts";
 import { controlRecall, type RecallControlAction } from "@/lib/recall/service.ts";
-import { scheduleVideoMaintenance } from "@/lib/recall/video-maintenance.ts";
+import { scheduleRecallMaintenance } from "@/lib/recall/video-maintenance.ts";
 import { requireUserId } from "@/lib/server-auth";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +23,7 @@ export async function POST(request: Request) {
       });
     }
     const result = await controlRecall(userId, action as RecallControlAction);
-    if (action === "start") scheduleVideoMaintenance(userId);
+    if (action === "start") scheduleRecallMaintenance(userId);
     return NextResponse.json({ result });
   } catch (error) {
     return recallErrorResponse(error);

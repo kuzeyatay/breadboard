@@ -1,6 +1,6 @@
 import { systemPromptText } from "../../../lib/system-prompts/service.ts";
 import { NextResponse } from "next/server";
-import { createHash } from "node:crypto";
+import { backupBeforeEdit } from "../../../lib/markdown-edit-history.ts";
 import { externalRuntimePath as path } from "@/lib/external-runtime-path";
 import { externalRuntimeFilesystem as fs } from "@/lib/external-runtime-filesystem";
 import { createChatmockClient } from "@/lib/chatmock-client";
@@ -10,6 +10,7 @@ import { refreshClusterIndex, resolveClusterNoteFile } from "@/lib/knowledge";
 import { updateLearnerPageConcepts } from "@/lib/garden-semantics";
 import { publishQuartzAfterMutation } from "@/lib/quartz-publish";
 import { acquireGardenMutationLease } from "@/lib/garden-mutation-lease";
+import { waitForGardenWrite } from "../../../lib/garden-write-wait.ts";
 import { resolveChatmockBaseUrl } from "@/lib/chatmock-server";
 import { withCouncil } from "@/lib/system-prompts/council.ts";
 import { normalizeDocumentPath } from "@/lib/garden-document-path";
@@ -139,19 +140,6 @@ function parseEditResponse(
     // A malformed response or refusal is never replacement document content.
   }
   return null;
-}
-
-function backupBeforeEdit(gardenDir: string, filePath: string, content: string): void {
-  const hash = (value: string) => createHash("sha256").update(value).digest("hex");
-  const relativePath = path.relative(gardenDir, filePath).replace(/\\/g, "/");
-  const directory = path.join(gardenDir, ".breadboard", "markdown-edit-history", hash(relativePath));
-  fs.mkdirSync(directory, { recursive: true });
-  const backup = path.join(directory, `${hash(content)}.md`);
-  if (fs.existsSync(backup)) {
-    if (fs.readFileSync(backup, "utf8") !== content) throw new Error("The note backup could not be verified. The note was not changed.");
-    return;
-  }
-  fs.writeFileSync(backup, content, { encoding: "utf8", flag: "wx" });
 }
 
 function parseChatMessages(value: unknown): ChatMessage[] {
@@ -304,9 +292,10 @@ export async function POST(request: Request) {
     // Stop must prevent a late model response from changing the document.
     request.signal.throwIfAborted();
     const gardenDir = path.join(contentPath, cluster.slug);
-    const lease = acquireGardenMutationLease(gardenDir, "ai-edit-markdown");
+    const lease = await waitForGardenWrite(() => acquireGardenMutationLease(gardenDir, "ai-edit-markdown"), request.signal);
     let nextContent = parsed.content;
     try {
+      request.signal.throwIfAborted();
       if (
         !fs.existsSync(filePath) ||
         fs.readFileSync(filePath, "utf-8") !== currentContent

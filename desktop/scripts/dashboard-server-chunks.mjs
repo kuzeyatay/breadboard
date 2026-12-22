@@ -29,8 +29,16 @@ function checkDirectory(dir) {
   assert(lstatSync(dir).isDirectory() && !relative(dir, realpathSync.native(dir)), "Missing or indirect build directory");
 }
 
-const extension = /\.(?:db|md|pem)/i;
-const generated = /^(?:ssr\/)?(?:\[root-of-the-server\]__|src_[a-zA-Z0-9_]+_)0[a-z0-9.~_-]{6}\._\.js$/;
+// Every dataTraceExcludes pattern in dashboard/next.config.ts that fits inside
+// a seven-character chunk hash. Next matches them anywhere in a name, so
+// "tmp-*" drops "src_lib_0l_tmp-._.js" just as "*.db" drops "...__0p0m.db._.js".
+const extension = /\.(?:db|md|pem|log|txt|key|p12|pfx|lock|mp[34]|mov|mkv|webm|avi|wav|m4a|ogg|flac|env)|tmp-/i;
+// Turbopack names a server chunk "<prefix>_<seven-character hash>[._].js". The
+// prefix comes from the module path and may be a group ("[root-of-the-server]_",
+// "[externals]_crypto"), a path ("src_lib", "node_modules_zod_v4"), a bare
+// directory ("src_02a0.md._.js") or empty ("_05xi4md._.js"). The prefix never
+// contains a dot, so a name like "notes.db._.js" fails.
+const generated = /^(?:ssr\/)?[a-zA-Z0-9@[\]_-]*_[a-z0-9.~_-]{7}(?:\._)?\.js$/;
 
 function validateModule(name, data) {
   assert(generated.test(name) && extension.test(name), "Unexpected missing server module " + name);

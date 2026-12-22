@@ -29,8 +29,14 @@ test("chat sessions are created server-side, not from a timestamp", () => {
     assistant.indexOf("async function persistChatSession"),
   );
   assert.ok(createBlock.length > 0, "createChatSession should still exist");
+  // A knowledge-scoped chat (no Garden) lives only in this browser and its
+  // route never reads a chat session id, so it may key itself locally. Every
+  // Garden chat must still get its id from the server.
+  const knowledgeBranch = createBlock.match(/if \(knowledge\) \{[\s\S]*?\} else \{/)?.[0] ?? "";
+  assert.doesNotMatch(read("dashboard/src/app/api/knowledge-chat/route.ts"), /chatSessionId/);
+  assert.match(assistant, /if \(knowledge\) return true;/, "knowledge chats are not persisted server-side");
   assert.doesNotMatch(
-    createBlock,
+    createBlock.replace(knowledgeBranch, ""),
     /id:\s*Date\.now\(\)/,
     "a timestamp must never be used as an authoritative chat session id",
   );
@@ -74,9 +80,10 @@ test("Garden Chat receives the same durable memory bundle as Terminal", () => {
     "Garden Chat and Terminal must load the same bundle",
   );
   assert.match(adapter, /projectScopeId: "breadboard"/);
-  assert.match(adapter, /composeMemoryContext\(memory\)/);
+  // Garden turns leave the profile to the Garden context and drop history the runtime already holds.
+  assert.match(adapter, /composeMemoryContext\(memory(?:\)|, \{)/);
   assert.ok(
-    adapter.indexOf("composeMemoryContext(memory)") <
+    adapter.indexOf("composeMemoryContext(memory") <
       adapter.indexOf("gardenTurnContext("),
     "shared memory must be composed before the narrower active-Garden context",
   );

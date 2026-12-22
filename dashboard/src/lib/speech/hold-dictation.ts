@@ -2,6 +2,7 @@ import { requestForegroundMicrophone, stopForegroundStream } from './clap/audio-
 import { decodedRecordingAsWav } from './live-dictation';
 import { prepareSpeech, speechErrorMessage } from './prepare-client';
 import { requestTranscript } from './dictation-transcript';
+import { subscriptionSpeech } from './subscription-client';
 import { dictationPreview, parseDictationCommand } from './dictation-command';
 import { DICTATION_MICROPHONE, selectDictationProvider } from './dictation-provider';
 import { openHeldDictationProvider } from './dictation-provider-cache';
@@ -15,7 +16,7 @@ type Session = { id: number; controller: AbortController; stream?: MediaStream; 
   buffered?: BufferedDictationAudio; voice?: LiveVoice; live?: Promise<LiveVoice | null>; liveFailed?: boolean; closing?: Promise<void>; preview?: string; commandText?: string;
   command: Promise<string>; completeCommand: (text: string) => void; finalizing?: Promise<string>; releasePriority?: () => void; commands: boolean };
 type Dependencies = {
-  microphone: () => Promise<MediaStream>;
+  microphone: (signal: AbortSignal) => Promise<MediaStream>;
   stopStream: (stream?: MediaStream) => void;
   recorder: (stream: MediaStream) => MediaRecorder;
   transcribe: (audio: Blob, signal: AbortSignal) => Promise<string>;
@@ -26,17 +27,24 @@ type Dependencies = {
 };
 
 async function transcribe(audio: Blob, signal: AbortSignal): Promise<string> {
-  const wav = await decodedRecordingAsWav(audio);
-  signal.throwIfAborted();
-  if (!wav?.size) throw new Error('No audio was captured. Hold Ctrl + Shift and speak after the voice dots appear.');
-  await prepareSpeech(signal);
-  const text = await requestTranscript(wav, 'dictation.wav', signal, true);
+  let text: string | null;
+  if (await selectDictationProvider(signal)) {
+    // The browser can stream the original recording directly. Decoding a
+    // long hold into several copies of PCM here can exhaust the renderer.
+    text = (await subscriptionSpeech({ file: audio, dictation: true }, signal) as string).trim();
+  } else {
+    const wav = await decodedRecordingAsWav(audio);
+    signal.throwIfAborted();
+    if (!wav?.size) throw new Error('No audio was captured. Hold Ctrl + Shift and speak after the voice dots appear.');
+    await prepareSpeech(signal);
+    text = await requestTranscript(wav, 'dictation.wav', signal, true);
+  }
   if (!text) throw new Error('No words were recognized. Hold Ctrl + Shift to try again.');
   return text;
 }
 
 const defaults: Dependencies = {
-  microphone: () => requestForegroundMicrophone(DICTATION_MICROPHONE),
+  microphone: signal => requestForegroundMicrophone(DICTATION_MICROPHONE, signal),
   stopStream: stopForegroundStream,
   recorder: stream => new MediaRecorder(stream),
   transcribe,
@@ -53,7 +61,7 @@ export class HoldDictationRecorder {
   constructor(private readonly report: (notice: DictationNotice) => void,
     private readonly status: (message: string, recording: boolean) => void,
     private readonly deps: Dependencies = defaults,
-    private readonly onMicrophone: (stream: MediaStream | null) => void = () => {},
+    private readonly onMicrophone: (stream: MediaStream | null, context?: AudioContext) => void = () => {},
     private readonly onStage: (id: number, stage: string) => void = () => {}) {}
 
   async start(id: number, commands = true): Promise<void> {
@@ -67,7 +75,16 @@ export class HoldDictationRecorder {
     try {
       const selected = this.deps.selectProvider?.(session.controller.signal);
       void selected?.catch(() => {});
-      const stream = await this.deps.microphone();
+      const request = this.deps.microphone(session.controller.signal);
+      const microphoneTimeout = setTimeout(() => {
+        this.fail(session, new Error('Microphone timed out. Check microphone access in Windows Settings and try again.'));
+      }, 15_000);
+      const clearDeadline = () => clearTimeout(microphoneTimeout);
+      session.controller.signal.addEventListener('abort', clearDeadline, { once: true });
+      const stream = await request.finally(() => {
+        clearDeadline();
+        session.controller.signal.removeEventListener('abort', clearDeadline);
+      });
       if (this.session !== session || session.released) { this.deps.stopStream(stream); return; }
       this.onStage(id, 'microphone-ready');
       session.stream = stream;
@@ -81,58 +98,90 @@ export class HoldDictationRecorder {
       recorder.onerror = () => this.fail(session, new Error('The microphone stopped recording. Hold Ctrl + Shift to try again.'));
       recorder.onstop = () => { void this.finish(session); };
       recorder.start(250);
+      // The backup already owns the microphone. Never gate the meter on RTC.
+      this.onStage(id, 'capture-started');
+      this.status('Listening — release Ctrl + Shift to insert', true);
       if (selected && this.deps.openProvider && this.deps.buffer) {
         try {
           session.buffered = this.deps.buffer(stream);
-          const buffered = session.buffered;
-          session.live = Promise.all([this.retirement, buffered.ready]).then(() => {
-            session.controller.signal.throwIfAborted();
-            this.onStage(id, 'provider-opening');
-            return this.deps.openProvider!(buffered.stream, selected, session.controller.signal,
-              () => { session.liveFailed = true; }, text => {
-                if (this.session !== session || session.controller.signal.aborted || session.liveFailed || session.commandText) return;
-                // The spoken command is the endpoint. Waiting for turn.done
-                // can stall Enter long after the complete command is visible.
-                if (session.commands && parseDictationCommand(text).submit) {
-                  session.commandText = text;
-                  session.completeCommand(text);
-                  this.onStage(session.id, 'voice-command');
-                  this.report({ type: 'finish', id: session.id });
-                  this.stop(session.id);
-                  session.buffered?.close();
-                  // Do not wait for connection setup, buffered audio, the
-                  // recorder's stop event or remote cleanup to submit text
-                  // that has already arrived on the live transcript channel.
-                  this.complete(session, text);
-                  void this.retire(session).finally(() => this.releasePriority(session));
-                  return;
-                }
-                const preview = dictationPreview(text);
-                if (session.preview === preview || (session.preview === undefined && !preview)) return;
-                if (session.preview === undefined) this.onStage(id, 'first-transcript');
-                session.preview = preview;
-                this.report({ type: 'preview', id: session.id, text: preview });
-              }, () => { if (this.session === session && !session.controller.signal.aborted) { this.onStage(id, 'provider-ready'); buffered.start(); } });
-          }).then(async voice => {
-              if (this.session !== session || session.controller.signal.aborted) { await voice?.close(); return null; }
-              if (!voice) { buffered.close(); this.onStage(id, 'recording-ready'); return null; }
-              session.voice = voice; buffered.start(); return voice;
-            }).catch(error => {
-              buffered.close();
-              // Recording a fallback cannot cure a confirmed capacity denial.
-              // Surface it now instead of inviting speech and failing again.
-              if (error?.status === 429) this.fail(session, error);
-              else if (this.session === session && !session.released) this.onStage(id, 'recording-ready');
-              return null;
-            });
-          await buffered.ready;
-          this.onStage(id, 'capture-ready');
-        } catch { session.buffered?.close(); this.onStage(id, 'recording-ready'); /* The complete recording remains available if Web Audio is unavailable. */ }
-      } else this.onStage(id, 'recording-ready');
-      if (this.session !== session || session.released) return;
-      this.onMicrophone(stream);
-      this.status('Listening — release Ctrl + Shift to insert', true);
+          session.live = this.openLive(session, session.buffered, selected);
+        } catch { /* The complete recording remains available without Web Audio. */ }
+      }
+      // Avoid synchronously opening a second audio device for the level
+      // meter while the worklet is connecting its first microphone frames.
+      this.onMicrophone(stream, session.buffered?.context);
+      if (!session.buffered) this.onStage(id, 'recording-ready');
+      else {
+        await session.buffered.ready?.catch(() => {});
+        if (this.session === session && !session.released) this.onStage(id, 'capture-ready');
+      }
     } catch (error) { this.fail(session, error); }
+  }
+  private async openLive(session: Session, buffered: BufferedDictationAudio, selected: Promise<boolean>) {
+    const { id, controller: { signal } } = session;
+    const keepRecording = () => {
+      buffered.close();
+      if (buffered.context && this.session === session && !session.released && session.stream) {
+        this.onMicrophone(session.stream);
+      }
+    };
+    try {
+      await Promise.all([this.retirement, buffered.ready]);
+      signal.throwIfAborted();
+      this.onStage(id, 'provider-opening');
+      const voice = await this.deps.openProvider!(buffered.stream, selected, signal, () => {
+        if (this.session !== session || session.liveFailed) return;
+        session.liveFailed = true;
+        // A broken transport must never stop the local backup or delay its
+        // transcription until the old connection times out.
+        keepRecording();
+        void this.retire(session);
+        this.onStage(id, 'provider-disconnected');
+      }, (text, final) => this.recognized(session, text, final), () => {
+        if (this.session !== session || signal.aborted || session.liveFailed) return;
+        this.onStage(id, 'provider-ready');
+        buffered.start();
+      });
+      if (this.session !== session || signal.aborted) { await voice?.close(); return null; }
+      if (voice) {
+        session.voice = voice;
+        buffered.start();
+        return voice;
+      }
+    } catch (error) {
+      // Replaying the same audio cannot repair a rejected login. Surface
+      // that error immediately, without a second sign-in or voice request.
+      if (error instanceof Error && 'status' in error && (error.status === 401 || error.status === 403)) {
+        this.fail(session, error);
+        return null;
+      }
+      // A busy provider can free a slot while the user is speaking.
+    }
+    keepRecording();
+    if (this.session === session && !session.released) this.onStage(id, 'recording-ready');
+    return null;
+  }
+  private recognized(session: Session, text: string, final?: boolean) {
+    if (this.session !== session || session.controller.signal.aborted || session.liveFailed || session.commandText) return;
+    // A provisional “…send message” can grow into “…send message details
+    // tomorrow”. Never press Enter on that partial.
+    if (session.commands && final && parseDictationCommand(text).submit) {
+      session.commandText = text;
+      session.completeCommand(text);
+      this.onStage(session.id, 'voice-command');
+      this.report({ type: 'finish', id: session.id });
+      this.stop(session.id);
+      session.buffered?.close();
+      // A confirmed command can finish before the recorder's stop event.
+      this.complete(session, text);
+      void this.retire(session).finally(() => this.releasePriority(session));
+      return;
+    }
+    const preview = dictationPreview(text);
+    if (session.preview === preview || (session.preview === undefined && !preview)) return;
+    if (session.preview === undefined) this.onStage(session.id, 'first-transcript');
+    session.preview = preview;
+    this.report({ type: 'preview', id: session.id, text: preview });
   }
   disableCommands(id: number) { if (this.session?.id === id) this.session.commands = false; }
   stop(id: number) {
@@ -145,7 +194,7 @@ export class HoldDictationRecorder {
       return;
     }
     this.status('Transcribing.', false);
-    session.buffered?.stopCapture();
+    if (!session.liveFailed) session.buffered?.stopCapture();
     session.recorder.stop();
     this.deps.stopStream(session.stream);
     this.onMicrophone(null);
@@ -197,10 +246,10 @@ export class HoldDictationRecorder {
       if (this.session !== session || session.controller.signal.aborted) return;
       if (!session.commandText && voice && !session.liveFailed && voice.isHealthy()) {
         try {
-          await session.buffered?.finish();
+          const lastAudioAt = await session.buffered?.finish();
           session.controller.signal.throwIfAborted();
           this.onStage(session.id, 'audio-drained');
-          session.finalizing = voice.finishTranscript({ settleFinal: true });
+          session.finalizing = voice.finishTranscript({ settleFinal: true, lastAudioAt });
           // A completed voice command is already an explicit endpoint. It can
           // arrive after key-up while finalization waits for media/relay state.
           // Submit it now; retire() owns the remaining provider cleanup.

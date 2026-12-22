@@ -26,26 +26,32 @@ test("the chat review endpoint scopes edits and Undo to the owner and can retry 
   const db = new Database(":memory:");
   db.exec(`CREATE TABLE conversations(id INTEGER PRIMARY KEY, public_id TEXT, user_id INTEGER, surface TEXT);
     CREATE TABLE chat_sessions(id INTEGER PRIMARY KEY, user_id INTEGER, conversation_id INTEGER);
-    CREATE TABLE conversation_messages(id INTEGER PRIMARY KEY, conversation_id INTEGER, client_message_id TEXT, role TEXT);
+    CREATE TABLE conversation_messages(id INTEGER PRIMARY KEY, conversation_id INTEGER, client_message_id TEXT, role TEXT, status TEXT, metadata TEXT);
+    CREATE VIEW conversation_message_reads AS SELECT * FROM conversation_messages;
     CREATE TABLE hermes_runtime_sessions(id INTEGER, conversation_id INTEGER, user_id INTEGER, workspace_key TEXT, active_directory TEXT);
     INSERT INTO conversations VALUES(1,'conv_one',7,'garden_chat'),(2,'conv_two',9,'garden_chat'),(3,'conv_three',7,'garden_chat');
     INSERT INTO chat_sessions VALUES(42,7,1),(43,9,2);
     INSERT INTO hermes_runtime_sessions VALUES(10,1,7,'first',NULL);
-    INSERT INTO conversation_messages VALUES(1,1,'turn','assistant'),(2,2,'turn','assistant');`);
+    INSERT INTO conversation_messages VALUES(1,1,'turn-test','assistant','pending',NULL),(2,2,'turn-test','assistant','pending',NULL);`);
   ensureChatEditsSchema(db);
-  recordChatFileChange(db, 1, "turn", {path:"main.py",fileKey:main,before:null,after:"print(7)"});
-  recordChatFileChange(db, 2, "turn", {path:"secret.py",before:null,after:"print(9)"});
-  recordChatFileChange(db, 1, "turn", {path:"existing.ts",fileKey:existing,before:"original\n",after:"agent edit\n"});
-  recordChatFileChange(db, 1, "turn", {path:"deleted.py",fileKey:deleted,before:"print(12)\n",after:null});
+  recordChatFileChange(db, 1, "turn-test", {path:"main.py",fileKey:main,before:null,after:"print(7)"});
+  recordChatFileChange(db, 2, "turn-test", {path:"secret.py",before:null,after:"print(9)"});
+  recordChatFileChange(db, 1, "turn-test", {path:"existing.ts",fileKey:existing,before:"original\n",after:"agent edit\n"});
+  recordChatFileChange(db, 1, "turn-test", {path:"deleted.py",fileKey:deleted,before:"print(12)\n",after:null});
   const outside = path.join(root, "outside.py");
   fs.writeFileSync(outside,"print(100)");
-  recordChatFileChange(db, 1, "turn", {path:"outside.py",fileKey:outside,before:null,after:"print(100)"});
+  recordChatFileChange(db, 1, "turn-test", {path:"outside.py",fileKey:outside,before:null,after:"print(100)"});
+  const liveRunSummary = { filesChanged: 2, additions: 12, deletions: 1 };
   globalThis.chatReviewRouteDb = db;
   globalThis.chatReviewUser = 7;
   const stub = source => ({url:"data:text/javascript," + encodeURIComponent(source), shortCircuit:true});
   const hook = registerHooks({resolve(specifier, context, next) {
     if (specifier === "next/server") return stub("export const NextResponse=Response");
     if (specifier.endsWith("/db.ts")) return stub("export default globalThis.chatReviewRouteDb");
+    if (specifier.endsWith("/runtime-v2/outer-agent-run.ts")) return stub(`export async function readOuterAgentRunView(kind,user,run){
+      if (kind !== "codex" || user !== 7) throw new Error("unexpected run scope");
+      return { terminal: run === "job_finished", events: [{payload:{liveCodeChanges:${JSON.stringify(liveRunSummary)}}}] };
+    }`);
     if (specifier.endsWith("/server-auth.ts")) return stub(`export class RouteError extends Error {
       constructor(status,msg){super(msg);this.status=status;} }
       export async function requireUserId(){if(!globalThis.chatReviewUser)throw new RouteError(401,'Unauthorized');return globalThis.chatReviewUser;}`);
@@ -67,6 +73,20 @@ test("the chat review endpoint scopes edits and Undo to the owner and can retry 
   ]);
   assert.ok(files.every(file => !("fileKey" in file)));
   assert.deepEqual(await (await get("chatSessionId=42")).json(),{files});
+  assert.deepEqual(await (await get("chatSessionId=42&live=turn-test")).json(), {
+    summary: { filesChanged: 4, additions: 3, deletions: 2 },
+  });
+  assert.deepEqual(await (await get("conversationId=conv_three&live=turn-test")).json(), { summary: null });
+  assert.equal((await get("conversationId=conv_two&live=turn-test")).status, 404);
+  db.prepare("UPDATE conversation_messages SET status='complete' WHERE id=1").run();
+  assert.deepEqual(await (await get("chatSessionId=42&live=turn-test")).json(), { summary: null });
+  for (const [runId, summary] of [["job_working", liveRunSummary], ["job_finished", null]]) {
+    const metadata = { externalAgentOutcome: "running", externalAgentRun: {
+      kind: "codex", runId, task: "Edit code", gardenSlug: "garden", repository: "repo",
+    } };
+    db.prepare("UPDATE conversation_messages SET metadata=? WHERE id=1").run(JSON.stringify(metadata));
+    assert.deepEqual(await (await get("chatSessionId=42&live=turn-test")).json(), { summary });
+  }
   assert.match((await (await get("chatSessionId=42&edit="+files[0].id)).json()).patch,/\+print\(7\)/);
   for (const q of ["conversationId=conv_two","chatSessionId=43","conversationId=conv_three&edit="+files[0].id,"conversationId=conv_one&edit=2"]) {
     assert.equal((await get(q)).status,404,q);

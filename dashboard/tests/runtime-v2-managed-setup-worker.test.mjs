@@ -89,6 +89,43 @@ function fakeChild(output, after, code = 0) {
   return child;
 }
 
+test("Swarmholler stages both indexes on the bulk drive, reuses them and cleans up interrupted builds", async t => {
+  const { dataRoot } = jobFixture();
+  t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
+  const bulk = path.join(dataRoot, "large");
+  fs.mkdirSync(bulk);
+  fs.writeFileSync(path.join(dataRoot, process.platform === "win32" ? "uv.exe" : "uv"), "");
+  const env = { PATH: dataRoot, BREADBOARD_BULK_DATA_DIR: bulk };
+  const relative = "runtime-v2/toolchains/swarmholler";
+  const target = path.join(bulk, relative);
+  const request = { protocolVersion: 1, operation: "swarmholler", action: "install" };
+  let launches = 0;
+  let bytes = 1024;
+  t.mock.method(fs, "statfsSync", () => ({ bavail: bytes, bsize: 1 }));
+  const run = () => executeManagedSetup(request, {
+    dataRoot, appRoot: repositoryRoot, env, signal: new AbortController().signal,
+    spawnImpl: (_command, args, { cwd }) => {
+      launches++;
+      assert.equal(path.dirname(cwd), path.dirname(target));
+      assert.equal(path.basename(args.at(-2)), "swarmholler-setup.py");
+      assert.equal(args.at(-1), cwd);
+      fs.writeFileSync(path.join(cwd, "swarmholler.db"), "base");
+      if (launches === 1) return fakeChild("", undefined, 1);
+      fs.writeFileSync(path.join(cwd, "zlib3.db"), "second");
+      return fakeChild("");
+    },
+  });
+  await assert.rejects(run(), { code: "setup_disk_space" });
+  assert.equal(launches, 0);
+  bytes = 7 * 1024 ** 3;
+  assert.equal((await run()).ok, false);
+  assert.deepEqual(fs.readdirSync(path.dirname(target)).filter(name => name.includes("swarmholler")), []);
+  assert.equal((await run()).ok, true);
+  assert.equal(managedPayloadRoot(dataRoot, relative, env), target);
+  assert.equal((await run()).ok, true);
+  assert.equal(launches, 2);
+});
+
 test("a managed setup command retains its exit status when stderr closes and rejects incomplete machine output", async () => {
   for (const stream of ["stderr", "stdout"]) {
     const child = new EventEmitter();
@@ -204,6 +241,7 @@ test("the operation registry is closed and rejects extra request fields", () => 
     "shorts",
     "stock-analyst",
     "subsai",
+    "swarmholler",
     "tradingagents",
     "vibe-trading",
     "vlm-ocr",

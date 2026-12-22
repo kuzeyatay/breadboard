@@ -1,0 +1,38 @@
+{
+  "upstream": "https://github.com/emberian/swarmholler/tree/205003ec30193e60ac42f58df2d3f93ee6d410c0",
+  "zlib2": {
+    "dataset": "annas-archive-index",
+    "revision": "fee9c9df9b41f0a2f3730a6863f3ce3ffd24bc46",
+    "files": {
+      "data/train-00000-of-00018-0de08d15f83d5a95.parquet": "b3005a74ca30e2ca6dc5a8ddc8a275db340f3877271672ae752555b9d8f08f15",
+      "data/train-00001-of-00018-c5b87dfcfaaca263.parquet": "086083645d2dee61e9ca8e069de6f5dfa854a96b63417a60e72a0f5d8e339907",
+      "data/train-00002-of-00018-b0dd6be7e63187a1.parquet": "4d8dc8fdd98d0b065eed786c2756873b652a8383a62fbb76805f113276ecc7a0",
+      "data/train-00003-of-00018-0bbb9ba4be152d8b.parquet": "f731700cb6681f16b5d7011d33b6cfe29352daf6ac15f38c54662db0f9586f37",
+      "data/train-00004-of-00018-ea10c700bc0c6835.parquet": "dc27ecd99d3245632291262d7957e579cff2a2929b8324891b3c5d2674b207d8",
+      "data/train-00005-of-00018-fa58b4f7bc3ec283.parquet": "e44756886570f26764a317b66345cb85166a872022d87ba1aafe89750dc1d350",
+      "data/train-00006-of-00018-ed59a37788bfedc5.parquet": "47505e79575f144f45eefeae30e882fcd08e0d58841aadf397911072c6cf8971",
+      "data/train-00007-of-00018-e36786f5069ebd1d.parquet": "7f811cfd2ae5a2d03ada29221430af4875b1602c38bae298bbde1d0885e85370",
+      "data/train-00008-of-00018-91a3071dc8471e38.parquet": "2ae0a906abe3ec0538f70f7948556800ecb264160b9bfe338c592a3cd36a96e2",
+      "data/train-00009-of-00018-0b5b1757686f33bd.parquet": "1ee01c5c8864d43a1393eca3adc49fc16639b1ccadf88366c0cec1d035d2ac40",
+      "data/train-00010-of-00018-23cd38004aa9fe5e.parquet": "500159efccc2fe74ec365f244843c92d2eb9d81b68dc7dacab7c390e4363f2cf",
+      "data/train-00011-of-00018-f0423707a2f379dd.parquet": "b1046096da29e2aff76a45951bbc96bfeff2f1029aa425823e99e7f4a583927a",
+      "data/train-00012-of-00018-3541a214f73c36cf.parquet": "60b3d2c0ee333db27437ab87d8c8b6cb1b9a5dcd378e0d30d2cf546fe6084667",
+      "data/train-00013-of-00018-94ea5b888df94a3e.parquet": "e851a1ef375b8a71fd39563cd733b3fc619a3ddaf5e9589abe7a9e4cc3e3e24f",
+      "data/train-00014-of-00018-ff19e1d3c674dce3.parquet": "5242e4917d79406d4a57dacb93874b8931051fe114901f55aee61cc67ca02c7f",
+      "data/train-00015-of-00018-dd633849fdd8070c.parquet": "048cdf4b90fcad0142968b56defe7ed43a26b27d2f828882173109da14912938",
+      "data/train-00016-of-00018-cb1438e48baf670a.parquet": "90d4903cb35e4f9fd5ddb9542ed57d046c8c4e18df5e76af09c200862921fe83",
+      "data/train-00017-of-00018-b2b51d65a0cfde19.parquet": "858089c6992df6962bfb05cef701558ba6fe4360dea77c0b63953ea7a7a79c5e"
+    }
+  },
+  "zlib3": {
+    "dataset": "annas-zlib3-index",
+    "revision": "5ce4ab3cf5a57eb48b954f9e8c408ab8e4c764ba",
+    "files": {
+      "data/train-00000-of-00005-421d14d609b06e30.parquet": "c06f449014008b8a340e2867d410cca603600bed7b0789faf086e4d5f91ec062",
+      "data/train-00001-of-00005-33b56dc710868fcc.parquet": "0a10340de0523a670668108181b37c1bbd6fdfe3d6b72e0ca778b30f0cdb885a",
+      "data/train-00002-of-00005-8801c913706c9de7.parquet": "03f8fb4e2130d081025c1b0678a43e16fd496f590f336481694ccfe3ccd16e1b",
+      "data/train-00003-of-00005-11a7abbf65bdb652.parquet": "6eddb91d0a0133654434d69824e74344dabdba8de43cdc459744e1612a8e8735",
+      "data/train-00004-of-00005-9f57636ca249d4d4.parquet": "d4ee2a61f1d75b2ebd758638f6162089b4cabf8d258be21b92df22fd3345ef7e"
+    }
+  }
+}

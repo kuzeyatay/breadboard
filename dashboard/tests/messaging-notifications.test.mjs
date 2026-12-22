@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import Database from "better-sqlite3";
-import { listPendingChatNotifications } from "../src/lib/chat-notifications/store.ts";
+import { dismissChatNotifications, listPendingChatNotifications } from "../src/lib/chat-notifications/store.ts";
+import { recordApprovalNotification, resolveApprovalNotification } from "../src/lib/chat-notifications/approvals.ts";
 import { MessagingNotificationStore, formatMessagingNotification } from "../src/lib/messaging-notifications/store.ts";
 import { isAttending, recordAttendance } from "../src/lib/messaging-notifications/presence.ts";
 import { TelegramStore } from "../src/lib/telegram/store.ts";
@@ -66,7 +67,7 @@ test("recent attendance expires, never comes from polling, and is scoped to the 
   assert.equal(isAttending(db, 1, now - 60_000), false);
 });
 
-test("active owners keep the desktop inbox without duplicate failure, scheduled or finished chat texts", async t => {
+test("viewed failures, scheduled results and ordinary replies are never copied to the phone", async t => {
   const { db, store, answer, enable } = fixture(t);
   enable();
   enable("whatsapp", "31612345678@s.whatsapp.net");
@@ -80,6 +81,7 @@ test("active owners keep the desktop inbox without duplicate failure, scheduled 
     assert.equal(store.settings(1,channel).lastSentAt,null);
   }
   assert.equal(listPendingChatNotifications(db,1).length,3);
+  dismissChatNotifications(db, 1, [1, 2, 3]);
   recordAttendance(db, 1, Date.now() - 20_000);
   answer(4, {text: "Finished while away"});
   answer(5, {clientId: "schedule-7-12346",text:"Scheduled while away"});
@@ -90,13 +92,14 @@ test("active owners keep the desktop inbox without duplicate failure, scheduled 
   }
 });
 
-test("returning during composition cancels the phone copy and never replays it", async t => {
+test("reading the answer during composition cancels the phone copy and never replays it", async t => {
   const { db, store, answer, enable } = fixture(t);
   enable();
   answer(1);
   let composed = 0;
   await store.deliver(1,"telegram",async (_,__,___,stillNeeded) => {
     composed++;
+    dismissChatNotifications(db, 1, [1]);
     recordAttendance(db,1);
     if (!stillNeeded()) return "skipped";
     assert.fail("owner returned");
@@ -105,6 +108,74 @@ test("returning during composition cancels the phone copy and never replays it",
   assert.equal(store.settings(1,"telegram").lastSentAt,null);
   recordAttendance(db,1,Date.now()-20_000);
   await store.deliver(1,"telegram",async () => assert.fail("replay"));
+});
+
+test("a task ending inside the desktop idle grace reaches an absent owner once, without an older backlog", async t => {
+  const { db, store, answer, enable } = fixture(t);
+  enable();
+  const now = Date.now();
+  db.prepare("UPDATE messaging_notification_settings SET enabled_at=?").run(now - 600_000);
+  recordAttendance(db, 1, now);
+  answer(1, {time:new Date(now - 300_000).toISOString(),text:"Already active for five minutes"});
+  answer(2, {time:new Date(now - 70_000).toISOString(),text:"A new result"});
+  answer(3, {time:new Date(now - 20_000).toISOString(),text:"A new failure",status:"failed"});
+  await store.deliver(1,"telegram",async () => assert.fail("still active"));
+  recordAttendance(db,1,now - 20_000);
+  const sent = [];
+  for (let i=0; i<2; i++) await new MessagingNotificationStore(db).deliver(1,"telegram",async (_,__,notice) => sent.push(notice.response));
+  assert.deepEqual(sent, ["A new result", "A new failure"]);
+});
+
+test("a permission card waits for inactivity and is rechecked while composing, without sending the command", async t => {
+  const { db, store, enable } = fixture(t);
+  enable();
+  const now = new Date().toISOString();
+  db.exec('INSERT INTO hermes_runtime_sessions VALUES(1,1,1)');
+  db.prepare("INSERT INTO hermes_runs VALUES(1,1,'active','{}',?,?)").run(now,now);
+  const ask = requestId => recordApprovalNotification(db,{ runtimeSessionId:1, runId:"1", requestId,
+    description:"Publish the preview", command:"private-command", allowSession:false });
+  ask("review");
+  recordAttendance(db,1);
+  await store.deliver(1,"telegram",async () => assert.fail("still active"));
+  recordAttendance(db,1,Date.now()-20_000);
+  let composed=0;
+  await store.deliver(1,"telegram",async (_,text,notice,stillNeeded) => {
+    composed++;
+    assert.equal(notice.kind,"chat_approval");
+    assert.doesNotMatch(text+JSON.stringify(notice),/private-command/);
+    resolveApprovalNotification(db,1,"review");
+    assert.equal(stillNeeded(),false);
+    return "skipped";
+  });
+  assert.equal(composed,1);
+  ask("again");
+  const alerts=[];
+  for(let i=0;i<2;i++) await store.deliver(1,"telegram", async (_,__,notice) => alerts.push(notice.approval.requestId));
+  assert.deepEqual(alerts, ["again"]);
+});
+
+test("a resolved question or a preference change cancels a composed message before transport", async t => {
+  const { db, store, enable, answer } = fixture(t);
+  enable();
+  const now = new Date().toISOString();
+  db.exec('INSERT INTO hermes_runtime_sessions VALUES(1,1,1)');
+  db.prepare("INSERT INTO hermes_runs VALUES(1,1,'active','{}',?,?)").run(now,now);
+  recordQuestionNotification(db, {runtimeSessionId:1,runId:"1",requestId:"q",question:"Which class?",choices:[]});
+  let checked=0;
+  await store.deliver(1,"telegram",async (_,__,___,stillNeeded) => {
+    resolveQuestionNotification(db,1,"q");
+    assert.equal(stillNeeded(),false);
+    checked++;
+    return "skipped";
+  });
+  answer(1);
+  await store.deliver(1,"telegram",async (_,__,___,stillNeeded) => {
+    store.update(1,"telegram",{enabled:false});
+    assert.equal(stillNeeded(),false);
+    checked++;
+    return "skipped";
+  });
+  assert.equal(checked,2);
 });
 
 test("channels default off and expose only private, account-owned recipients", t => {
@@ -188,6 +259,22 @@ test("each enabled channel sends new notifications once without replaying histor
   assert.equal(sent[0].recipient, "123");
   assert.equal(sent[1].recipient, "31612345678@s.whatsapp.net");
   assert.match(sent[0].text, /Response ready\n\nResearch\n\nThe answer is ready/);
+});
+
+test("the phone drains every finished reply once even when the desktop only shows the most recent 24", async t => {
+  const { db, store, answer, enable } = fixture(t);
+  enable();
+  for (let id = 1; id <= 29; id++) answer(id);
+  db.exec("UPDATE conversations SET origin_label = 'Primary' WHERE id = 1");
+  db.exec("INSERT INTO conversations (id, public_id, user_id, title, surface) VALUES (3, 'conv_three', 1, 'Desk', 'dashboard_terminal')");
+  db.exec("UPDATE conversation_messages SET conversation_id=3");
+  // The primary transcript has its own delivery path. Those copies and a
+  // busy desktop shouldn't crowd the other chat's results out of the queue.
+  for (let id = 30; id < 60; id++) answer(id);
+  const sent = [];
+  for (let i=0; i<10; i++) await store.deliver(1,"telegram", async (_,__,notice) => sent.push(notice.id));
+  assert.deepEqual(sent,Array.from({ length: 29 }, (_,i) => "msg_" + (i+1)));
+  assert.equal(listPendingChatNotifications(db,1).length,24);
 });
 
 test("muting Telegram chat completions keeps scheduled results, failures, questions and Learn updates", async t => {

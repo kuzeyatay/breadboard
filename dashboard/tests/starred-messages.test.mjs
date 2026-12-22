@@ -45,7 +45,7 @@ test("stars resolve live and restored identities to one durable message", (t) =>
   assert.equal(star.messageId, "msg_1");
   assert.ok(matchesStarredMessage(star, "conv_one", "client-turn-one"));
   assert.ok(matchesStarredMessage(star, "conv_one", "msg_1"));
-  assert.equal(starredMessageHref(star), "/dashboard?terminalChat=conv_one&message=msg_1");
+  assert.equal(starredMessageHref(star), "/terminal?terminalChat=conv_one&message=msg_1");
   db.prepare("UPDATE conversation_messages SET content = 'Edited answer' WHERE id = 1").run();
   db.prepare("UPDATE conversations SET title = 'Renamed chat' WHERE id = 1").run();
   assert.equal(listStarredMessages(db, 1)[0].preview, "Edited answer");
@@ -73,7 +73,7 @@ test("side-chat stars stay temporary, retain the chat, and reopen in the correct
   assert.equal(db.prepare("SELECT temporary FROM conversations WHERE id = 4").get().temporary, 1);
   let star = listStarredMessages(db, 1)[0];
   assert.equal(star.sideChat, true);
-  assert.equal(starredMessageHref(star), "/dashboard?sideChat=conv_temp&message=msg_5");
+  assert.equal(starredMessageHref(star), "/terminal?sideChat=conv_temp&message=msg_5");
   assert.equal(getStarredMessageContent(db, 1, "msg_5").content, "Temporary response");
   assert.throws(() => setMessageStar(db, 2, { conversationId: "conv_temp", messageId: "msg_5", starred: true }), /no longer available/);
   db.exec("UPDATE conversations SET surface = 'garden_chat', default_garden_id = 1 WHERE id = 4");
@@ -126,14 +126,14 @@ test("Quartz and PDF answers belong to Garden stars and reopen through the messa
   assert.equal(star.gardenSlug, "my-garden");
   assert.equal(star.workspaceChat, false);
   assert.ok(matchesStarredMessage(star, "42", "client-turn-garden"));
-  assert.equal(starredMessageHref(star), "/dashboard?terminalChat=conv_garden&message=msg_4");
+  assert.equal(starredMessageHref(star), "/terminal?terminalChat=conv_garden&message=msg_4");
   db.exec("UPDATE conversations SET origin_label = 'PDF Assistant' WHERE id = 1");
   setMessageStar(db, 1, { conversationId: "conv_one", messageId: "client-turn-one", starred: true, pdfGardenId: () => 1 });
   // Retrying a star from the message hub must preserve its source Garden.
   setMessageStar(db, 1, { conversationId: "conv_one", messageId: "msg_1", starred: true });
   star = listStarredMessages(db, 1).find(message => message.messageId === "msg_1");
   assert.equal(star.gardenSlug, "my-garden");
-  assert.equal(starredMessageHref(star), "/dashboard?terminalChat=conv_one&message=msg_1");
+  assert.equal(starredMessageHref(star), "/terminal?terminalChat=conv_one&message=msg_1");
   assert.equal(getStarredMessageContent(db, 1, "msg_1").content, "Full response");
   assert.equal(db.prepare("SELECT default_garden_id FROM conversations WHERE id = 1").get().default_garden_id, null);
   setMessageStar(db, 1, { conversationId: "conv_one", messageId: "msg_1", starred: false, pdfGardenId: () => { throw Error("Unstar needs no source access"); } });

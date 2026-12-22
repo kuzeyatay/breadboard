@@ -27,6 +27,13 @@ export const CHAT_MODEL_SENTINEL = 'chat';
  */
 export const CHATMOCK_PROVIDER = 'chatmock';
 
+// A chat-only provider implemented by the dashboard. Never advertise it as a
+// raw completion model to background jobs, embeddings or Hermes.
+export const DECISIONS_PROVIDER = 'decisions';
+export const DECISIONS_MODEL = 'decisions/decisions-v1';
+export const DECISIONS_LABEL = 'Decisions v1';
+export const DECISIONS_PROVIDER_LABEL = 'Decisions API';
+
 /** Models shown when ChatMock's model endpoint is unavailable or incomplete. */
 export const DEFAULT_ASSISTANT_MODELS: readonly string[] = [
   'gpt-6.3-astra',
@@ -124,6 +131,7 @@ function titleCase(value: string): string {
 export function assistantModelVendor(
   modelId: string,
 ): { id: string; label: string } {
+  if (modelId === DECISIONS_MODEL) return { id: DECISIONS_PROVIDER, label: DECISIONS_PROVIDER_LABEL };
   const slash = modelId.indexOf('/');
   const provider = slash < 0 ? '' : modelId.slice(0, slash).toLowerCase();
   const rest = slash < 0 ? modelId : modelId.slice(slash + 1);
@@ -229,9 +237,10 @@ export function groupAssistantModels(
     }
     group.models.push(modelId);
   }
-  // Free models head the menu; the rest keep first-appearance order.
+  // The decision provider heads the chat picker, followed by free models.
   groups.sort(
     (a, b) =>
+      Number(b.vendorId === DECISIONS_PROVIDER) - Number(a.vendorId === DECISIONS_PROVIDER) ||
       Number(b.vendorId === 'freellmapi') - Number(a.vendorId === 'freellmapi'),
   );
   return groups;
@@ -299,6 +308,7 @@ function formatChatgptWebModelName(slug: string): string {
 }
 
 export function formatAssistantModelName(modelId: string): string {
+  if (modelId === DECISIONS_MODEL || modelId === 'decisions-v1') return DECISIONS_LABEL;
   if (modelId === NO_MODEL_SENTINEL) return 'No default model';
   // The chatgpt.com tab: the site's own slug, marked so it never reads as the
   // OAuth route's model of the same name.

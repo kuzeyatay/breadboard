@@ -19,11 +19,10 @@ const c = JSON.stringify(SPACES_PAGE_CONNECTION);
 
 export function spacesPageContext(userId: number): string {
   const open = openSpacesPage(userId);
+  if (!open) return "# spaces_page\nNo Spaces page is open (spaces_page_closed). For Spaces page or whiteboard edits, ask the user to open a .affine file or choose Page or Whiteboard in Spaces first.";
   return [
     `# spaces_page`,
     `Spaces pages and whiteboards are AFFiNE documents (.affine Garden files). Bread edits the one open in Spaces through mcp_call connection=${c}: page_read {} returns its title, mode and Markdown; page_append {markdown} adds Markdown blocks (headings, lists, tables, code, quotes, links) at the end; page_replace {markdown} replaces the whole body and keeps the title; page_set_title {title}; page_set_mode {mode:"page"|"edgeless"} switches between the document and the whiteboard. Every change is saved as a new Garden version and its Quartz note updates. Read before rewriting, and prefer page_append for additions.`,
-    open
-      ? `The user has the Spaces page ${JSON.stringify(open.title)} open right now (${open.mode === "edgeless" ? "whiteboard" : "page"} view): "this page/whiteboard/doc" means it.`
-      : `No Spaces page is open right now, so these tools fail with spaces_page_closed. To make a new page, ask the user to open Spaces and choose Page or Whiteboard (or open an existing .affine file), then continue.`,
+    `The user has the Spaces page ${JSON.stringify(open.title)} open right now (${open.mode === "edgeless" ? "whiteboard" : "page"} view): "this page/whiteboard/doc" means it.`,
   ].join("\n");
 }

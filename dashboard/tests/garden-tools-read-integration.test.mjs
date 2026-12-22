@@ -67,8 +67,11 @@ test("authorized Garden tools search, read returned paths, and paginate without 
   assert.match(read.data.content, /Attendance is compulsory/);
   assert.doesNotMatch(read.data.content, /ignored metadata/);
   assert.equal(read.data.nextOffset, null);
+  assert.equal(read.data.gardenId, 'course');
+  assert.equal(read.data.next, undefined);
   const missing = await executeGardenTool({ rawToken, tool: "garden_get_page", args: { slug: "guide-old" } });
   assert.equal(missing.ok, false);
+  assert.equal(missing.data.gardenId, 'course');
   assert.equal(missing.data.availableMatches[0].relPath, "sources/guide.md");
   const list = await executeGardenTool({ rawToken, tool: "garden_list_files", args: {} });
   assert.equal(list.ok, true);
@@ -87,6 +90,67 @@ test("authorized Garden tools search, read returned paths, and paginate without 
     mathOffset = chunk.data.nextOffset;
   } while (mathOffset !== null);
   assert.equal(reconstructed,mathBody);
+  fs.mkdirSync(path.join(garden, 'Lectures/1. phases'), { recursive:true });
+  fs.writeFileSync(path.join(garden, 'Lectures/1. phases/sign.md'), mathBody);
+  const start = await executeGardenTool({ rawToken, tool:'garden_get_page',args:{slug:'1.%20phases%2Fsign',limit:12000} });
+  assert.equal(start.ok,true,start.error);
+  const linked = await executeGardenTool({ rawToken,tool:'garden_get_page',args:{slug:start.data.href,limit:12000} });
+  assert.deepEqual(linked.data,start.data);
+  // A broken link must not become a local file called garden/course.md.
+  fs.mkdirSync(path.join(garden, 'garden'), { recursive:true });
+  fs.writeFileSync(path.join(garden, 'garden/course.md'), 'Different page');
+  for (const args of [
+    {slug:'/garden/course?note='},
+    {slug:'/garden/course?note=%ZZ'},
+    {slug:'/garden/course?note=guide'}, // only sources/guide.md exists
+    {slug:'/garden/course?note=sources%252Fguide'}, // no second decoding
+    {slug:start.data.href.replace('/course?', '/private?')},
+    {slug:start.data.href.replace('/course?', '/private?'), gardenId:'course'},
+    {slug:start.data.href,gardenId:'private'},
+    {slug:'/garden/course?note=..%2Fprivate%2Ffile'},
+  ]) {
+    const deniedLink = await executeGardenTool({rawToken,tool:'garden_get_page',args});
+    assert.equal(deniedLink.ok,false);
+    assert.equal(deniedLink.data?.content,undefined);
+  }
+  assert.deepEqual(start.data.next,{gardenId:'course',slug:'Lectures/1. phases/sign.md',offset:11999});
+  const end = await executeGardenTool({ rawToken,tool:'garden_get_page',args:start.data.next });
+  assert.equal(end.ok,true,end.error);
+  assert.equal(start.data.content+end.data.content,mathBody);
+  assert.equal(end.data.next,undefined);
+  const wrong = await executeGardenTool({ rawToken,tool:'garden_get_page',args:{...start.data.next,gardenId:'private'} });
+  assert.equal(wrong.ok,false);
+
+  const rangeToken = issueCapabilityToken({ userId, gardenId:"course", surface:"garden_chat",
+    hermesSessionId:"range-test", allowedTools:["garden_get_source_excerpt"] });
+  const range = args => executeGardenTool({ rawToken:rangeToken,tool:"garden_get_source_excerpt",args });
+  fs.mkdirSync(path.join(garden, "course"), {recursive:true});
+  fs.writeFileSync(path.join(garden, "book.md"), "A different book");
+  fs.writeFileSync(path.join(garden, "course/book.md"), [
+    "---","knowledge_type: source-document","source_pdf: /course/assets/book.pdf","---","## Source material",
+    "## Page 1","Out of range","## Page 2","The second page with 𝑉 and units.",
+    "## Page 3","Last selected page.","## Page 4","Outside the selection.",
+  ].join("\n"));
+  for (const view of ["markdown","page_index"]) {
+    const args = { slug:"/garden/course?note=course%2Fbook",view,pdfPage:2,throughPage:3 };
+    const complete = await range(args);
+    assert.equal(complete.ok,true,complete.error);
+    let chunk = await range({...args,limit:19});
+    assert.ok(chunk.data.next,JSON.stringify(chunk));
+    let collected = "";
+    for (let i=0; i<10; i++) {
+      assert.equal(chunk.ok,true,chunk.error);
+      assert.equal(chunk.data.offset,collected.length);
+      assert.ok(chunk.data.content.isWellFormed());
+      collected += chunk.data.content;
+      if (!chunk.data.next) break;
+      assert.deepEqual(chunk.data.next,{...args,gardenId:"course",offset:collected.length,limit:19});
+      chunk = await range(chunk.data.next);
+    }
+    assert.equal(collected,complete.data.content);
+    assert.match(collected,/second page[\s\S]*Last selected/);
+    assert.doesNotMatch(collected,/different book|Out of range|Outside the selection/);
+  }
 
   fs.mkdirSync(path.join(garden, "assets"));
   fs.writeFileSync(path.join(garden, "assets/diagram.png"), "image-bytes");
@@ -157,6 +221,125 @@ test("authorized Garden tools search, read returned paths, and paginate without 
   const patchOrReplacement = 'Attendance is compulsory for all four MAC laboratory exercises.';
   const original = fs.readFileSync(path.join(garden, 'sources/guide.md'), 'utf8');
   const pendingCount = () => db.prepare('SELECT COUNT(*) AS n FROM hermes_proposals').get().n;
+  await t.test("YOLO applies a precise Markdown edit in the owner's chat without creating a proposal", async () => {
+    const { setRunApprovalBypass } = await import("../src/lib/hermes/run-store.ts");
+    const tool = "garden_propose_page_revision";
+    const tools = { [tool]: true };
+    const pageSlug = "course/sources/guide.md";
+    const edit = (rawToken, args = {}, signal) => executeGardenTool({
+      rawToken, tool, args: { pageSlug, originalText, patchOrReplacement, ...args }, signal,
+    });
+    const tokenFor = (id, surface, ownerId = userId) => issueCapabilityToken({
+      userId: ownerId, gardenId: "course", breadboardSessionId: String(id),
+      surface, hermesSessionId: "revision-test", allowedTools: [tool, "garden_get_page"],
+    });
+    for (const surface of ["garden_chat", "dashboard_terminal"]) {
+      const id = Number(db.prepare("INSERT INTO hermes_runtime_sessions (user_id,garden_id,surface,agent_name,workspace_key) VALUES (?,?,?,'fixture',?)")
+        .run(userId, "course", surface, surface).lastInsertRowid);
+      const rawToken = tokenFor(id, surface);
+      const run = beginRuntimeRun({ runtimeSessionId: id, instruction: "Clarify the attendance requirement on this page.",
+        dispatch: { tools, gardenEditApproval: true, teamApproval: surface === "garden_chat" } });
+      const before = pendingCount();
+      const result = await edit(rawToken);
+      assert.equal(result.ok, true, JSON.stringify(result));
+      assert.equal(result.data.status, "applied");
+      assert.equal(result.data.saved, true);
+      assert.equal(result.data.gardenId, "course");
+      assert.equal(result.data.slug, "sources/guide");
+      assert.equal(result.data.relPath, "sources/guide.md");
+      assert.equal(result.proposalId, undefined);
+      assert.equal(result.data.content, undefined, "Do not echo the whole page to the agent");
+      const updated = markPageEdit(original, original.replace(originalText, patchOrReplacement), "ai");
+      assert.equal(fs.readFileSync(guidePath, "utf8"), updated);
+      const history = path.join(garden, ".breadboard/markdown-edit-history");
+      assert.ok(fs.readdirSync(history, { recursive: true }).some(entry =>
+        entry.endsWith(".md") && fs.readFileSync(path.join(history, entry), "utf8") === original),
+        "The exact original Markdown is recoverable");
+      const readBack = await executeGardenTool({ rawToken, tool: "garden_get_page", args: { slug: pageSlug } });
+      assert.ok(readBack.data.content.includes(patchOrReplacement));
+      assert.equal((await edit(rawToken)).ok, false, "Retrying a stale target cannot overwrite a change");
+      assert.equal((await edit(rawToken, { originalText: patchOrReplacement, patchOrReplacement: "Aborted" }, AbortSignal.abort())).ok, false);
+      assert.equal(fs.readFileSync(guidePath, "utf8"), updated);
+      const diff = await edit(rawToken, { originalText: undefined, patchOrReplacement: "@@\n-# Assessment\n+# Coursework" });
+      assert.equal(diff.data?.status, "applied", JSON.stringify(diff));
+      const final = markPageEdit(updated, updated.replace("# Assessment", "# Coursework"), "ai");
+      assert.equal(fs.readFileSync(guidePath, "utf8"), final);
+      assert.equal(pendingCount(), before, "No review card or orphaned proposal, even on failure");
+      assert.equal((await edit(rawToken, { originalText: patchOrReplacement, reviewOnly: "yes" })).ok, false);
+      const requestedReview = await edit(rawToken, { originalText: patchOrReplacement, patchOrReplacement: "Preview", reviewOnly: true });
+      assert.equal(requestedReview.data?.status, "pending");
+      setRunApprovalBypass(run.id, false);
+      const manual = await edit(rawToken, { originalText: patchOrReplacement, patchOrReplacement: "Pending", yoloMode: true, teamApproval: true, gardenEditApproval: true });
+      assert.equal(manual.data?.status, "pending", "Tool arguments cannot turn on YOLO");
+      assert.equal(pendingCount(), before + 2);
+      setRunApprovalBypass(run.id, true);
+      // Revoke approval during the writer's synchronous read of the leased file.
+      const readFileSync = fs.readFileSync;
+      const revoke = t.mock.method(fs, "readFileSync", (file, ...args) => {
+        const content = readFileSync(file, ...args);
+        if (file === guidePath) setRunApprovalBypass(run.id, false);
+        return content;
+      });
+      try {
+        const revoked = await edit(rawToken, { originalText: patchOrReplacement, patchOrReplacement: "Revoked" });
+        assert.equal(revoked.ok, false);
+        assert.match(revoked.error, /approval changed/i);
+      } finally { revoke.mock.restore(); }
+      assert.equal(fs.readFileSync(guidePath, "utf8"), final);
+      setRunApprovalBypass(run.id, true);
+      finishRuntimeRun(run.id, "cancelled");
+      const stopped = await edit(rawToken, { originalText: patchOrReplacement });
+      assert.equal(stopped.ok, false);
+      assert.match(stopped.error, /stopped/);
+      assert.equal(fs.readFileSync(guidePath, "utf8"), final);
+      fs.writeFileSync(guidePath, original);
+      const plan = beginRuntimeRun({ runtimeSessionId: id, instruction: "Plan the changes.", dispatch: { tools } });
+      setRunApprovalBypass(plan.id, true);
+      assert.equal((await edit(rawToken)).data?.status, "pending", "A live switch cannot promote a planning turn");
+      assert.equal(fs.readFileSync(guidePath, "utf8"), original);
+      const superseded = edit(rawToken);
+      finishRuntimeRun(plan.id, "completed");
+      const next = beginRuntimeRun({ runtimeSessionId: id, instruction: "New turn", dispatch: { tools, gardenEditApproval: true } });
+      assert.match((await superseded).error, /superseded/);
+      assert.equal(fs.readFileSync(guidePath, "utf8"), original);
+      finishRuntimeRun(next.id, "completed");
+      // The guide has more frontmatter than prose. Only its actual body
+      // should affect a decision about cutting the text down to an abstract.
+      const body = "How to take a measurement and interpret the uncertainty in a reading.\n".repeat(90).trim();
+      const source = original + body + "\n";
+      fs.writeFileSync(guidePath, source);
+      const full = {originalText: body, patchOrReplacement:"Read the scale.", rationale:"Summarize this page."};
+      const rewrite = beginRuntimeRun({runtimeSessionId:id, instruction:"Improve the flow of the explanation.", dispatch:{tools, gardenEditApproval:true}});
+      try {
+        const loss = await edit(rawToken, full);
+        assert.equal(loss.ok, false, JSON.stringify(loss));
+        assert.match(loss.error, /Nothing was saved.*targeted edits/i);
+        assert.equal(fs.readFileSync(guidePath,"utf8"),source);
+        assert.equal((await edit(rawToken, {...full,reviewOnly:true})).data?.status,"pending");
+        assert.equal(fs.readFileSync(guidePath,"utf8"),source);
+        finishRuntimeRun(rewrite.id,"completed");
+        const trim = beginRuntimeRun({runtimeSessionId:id,instruction:"Shorten this page to one sentence.",dispatch:{tools,gardenEditApproval:true}});
+        const result = await edit(rawToken,full);
+        assert.equal(result.data?.status,"applied",JSON.stringify(result));
+        assert.equal(fs.readFileSync(guidePath,"utf8"),markPageEdit(source,source.replace(body,full.patchOrReplacement),"ai"));
+        finishRuntimeRun(trim.id,"completed");
+      } finally {
+        fs.writeFileSync(guidePath,original);
+      }
+    }
+
+    const visitor = Number(db.prepare("INSERT INTO users (username,email,password_hash) VALUES (?,?,?)")
+      .run("visitor", "visitor@example.test", "unused").lastInsertRowid);
+    for (const [surface, ownerId] of [["garden_chat", visitor], ["quartz_ai", userId]]) {
+      const id = Number(db.prepare("INSERT INTO hermes_runtime_sessions (user_id,garden_id,surface,agent_name,workspace_key) VALUES (?,?,?,'fixture',?)")
+        .run(ownerId, "course", surface, "restricted-" + surface).lastInsertRowid);
+      const run = beginRuntimeRun({ runtimeSessionId: id, instruction: "Edit this page.", dispatch: { tools, gardenEditApproval: true } });
+      const result = await edit(tokenFor(id, surface, ownerId));
+      assert.equal(result.data?.status, "pending", JSON.stringify(result));
+      assert.equal(fs.readFileSync(guidePath, "utf8"), original);
+      finishRuntimeRun(run.id, "completed");
+    }
+  });
   const count = pendingCount();
   for (const args of [
     { patchOrReplacement: 'Replace the opening paragraph with:\n\n' + patchOrReplacement },

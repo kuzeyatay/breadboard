@@ -43,6 +43,9 @@ test("overlapping starts schedule one Screen Time poll", async t => {
   tracker.start();
   await tracker.close();
   assert.equal(polls, 1);
+  tracker.resumeAfterFailedQuit();
+  await tracker.close();
+  assert.equal(polls, 2);
 });
 
 test("Screen Time retries a transient status-file lock and removes its staging file", async t => {

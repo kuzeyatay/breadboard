@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCipheriv } from 'node:crypto';
-import { decryptHlsPart, hlsUrl, isHlsResponse, parseHlsPlaylist, resolveHlsMedia, writeHlsMedia, type HlsFetch, type HlsMedia } from '../src/main/browser-hls-playlist';
+import { browserMp4Size, writeBrowserMp4, decryptHlsPart, hlsUrl, isHlsResponse, parseHlsPlaylist, resolveHlsMedia, writeHlsMedia, type HlsFetch, type HlsMedia } from '../src/main/browser-hls-playlist';
 import { isTabsCommand } from '../src/shared/ipc-contract';
 
 const origin = 'https://media.example/video/';
@@ -13,6 +13,24 @@ test('HLS detection handles signed URLs and MIME-only playlists, and rejects non
   assert.equal(isHlsResponse(`${origin}video.ts`), false);
   for (const url of ['file:///secret', 'data:abc', 'ftp://example.com/x', 'https://user:secret@example.com']) assert.throws(() => hlsUrl(url));
   assert.equal(hlsUrl('../chunk.ts?token=x', `${origin}media.m3u8`), 'https://media.example/chunk.ts?token=x');
+});
+
+test('complete MP4 playback responses produce bounded downloads with validated ranges', async () => {
+  const url = `${origin}lecture-with-audio.mp4`, size = 16 * 1024 * 1024 + 39;
+  assert.equal(browserMp4Size(url, 'video/mp4', `bytes 1-400/${size}`, '400', 206), size);
+  assert.equal(browserMp4Size(url, 'video/mp4', '', String(size), 200), size);
+  assert.equal(browserMp4Size(url, 'video/mp4', 'bytes 1-400/4096', '400', 206), undefined);
+  assert.equal(browserMp4Size(url, 'text/html', '', String(size), 200), undefined);
+  let length = 0, calls = 0;
+  await writeBrowserMp4(url, size, async (address, limit, range) => {
+    assert.equal(address, url);
+    assert.deepEqual(range, { offset: length, length: limit, size });
+    const bytes = Buffer.alloc(limit);
+    if (!calls++) bytes.write("ftyp", 4);
+    return { url, bytes };
+  }, async bytes => { length += bytes.length; }, () => {}, new AbortController().signal);
+  assert.equal(length, size);
+  assert.equal(calls, 3);
 });
 
 test('master playlists select the highest combined rendition and resolve relative to redirects', async () => {

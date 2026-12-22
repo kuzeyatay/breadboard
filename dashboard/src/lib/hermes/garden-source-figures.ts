@@ -196,9 +196,11 @@ function rankedFigures<T extends { type: string; availability: string; score: nu
 }
 
 export async function gardenSourceFigures(contentPath: string, gardenSlug: string, node: KnowledgeNode, args: Record<string, unknown>, signal?: AbortSignal) {
-  const catalog = await readFigureCatalog(contentPath, gardenSlug, signal);
-  const { root, visuals } = catalog;
   if (args.pdfPage !== undefined) {
+    // The page comes from the authorized PDF itself. A figure catalogue
+    // can span an entire course and cannot establish or change these pixels.
+    signal?.throwIfAborted();
+    const root = await fs.promises.realpath(gardenDirectory(gardenSlug, contentPath));
     if (args.imagePath !== undefined) throw new Error("Choose pdfPage or imagePath for one inspection.");
     if (typeof args.pdfPage !== "number" || !Number.isInteger(args.pdfPage) || args.pdfPage < 1) {
       throw new Error("pdfPage must be a positive integer.");
@@ -213,6 +215,8 @@ export async function gardenSourceFigures(contentPath: string, gardenSlug: strin
       figures: [{ ...figure, availability: "available", markdown: null }], total: 1, offset: 0, nextOffset: null,
       ...await renderInspectionPdfPage(await fs.promises.readFile(asset, { signal }), args.pdfPage, args) };
   }
+  const catalog = await readFigureCatalog(contentPath, gardenSlug, signal);
+  const { root, visuals } = catalog;
   if (args.imagePath !== undefined) {
     if (typeof args.imagePath !== "string") throw new Error("Choose an imagePath from this page's figure inventory.");
     const candidate = figureCandidates(gardenSlug, node, visuals, {}).find(figure => figure.imagePath === args.imagePath);

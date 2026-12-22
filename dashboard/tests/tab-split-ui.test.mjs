@@ -61,7 +61,7 @@ test("pointer splits, cancellation and shared browser pane containment", { timeo
     // A cold Terminal is selected while the native website is still in front.
     // Its side rail must survive until the same handoff as the website.
     await page.evaluate(() => {
-      window.state.tabs.push({ id: 4, title: 'Terminal', url: '/new-tab', loading: true });
+      window.state.tabs.push({ id: 4, title: 'Terminal', url: '/terminal', loading: true });
       Object.assign(window.state, { activeId: 4, presentedId: 1, visibleId: 1, presentationStatus: 'pending' });
       window.publish();
     });

@@ -1,6 +1,8 @@
 import { getRecallConfig } from "./config.ts";
 import { externalRuntimePath as path } from "../external-runtime-path.ts";
+import { recallClient } from "./client.ts";
 import { RecallError } from "./errors.ts";
+import { expireHistory, historyDays } from "./history-retention.ts";
 import { readRecallRuntimeStatus } from "./runtime-service.ts";
 import { expireVideos, videoDays } from "./video-storage.ts";
 
@@ -25,26 +27,42 @@ export async function videoOwner(userId: number) {
   return { root: config.home, issue: status.storageIssue };
 }
 
-// Run independently of the memory model and agent access. No video policy
-// exists until that recorder's owner explicitly saves one. A blocked or busy
-// database can wait. Recheck ownership and the rule before every pass.
-export function scheduleVideoMaintenance(userId: number, reschedule = false) {
+/** An unreadable rule disables only its own cleanup. */
+function rules(root: string, userId: number) {
+  let video = 0, history = 0;
+  try { video = videoDays(root, userId); } catch { /* Unavailable for this account. */ }
+  try { history = historyDays(root, userId); } catch { /* Unavailable for this account. */ }
+  return { video, history };
+}
+
+// Run independently of the memory model and agent access. History is bounded
+// by default; video expires only after the recorder's owner saves a rule. A
+// blocked or busy database can wait. Recheck ownership and rules every pass.
+export function scheduleRecallMaintenance(userId: number, reschedule = false) {
   const existing = timers.get(userId);
   if (existing && !reschedule) return;
   if (existing) clearTimeout(existing);
   timers.delete(userId);
   const root = getRecallConfig().home;
-  try { if (!videoDays(root, userId)) return; } catch { return; }
+  const initial = rules(root, userId);
+  if (!initial.video && !initial.history) return;
   const queue = (delay: number) => {
     const timer = setTimeout(async () => {
       let next = HOUR;
       try {
         const owner = await videoOwner(userId);
         if (timers.get(userId) !== timer) return;
-        if (!videoDays(owner.root, userId)) { timers.delete(userId); return; }
+        const { video, history } = rules(owner.root, userId);
+        if (!video && !history) { timers.delete(userId); return; }
         if (!owner.issue || owner.issue === "low-disk") {
-          const result = await expireVideos(owner.root, userId);
-          if (result.files >= 256) next = 60_000;
+          if (history) {
+            try {
+              if (!(await expireHistory(owner.root, userId, recallClient())).done) next = 60_000;
+            } catch {
+              console.warn("[recall] History cleanup deferred. Will retry in an hour.");
+            }
+          }
+          if (video && (await expireVideos(owner.root, userId)).files >= 256) next = 60_000;
         }
       } catch {
         console.warn("[recall] Video cleanup deferred. Will retry in an hour.");

@@ -182,7 +182,13 @@ test('Voice opens from its optional navbar seat and searchable new-tab entry, wi
       'browser-home-widgets':'export function BrowserSketchOutline(){return null}',
       'page-appearance':'export default function(){return null}',
       'use-page-appearance':'export function usePageAppearance(){return {}}',
-      'use-desktop-tabs':'export function useDesktopTabs(){return {enabled:true,selfId:1,activeId:1,tabs:[]}}',
+      'use-desktop-tabs':`
+        const state = {enabled:true,selfId:1,activeId:1,tabs:[]};
+        export const useDesktopTabs = () => state;
+        export const useDesktopTabsReady = () => true;
+        export const useDesktopToolbarTarget = () => ({ targetTabId: state.selfId });
+        export const useDesktopTabsForAction = () => () => state;
+        export const useDesktopTabFlag = select => select(state, state.selfId);`,
       'use-new-tab-addressee':'export const useNewTabAddressee=name=>name',
       'new-tab-greeting':`import React from'react';export default function({addressee}){return <h1>Hello, {addressee}.</h1>}`,
       'new-tab-notepad':'export default function(){return null}',

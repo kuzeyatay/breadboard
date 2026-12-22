@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, LockKeyhole, Paperclip } from "lucide-react";
+import { ChevronLeft, LockKeyhole, Paperclip } from "lucide-react";
 import { Composer } from "./composer";
 import { MessageMarkdown } from "./message-markdown";
 import { ReplyCodeReview } from "@/app/components/hermes/turn-edit-review";
@@ -174,7 +174,7 @@ export function DirectChatView({ person, onBack, onChanged }: { person: CrumbsPe
   }
   return <section className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-3 px-5 py-4" aria-label="Private chat">
     <header className="flex items-center gap-3 border-b border-border/60 pb-3">
-      <button type="button" aria-label="Back to inbox" onClick={onBack} className="rounded-full p-2 hover:bg-muted"><ArrowLeft size={17} /></button>
+      <button type="button" aria-label="Back to inbox" onClick={onBack} className="rounded-full p-2 hover:bg-muted"><ChevronLeft size={17} /></button>
       <UserAvatar avatarUrl={person.avatar} displayName={name} />
       <div><h2 className="font-semibold">{name}</h2><p className="text-xs text-muted-foreground">@{person.handle || person.did}</p></div>
       <LockKeyhole className="ml-auto size-4 text-muted-foreground" aria-label="Private" />

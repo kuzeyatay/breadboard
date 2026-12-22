@@ -18,7 +18,7 @@ use breadboard_runtime_core::{
     ServiceLeaseError, ServiceLeaseReleaseDisposition, ServiceLeaseReleaseReason, StoreError,
     TrustedDirectoryPin, TrustedOsEnvironment, TrustedOsEnvironmentCaptureError,
     TrustedServiceEnvironmentError, TrustedServiceEnvironmentSet, TrustedWorkerEnvironmentSet,
-    WorkerServiceDependencyAdmission, MAX_PROCESS_OWNER_GRACEFUL_SHUTDOWN,
+    WorkerServiceDependencyAdmission, MAX_PROCESS_OWNER_GRACEFUL_SHUTDOWN, SERVICE_RESOURCE_RECHECK_MS,
 };
 use breadboard_runtime_protocol::{
     JobState, JobSubmissionPayload, RestartPolicy, RuntimeDesiredState, RuntimeGatewayId,
@@ -29,8 +29,9 @@ use breadboard_runtime_protocol::{
     RuntimeServiceLeaseAcquireResponse, RuntimeServiceLeaseContractResponse,
     RuntimeServiceLeaseReleaseResponse, RuntimeServiceRetryResponse, RuntimeServiceState,
     RuntimeServiceStatus, ServiceInstallProbeAuthority, ServiceStartupPolicy,
-    TrustedServiceEnvironmentSource, MAX_CONCURRENCY, MAX_MANIFEST_ENTRIES, MAX_RECALL_LOG_LINES,
-    MAX_RECALL_LOG_TAIL_BYTES, RUNTIME_CONTROL_PROTOCOL_VERSION, SERVICE_LEASE_RESPONSE_GRACE_MS,
+    TrustedServiceEnvironmentSource, MAX_CONCURRENCY, MAX_JSON_SAFE_INTEGER, MAX_MANIFEST_ENTRIES,
+    MAX_RECALL_LOG_LINES, MAX_RECALL_LOG_TAIL_BYTES, MAX_TIMEOUT_MS,
+    RUNTIME_CONTROL_PROTOCOL_VERSION, SERVICE_LEASE_RESPONSE_GRACE_MS,
     SERVICE_LEASE_SETTLEMENT_GRACE_MS,
 };
 use serde::Deserialize;
@@ -54,7 +55,6 @@ const MAX_INTENTS_PER_TICK: usize = MAX_MANIFEST_ENTRIES;
 const MAX_HELD_LEASES: usize = MAX_MANIFEST_ENTRIES * MAX_CONCURRENCY as usize;
 const MAX_PENDING_SERVICE_ACQUIRES: usize = MAX_MANIFEST_ENTRIES;
 const MAX_SERVICE_ACQUIRE_RECHECKS_PER_TICK: usize = 32;
-const SERVICE_RESOURCE_RECHECK_MS: u64 = 15_000;
 const MAX_RELEASE_TOMBSTONES: usize = 256;
 const RELEASE_TOMBSTONE_TTL_MS: u64 = 10 * 60 * 1000;
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(60);
@@ -158,6 +158,25 @@ impl WorkerServiceDependencyLease {
 }
 
 impl WorkerServiceDependencyControl {
+    /// There can be more worker lanes than queue slots. Full returns the
+    /// original unsent command, so wait with that exact request. Never send
+    /// again after the controller accepts it, even if a reply is slow.
+    fn enqueue(&self, mut command: ControllerCommand, deadline: Instant) -> Result<(), RuntimeServiceControlError> {
+        while !self.shutdown_released_leases.load(Ordering::Acquire) {
+            match self.commands.try_send(command) {
+                Ok(()) => return Ok(()),
+                Err(TrySendError::Disconnected(_)) => break,
+                Err(TrySendError::Full(unsent)) => command = unsent,
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            thread::sleep(remaining.min(Duration::from_millis(25)));
+        }
+        Err(RuntimeServiceControlError::Unavailable)
+    }
+
     pub(crate) fn acquire(
         &self,
         dependency: WorkerServiceDependencyAdmission,
@@ -172,18 +191,16 @@ impl WorkerServiceDependencyControl {
             ))?
             .response;
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        self.commands
-            .try_send(ControllerCommand::AcquireWorkerDependency {
+        let deadline = Instant::now() + response_timeout;
+        self.enqueue(
+            ControllerCommand::AcquireWorkerDependency {
                 dependency,
                 worker_instance_id: worker_instance_id.to_owned(),
                 reply: reply_tx,
-            })
-            .map_err(|_| {
-                WorkerServiceDependencyAcquireError::Control(
-                    RuntimeServiceControlError::Unavailable,
-                )
-            })?;
-        let acquired = reply_rx.recv_timeout(response_timeout).map_err(|_| {
+            },
+            deadline.min(Instant::now() + Duration::from_secs(5)),
+        ).map_err(WorkerServiceDependencyAcquireError::Control)?;
+        let acquired = reply_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).map_err(|_| {
             WorkerServiceDependencyAcquireError::Control(RuntimeServiceControlError::Unavailable)
         })??;
         Ok(WorkerServiceDependencyLease {
@@ -204,14 +221,15 @@ impl WorkerServiceDependencyControl {
             return Ok(());
         }
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        if self.commands
-            .try_send(ControllerCommand::ReleaseWorkerDependency {
+        let started = Instant::now();
+        if self.enqueue(
+            ControllerCommand::ReleaseWorkerDependency {
                 lease_id: lease.lease_id,
                 reply: reply_tx,
-            })
-            .is_ok()
+            },
+            started + CONTROL_RESPONSE_TIMEOUT,
+        ).is_ok()
         {
-            let started = Instant::now();
             loop {
                 let remaining = CONTROL_RESPONSE_TIMEOUT.saturating_sub(started.elapsed());
                 match reply_rx.recv_timeout(remaining.min(Duration::from_millis(250))) {
@@ -734,12 +752,24 @@ struct ServiceBinding {
 struct HeldLease {
     claim: DurableServiceLeaseClaim,
     owner: HeldLeaseOwner,
+    pending_release: Option<PendingLeaseRelease>,
     pending_reply: Option<AcquireReplySender>,
     pending_deadline: Option<Instant>,
     pending_worker_dependency: Option<WorkerServiceDependencyAdmission>,
     retryable_cold_start_exit: bool,
     cold_start_restart: Option<DurableServiceRestartSchedule>,
     cold_start_reacquire_used: bool,
+}
+
+enum PendingLeaseRelease {
+    Explicit(SyncSender<ReleaseReply>),
+    Disconnect,
+}
+
+struct PendingServiceRetry {
+    reply: SyncSender<RetryReply>,
+    deadline: Instant,
+    next_attempt: Instant,
 }
 
 struct PendingServiceAcquire {
@@ -902,14 +932,96 @@ enum BackgroundReconcileResult {
     },
 }
 
+impl BackgroundReconcileResult {
+    // A worker can finish and seal the event stream even when the version
+    // of its result is incompatible. Check every field before changing
+    // desired state or resolving an authenticated request.
+    fn matches_schedule(&self, snapshot: &RuntimeScheduleSnapshot) -> bool {
+        let (id, epoch, state, owner, reason) = match self {
+            Self::RuntimeServiceReconciliation {
+                service_id,
+                gateway,
+                decision_epoch,
+                desired_state,
+                owner_user_id,
+                reason,
+            } => {
+                if snapshot.kind != RuntimeScheduleKind::Gateway
+                    || gateway.service_id() != service_id
+                {
+                    return false;
+                }
+                (
+                    service_id,
+                    decision_epoch,
+                    desired_state,
+                    owner_user_id,
+                    reason,
+                )
+            }
+            Self::RuntimeScheduleReconciliation {
+                schedule_id,
+                decision_epoch,
+                desired_state,
+                owner_user_id,
+                initial_delay_ms,
+                interval_ms,
+                reason,
+            } => {
+                if snapshot.kind != RuntimeScheduleKind::Dynamic
+                    || *initial_delay_ms > MAX_TIMEOUT_MS
+                    || !(1..=MAX_TIMEOUT_MS).contains(interval_ms)
+                {
+                    return false;
+                }
+                (
+                    schedule_id,
+                    decision_epoch,
+                    desired_state,
+                    owner_user_id,
+                    reason,
+                )
+            }
+        };
+        if snapshot.schedule_id != *id
+            || snapshot.decision_epoch != *epoch
+            || reason.trim().is_empty()
+            || reason.len() > 8_192
+            || owner.is_some_and(|id| id == 0 || id > MAX_JSON_SAFE_INTEGER)
+            || (*state == RuntimeDesiredState::Running
+                && (snapshot.kind == RuntimeScheduleKind::Gateway || id == "email-poll")
+                && owner.is_none())
+        {
+            return false;
+        }
+        match snapshot.reconcile_trigger {
+            Some(RuntimeReconcileTrigger::Startup) => true,
+            Some(RuntimeReconcileTrigger::Explicit) => {
+                owner.is_some()
+                    && *owner == snapshot.reconcile_owner_user_id
+                    && snapshot.reconcile_requested_state == Some(schedule_desired_state(*state))
+            }
+            None => false,
+        }
+    }
+}
+
 struct StopProgress {
     started_at: Instant,
     force_sent: bool,
 }
 
-enum QuarantinedIntent {
+enum HeldServiceIntent {
     Claim(DurableServiceOutboxClaim),
     Launch(DurableServiceOutboxClaim, ServiceLaunchRequest),
+}
+
+impl HeldServiceIntent {
+    fn claim(&self) -> &DurableServiceOutboxClaim {
+        match self {
+            Self::Claim(claim) | Self::Launch(claim, _) => claim,
+        }
+    }
 }
 
 struct ServiceController {
@@ -927,6 +1039,7 @@ struct ServiceController {
     bindings: BTreeMap<String, ServiceBinding>,
     held_leases: BTreeMap<String, HeldLease>,
     pending_service_acquires: VecDeque<PendingServiceAcquire>,
+    pending_service_retries: BTreeMap<String, PendingServiceRetry>,
     gateway_lease_ids: BTreeMap<String, String>,
     pending_gateway_acquires: BTreeMap<String, PendingGatewayAcquire>,
     recall_lease_id: Option<String>,
@@ -937,7 +1050,7 @@ struct ServiceController {
     recall_recovery: RecallRecovery,
     recall_storage: RecallStorage,
     pending_reconcile_replies: BTreeMap<(String, u64), PendingReconcileReply>,
-    startup_gateway_due_ms: BTreeMap<String, u64>,
+    startup_reconcile_due_ms: BTreeMap<String, u64>,
     schedule_drive_active: bool,
     release_tombstones: BTreeMap<String, u64>,
     release_tombstone_order: VecDeque<String>,
@@ -945,17 +1058,42 @@ struct ServiceController {
     next_eager_attempt_ms: BTreeMap<String, u64>,
     launch_retry_attempted: BTreeSet<ServiceKey>,
     pending_terminals: BTreeMap<ServiceKey, ProcessOwnerTerminal>,
+    pending_supervision_losses: BTreeSet<ServiceKey>,
     stops: BTreeMap<ServiceKey, StopProgress>,
     bootstrap_critical_services: BTreeSet<String>,
     bootstrap_generation_failures: BTreeSet<ServiceKey>,
     endpoint_blocked_services: BTreeSet<String>,
-    quarantined_intent: Option<QuarantinedIntent>,
+    deferred_intent: Option<HeldServiceIntent>,
+    quarantined_intent: Option<HeldServiceIntent>,
     shutdown_released_leases: Arc<AtomicBool>,
     statuses: Arc<RwLock<Vec<RuntimeServiceStatus>>>,
     ready_published: Arc<AtomicBool>,
     shutdown: Arc<ShutdownCoordinator>,
     clock: ClampedRuntimeClock,
     next_timer_sweep: Instant,
+    timer_writer_busy: bool,
+}
+
+type ServiceSnapshots = BTreeMap<String, DurableServiceSnapshot>;
+
+// Local to drive_once. Never carry a view across a command or a timer tick.
+#[derive(Default)]
+struct ServiceSnapshotPass {
+    revision: Option<(u64, i64)>,
+    snapshots: ServiceSnapshots,
+}
+
+impl ServiceSnapshotPass {
+    fn read(&mut self, controller: &ServiceController) -> Result<&ServiceSnapshots, ServiceEngineError> {
+        let revision = JobStore::service_batching_enabled()
+            .then(|| controller.store.service_snapshot_revision())
+            .transpose()?;
+        if revision.is_none() || revision != self.revision {
+            self.snapshots = controller.refresh_snapshots()?;
+            self.revision = revision;
+        }
+        Ok(&self.snapshots)
+    }
 }
 
 impl ServiceController {
@@ -1005,6 +1143,7 @@ impl ServiceController {
             bindings,
             held_leases: BTreeMap::new(),
             pending_service_acquires: VecDeque::new(),
+            pending_service_retries: BTreeMap::new(),
             gateway_lease_ids: BTreeMap::new(),
             pending_gateway_acquires: BTreeMap::new(),
             recall_lease_id: None,
@@ -1015,7 +1154,7 @@ impl ServiceController {
             recall_recovery: RecallRecovery::default(),
             recall_storage: RecallStorage::default(),
             pending_reconcile_replies: BTreeMap::new(),
-            startup_gateway_due_ms: BTreeMap::new(),
+            startup_reconcile_due_ms: BTreeMap::new(),
             schedule_drive_active: false,
             release_tombstones: BTreeMap::new(),
             release_tombstone_order: VecDeque::new(),
@@ -1023,10 +1162,12 @@ impl ServiceController {
             next_eager_attempt_ms: BTreeMap::new(),
             launch_retry_attempted: BTreeSet::new(),
             pending_terminals: BTreeMap::new(),
+            pending_supervision_losses: BTreeSet::new(),
             stops: BTreeMap::new(),
             bootstrap_critical_services: BTreeSet::new(),
             bootstrap_generation_failures: BTreeSet::new(),
             endpoint_blocked_services: BTreeSet::new(),
+            deferred_intent: None,
             quarantined_intent: None,
             shutdown_released_leases: Arc::new(AtomicBool::new(false)),
             statuses,
@@ -1034,6 +1175,7 @@ impl ServiceController {
             shutdown,
             clock: ClampedRuntimeClock::new(),
             next_timer_sweep: Instant::now(),
+            timer_writer_busy: false,
         })
     }
 
@@ -1176,16 +1318,11 @@ impl ServiceController {
                 .register_runtime_schedule(&registration, now_ms)?;
         }
         for schedule_id in ["skills-catalog-refresh", "email-poll", "ifixai-maintenance"] {
-            self.store.begin_runtime_schedule_reconciliation(
-                schedule_id,
-                RuntimeReconcileTrigger::Startup,
-                None,
-                None,
-                now_ms,
-            )?;
+            self.startup_reconcile_due_ms
+                .insert(schedule_id.to_owned(), now_ms);
         }
         for schedule_id in ["telegram-gateway", "whatsapp-gateway"] {
-            self.startup_gateway_due_ms.insert(
+            self.startup_reconcile_due_ms.insert(
                 schedule_id.to_owned(),
                 now_ms.saturating_add(STARTUP_GATEWAY_RECONCILE_DELAY_MS),
             );
@@ -1248,7 +1385,9 @@ impl ServiceController {
                     }
                 }
                 Ok(ControllerCommand::Retry { service_id, reply }) => {
-                    if let Err(error) = self.handle_retry(service_id, reply) {
+                    if self.pending_service_retries.contains_key(&service_id) {
+                        let _ = reply.send(Err(RuntimeServiceControlError::Conflict));
+                    } else if let Err(error) = self.handle_retry(service_id, reply, Instant::now() + Duration::from_secs(1)) {
                         return self.drain_after_error(error, ControllerOperation::Retry);
                     }
                 }
@@ -1295,6 +1434,9 @@ impl ServiceController {
                     return self.shutdown_bounded().map_err(|error| controller_error(&error, ControllerOperation::ShutdownDrain));
                 }
             }
+            if let Err(error) = self.advance_service_retries() {
+                return self.drain_after_error(error, ControllerOperation::Retry);
+            }
             if let Err(error) = self.drive_once(false) {
                 return self.drain_after_error(error, ControllerOperation::Drive);
             }
@@ -1309,6 +1451,9 @@ impl ServiceController {
         // A lifecycle request closes the store while a controller tick can still
         // be admitting work. The first requester is recorded under the gate lock.
         let already_shutting_down = !self.shutdown.request_shutdown();
+        if !already_shutting_down {
+            breadboard_runtime_core::runtime_fault::RuntimeFault::ServiceController.capture();
+        }
         let cleanup = self.shutdown_bounded();
         finish_controller_drain(error, operation, already_shutting_down, cleanup)
     }
@@ -1541,6 +1686,22 @@ impl ServiceController {
                 return Ok(());
             }
             Err(error) => {
+                if error.is_database_busy() {
+                    // Retain the original deadline and ownership checks. No
+                    // lease or process has been handed to this waiter.
+                    self.defer_service_acquire(PendingServiceAcquire {
+                        authority,
+                        owner,
+                        reply,
+                        deadline: pending_deadline,
+                        wait: ServiceAcquireWait::Recovery {
+                            eligible_at_ms: now_ms.saturating_add(CONTROLLER_TICK.as_millis() as u64),
+                            deadline_error: RuntimeServiceControlError::Unavailable,
+                        },
+                        cold_start_reacquire_used,
+                    });
+                    return Ok(());
+                }
                 if let DurableServiceStoreError::IdleStopPending { generation, .. } = &error {
                     let deadline = pending_deadline_override.unwrap_or_else(|| {
                         Instant::now()
@@ -1577,6 +1738,7 @@ impl ServiceController {
         let held = HeldLease {
             claim: acquired,
             owner,
+            pending_release: None,
             pending_reply: pending.then_some(reply.clone()),
             pending_deadline: pending.then_some(pending_deadline),
             pending_worker_dependency,
@@ -1610,7 +1772,6 @@ impl ServiceController {
             return;
         };
         let schedule_id = gateway.service_id();
-        self.fail_older_reconcile_replies(schedule_id);
         let epoch = match self.store.begin_runtime_schedule_reconciliation(
             schedule_id,
             RuntimeReconcileTrigger::Explicit,
@@ -1619,11 +1780,16 @@ impl ServiceController {
             self.clock.now_ms(),
         ) {
             Ok(epoch) => epoch,
+            Err(error) if error.is_database_busy() => {
+                let _ = reply.send(Err(RuntimeServiceControlError::Unavailable));
+                return;
+            }
             Err(_) => {
                 let _ = reply.send(Err(RuntimeServiceControlError::Conflict));
                 return;
             }
         };
+        self.supersede_older_reconciliations(schedule_id);
         self.pending_reconcile_replies.insert(
             (schedule_id.to_owned(), epoch),
             PendingReconcileReply::Gateway {
@@ -1652,7 +1818,6 @@ impl ServiceController {
             let _ = reply.send(Err(RuntimeServiceControlError::InvalidRequest));
             return;
         };
-        self.fail_older_reconcile_replies(&schedule_id);
         let epoch = match self.store.begin_runtime_schedule_reconciliation(
             &schedule_id,
             RuntimeReconcileTrigger::Explicit,
@@ -1661,11 +1826,16 @@ impl ServiceController {
             self.clock.now_ms(),
         ) {
             Ok(epoch) => epoch,
+            Err(error) if error.is_database_busy() => {
+                let _ = reply.send(Err(RuntimeServiceControlError::Unavailable));
+                return;
+            }
             Err(_) => {
                 let _ = reply.send(Err(RuntimeServiceControlError::Conflict));
                 return;
             }
         };
+        self.supersede_older_reconciliations(&schedule_id);
         self.pending_reconcile_replies.insert(
             (schedule_id, epoch),
             PendingReconcileReply::Schedule {
@@ -1750,6 +1920,10 @@ impl ServiceController {
                 let _ = reply.send(Err(RuntimeServiceControlError::InvalidRequest));
                 return;
             }
+            Err(error) if error.is_database_busy() => {
+                let _ = reply.send(Err(RuntimeServiceControlError::Unavailable));
+                return;
+            }
             Err(_) => {
                 let _ = reply.send(Err(RuntimeServiceControlError::Internal));
                 return;
@@ -1829,11 +2003,29 @@ impl ServiceController {
         let _ = reply.send(Ok(response));
     }
 
+    fn advance_service_retries(&mut self) -> Result<(), ServiceEngineError> {
+        let now = Instant::now();
+        let due = self.pending_service_retries.iter().filter_map(|(id, pending)| {
+            (now >= pending.next_attempt || now >= pending.deadline).then(|| id.clone())
+        }).collect::<Vec<_>>();
+        for id in due {
+            if let Some(pending) = self.pending_service_retries.remove(&id) {
+                self.handle_retry(id, pending.reply, pending.deadline)?;
+            }
+        }
+        Ok(())
+    }
+
     fn handle_retry(
         &mut self,
         service_id: String,
         reply: SyncSender<RetryReply>,
+        deadline: Instant,
     ) -> Result<(), ServiceEngineError> {
+        if self.shutdown.is_requested() || Instant::now() >= deadline {
+            let _ = reply.send(Err(RuntimeServiceControlError::Unavailable));
+            return Ok(());
+        }
         let definition = match self.registry.service(&service_id) {
             Ok(definition) => definition,
             Err(RegistryError::UnknownService(_)) => {
@@ -1856,15 +2048,22 @@ impl ServiceController {
                 | RuntimeServiceState::Failed
         );
         if retryable {
-            self.store
-                .reset_durable_service_for_explicit_retry(&service_id, self.clock.now_ms())?;
+            if let Err(error) = self.store.poll_durable_service_retry(&service_id, self.clock.now_ms()) {
+                if error.is_database_busy() {
+                    // Retain at most one request per registered service. Recheck
+                    // its current state before retrying inside the UI deadline.
+                    self.pending_service_retries.insert(service_id, PendingServiceRetry {
+                        reply, deadline, next_attempt: Instant::now() + CONTROLLER_TICK,
+                    });
+                    return Ok(());
+                }
+                return Err(error.into());
+            }
             // An on-demand retry clears the terminal failure only. Its next
             // real lease must still pass the ordinary dependency, installation,
             // and resource admission checks before creating a new process.
-            if startup_policy == ServiceStartupPolicy::Eager
-                && self.require_dependencies_ready(&service_id).is_ok()
-            {
-                self.begin_eager_start(&service_id, false)?;
+            if startup_policy == ServiceStartupPolicy::Eager {
+                self.next_eager_attempt_ms.insert(service_id.clone(), self.clock.now_ms());
                 self.drive_once(false)?;
             }
         }
@@ -1891,7 +2090,22 @@ impl ServiceController {
     ) -> Result<(), ServiceEngineError> {
         let now_ms = self.clock.now_ms();
         self.prune_tombstones(now_ms);
-        let Some(held) = self.held_leases.remove(&lease_id) else {
+        if self.try_release_held_lease(lease_id, PendingLeaseRelease::Explicit(reply), now_ms)? {
+            self.drive_once(false)?;
+        }
+        Ok(())
+    }
+
+    fn try_release_held_lease(
+        &mut self,
+        lease_id: String,
+        request: PendingLeaseRelease,
+        now_ms: u64,
+    ) -> Result<bool, ServiceEngineError> {
+        let Some(mut held) = self.held_leases.remove(&lease_id) else {
+            let PendingLeaseRelease::Explicit(reply) = request else {
+                return Err(ServiceEngineError::Invariant("revoked service lease disappeared"));
+            };
             if self.release_tombstones.contains_key(&lease_id) {
                 let _ = reply.send(Ok(RuntimeServiceLeaseReleaseResponse {
                     ok: true,
@@ -1900,32 +2114,49 @@ impl ServiceController {
             } else {
                 let _ = reply.send(Err(RuntimeServiceControlError::NotFound));
             }
-            return Ok(());
+            return Ok(false);
         };
-        match self.store.release_durable_service_lease(
-            &held.claim,
-            ServiceLeaseReleaseReason::Explicit,
-            now_ms,
-        ) {
-            Ok(disposition) => {
-                self.remember_release(lease_id, now_ms);
-                let _ = reply.send(Ok(RuntimeServiceLeaseReleaseResponse {
-                    ok: true,
-                    released: disposition == ServiceLeaseReleaseDisposition::Released,
-                }));
-                self.drive_once(false)
+        if held.pending_release.is_some() {
+            self.held_leases.insert(lease_id, held);
+            if let PendingLeaseRelease::Explicit(reply) = request {
+                let _ = reply.send(Err(RuntimeServiceControlError::Unavailable));
+            }
+            return Ok(false);
+        }
+        let reason = match &request {
+            PendingLeaseRelease::Explicit(_) => ServiceLeaseReleaseReason::Explicit,
+            PendingLeaseRelease::Disconnect => ServiceLeaseReleaseReason::Disconnect,
+        };
+        let released = match self.store.release_durable_service_lease(&held.claim, reason, now_ms) {
+            Ok(disposition) => disposition == ServiceLeaseReleaseDisposition::Released,
+            Err(DurableServiceStoreError::LeaseNotFound(_)) => false,
+            Err(error) if error.is_database_busy() => {
+                // Keep the exact claim and the original responder. Never tell a
+                // worker that its dependency was released before the commit.
+                held.pending_release = Some(request);
+                self.held_leases.insert(lease_id, held);
+                return Ok(false);
             }
             Err(error) => {
                 self.held_leases.insert(lease_id, held);
-                if let Some(control_error) = expected_release_error(&error) {
-                    let _ = reply.send(Err(control_error));
-                    Ok(())
-                } else {
+                if let PendingLeaseRelease::Explicit(reply) = request {
+                    if let Some(control_error) = expected_release_error(&error) {
+                        let _ = reply.send(Err(control_error));
+                        return Ok(false);
+                    }
                     let _ = reply.send(Err(RuntimeServiceControlError::Internal));
-                    Err(error.into())
                 }
+                return Err(error.into());
             }
+        };
+        self.remember_release(lease_id, now_ms);
+        if let Some(reply) = held.pending_reply.take() {
+            let _ = reply.send_control(Err(RuntimeServiceControlError::Unavailable));
         }
+        if let PendingLeaseRelease::Explicit(reply) = request {
+            let _ = reply.send(Ok(RuntimeServiceLeaseReleaseResponse { ok: true, released }));
+        }
+        Ok(true)
     }
 
     fn begin_eager_start(
@@ -1953,9 +2184,13 @@ impl ServiceController {
             .bindings
             .get(service_id)
             .ok_or(ServiceEngineError::Invariant("service binding disappeared"))?;
-        match AdmissionGovernor::for_runtime_mode(&self.store, self.mode)
-            .begin_eager_durable_service_start(&binding.registration, &binding.admission, now_ms)?
-        {
+        let start = AdmissionGovernor::for_runtime_mode(&self.store, self.mode)
+            .begin_eager_durable_service_start(&binding.registration, &binding.admission, now_ms);
+        if !bootstrap && matches!(&start, Err(error) if error.is_database_busy()) {
+            self.next_eager_attempt_ms.insert(service_id.to_owned(), now_ms.saturating_add(1_000));
+            return Ok(());
+        }
+        match start? {
             DurableServiceStartResult::Queued
             | DurableServiceStartResult::AlreadyStartingOrReady => {
                 self.next_eager_attempt_ms.remove(service_id);
@@ -1988,40 +2223,74 @@ impl ServiceController {
     fn drive_once(&mut self, draining: bool) -> Result<(), ServiceEngineError> {
         let now_ms = self.clock.now_ms();
         if !draining && Instant::now() >= self.next_timer_sweep {
-            for service_id in self.service_ids() {
-                self.store
-                    .advance_durable_service_time(&service_id, now_ms)?;
+            let ids = self.service_ids();
+            let sweep = if JobStore::service_batching_enabled() {
+                self.store.advance_durable_service_timers(&ids, now_ms)
+            } else {
+                ids.iter().try_for_each(|id| {
+                    self.store.advance_durable_service_time(id, now_ms).map(|_| ())
+                })
+            };
+            // A timer transaction can be retried from fresh snapshots. Do
+            // not stop the controller or hold up polling supervised processes.
+            match sweep {
+                Ok(()) => self.timer_writer_busy = false,
+                Err(error) if error.is_database_busy() => {
+                    if !self.timer_writer_busy {
+                        breadboard_runtime_core::runtime_log!(
+                            "[runtime-services] service timer sweep deferred: database busy"
+                        );
+                        self.timer_writer_busy = true;
+                    }
+                }
+                Err(error) => return Err(error.into()),
             }
             self.next_timer_sweep = Instant::now()
                 .checked_add(SERVICE_TIMER_INTERVAL)
                 .unwrap_or_else(Instant::now);
         }
 
-        self.process_outbox(now_ms, draining)?;
-        if !draining {
+        let writable = self.process_outbox(now_ms, draining)?;
+        if writable && !draining {
             self.renew_runtime_owned_leases(now_ms)?;
         }
-        let snapshots = self.refresh_snapshots()?;
+        let mut pass = ServiceSnapshotPass::default();
+        let snapshots = pass.read(self)?;
         for service_id in self.service_ids() {
             let snapshot = snapshots
                 .get(&service_id)
                 .ok_or(ServiceEngineError::Invariant(
                     "dependency-ordered service snapshot disappeared",
                 ))?;
-            self.drive_retained_generation(&service_id, snapshot, now_ms)?;
+            // Still observe running processes and drive an already-authorized
+            // stop. Leave new start/ready transactions for a writable tick.
+            if writable || matches!(snapshot.status.state,
+                RuntimeServiceState::Ready | RuntimeServiceState::Busy | RuntimeServiceState::Stopping)
+            {
+                self.drive_retained_generation(&service_id, snapshot, now_ms)?;
+            }
         }
-        self.process_outbox(now_ms, draining)?;
+        if !writable || !self.process_outbox(now_ms, draining)? {
+            return Ok(());
+        }
         if !draining {
-            self.schedule_eager_restarts(now_ms)?;
-            self.process_outbox(now_ms, false)?;
+            self.schedule_eager_restarts(now_ms, pass.read(self)?)?;
+            // Eager admission takes its own fresh timestamp. Finishing a
+            // failed preparation with the older tick timestamp would fail
+            // the ledger's monotonicity check and quarantine the whole host.
+            let admitted_at_ms = self.clock.now_ms();
+            if !self.process_outbox(admitted_at_ms, false)? {
+                return Ok(());
+            }
         }
-        self.refresh_and_reconcile()?;
+        self.reconcile_snapshots(pass.read(self)?)?;
         if !draining {
             self.advance_pending_service_acquires()?;
         }
         if !draining && self.shutdown.is_accepting_work() && !self.schedule_drive_active {
             self.schedule_drive_active = true;
-            let schedule_result = self.drive_runtime_schedules(now_ms);
+            let schedule_now_ms = self.clock.now_ms();
+            let schedule_result = self.drive_runtime_schedules(schedule_now_ms);
             self.schedule_drive_active = false;
             schedule_result?;
         }
@@ -2098,9 +2367,19 @@ impl ServiceController {
     }
 
     fn drive_runtime_schedules(&mut self, now_ms: u64) -> Result<(), ServiceEngineError> {
-        self.start_due_gateway_reconciliations(now_ms)?;
-        self.advance_reconciliations(now_ms)?;
-        self.advance_fixed_occurrences(now_ms)?;
+        // A writer can arrive after the outbox poll. Re-read the durable
+        // bindings next tick. Both submission keys are stable across a
+        // failed bind (decision epoch or pending due time). Do not retry
+        // the acquisition/release side effects below through this path.
+        let progress = self
+            .start_due_reconciliations(now_ms)
+            .and_then(|()| self.advance_reconciliations(now_ms))
+            .and_then(|()| self.advance_fixed_occurrences(now_ms));
+        match progress {
+            Ok(()) => {}
+            Err(ServiceEngineError::JobStore(error)) if error.is_database_busy() => return Ok(()),
+            Err(error) => return Err(error),
+        }
         self.reconcile_gateway_desired_leases(now_ms)?;
         self.advance_pending_gateway_acquires(now_ms)?;
         self.reconcile_recall_desired_lease(now_ms)?;
@@ -2108,9 +2387,9 @@ impl ServiceController {
         Ok(())
     }
 
-    fn start_due_gateway_reconciliations(&mut self, now_ms: u64) -> Result<(), ServiceEngineError> {
+    fn start_due_reconciliations(&mut self, now_ms: u64) -> Result<(), ServiceEngineError> {
         let due = self
-            .startup_gateway_due_ms
+            .startup_reconcile_due_ms
             .iter()
             .filter(|(_, due)| now_ms >= **due)
             .map(|(id, _)| id.clone())
@@ -2123,7 +2402,7 @@ impl ServiceController {
                 None,
                 now_ms,
             )?;
-            self.startup_gateway_due_ms.remove(&schedule_id);
+            self.startup_reconcile_due_ms.remove(&schedule_id);
         }
         Ok(())
     }
@@ -2167,7 +2446,10 @@ impl ServiceController {
                     &self.scheduler_authority,
                     &context,
                     &payload,
-                ))? else { return Ok(()); };
+                ))?
+                else {
+                    return Ok(());
+                };
                 self.store.bind_runtime_schedule_reconciliation_job(
                     &snapshot.schedule_id,
                     epoch,
@@ -2184,36 +2466,53 @@ impl ServiceController {
                 continue;
             }
             advanced += 1;
-            if replay.job.state != JobState::Succeeded {
-                self.store.fail_runtime_schedule_reconciliation(
-                    &snapshot.schedule_id,
-                    epoch,
-                    &job_id,
-                    now_ms,
-                )?;
-                self.fail_reconcile_reply(&snapshot.schedule_id, epoch);
-                self.startup_gateway_due_ms
-                    .insert(snapshot.schedule_id.clone(), now_ms.saturating_add(60_000));
-                continue;
+            if replay.job.state == JobState::Succeeded {
+                let result = match self.registry.read_runtime_job_result(
+                    &self.paths,
+                    &self.scheduler_authority,
+                    &context,
+                    &replay.job,
+                    MAX_BACKGROUND_RESULT_BYTES,
+                ) {
+                    Ok(bytes) => serde_json::from_slice::<BackgroundResultEnvelope>(&bytes)
+                        .ok()
+                        .filter(|envelope| envelope.matches_job(&replay.job))
+                        .map(|envelope| envelope.result)
+                        .filter(|result| result.matches_schedule(&snapshot)),
+                    Err(RegistryError::Path(error)) if invalid_result_file(&error) => None,
+                    Err(error) => return Err(error.into()),
+                };
+                if let Some(result) = result {
+                    self.apply_reconciliation_result(result, now_ms)?;
+                    continue;
+                }
             }
-            let bytes = self.registry.read_runtime_job_result(
-                &self.paths,
-                &self.scheduler_authority,
-                &context,
-                &replay.job,
-                MAX_BACKGROUND_RESULT_BYTES,
+            // Preserve the last applied decision. Only the exact failed
+            // attempt can clear its binding and schedule a fresh read.
+            let current = self.store.fail_runtime_schedule_reconciliation(
+                &snapshot.schedule_id,
+                epoch,
+                &job_id,
+                now_ms,
             )?;
-            let envelope: BackgroundResultEnvelope = serde_json::from_slice(&bytes)
-                .map_err(|_| ServiceEngineError::Invariant("background result was invalid"))?;
-            validate_background_result_envelope(&envelope, &replay.job)?;
-            self.apply_reconciliation_result(&snapshot, envelope.result, now_ms)?;
+            self.fail_reconcile_reply(&snapshot.schedule_id, epoch);
+            if current {
+                if replay.job.state == JobState::Succeeded {
+                    breadboard_runtime_core::runtime_log!(
+                        "[runtime-services] schedule={} epoch={} rejected invalid worker result",
+                        snapshot.schedule_id,
+                        epoch
+                    );
+                }
+                self.startup_reconcile_due_ms
+                    .insert(snapshot.schedule_id, now_ms.saturating_add(60_000));
+            }
         }
         Ok(())
     }
 
     fn apply_reconciliation_result(
         &mut self,
-        snapshot: &breadboard_runtime_core::RuntimeScheduleSnapshot,
         result: BackgroundReconcileResult,
         now_ms: u64,
     ) -> Result<(), ServiceEngineError> {
@@ -2224,23 +2523,8 @@ impl ServiceController {
                 decision_epoch,
                 desired_state,
                 owner_user_id,
-                reason,
+                reason: _,
             } => {
-                if snapshot.kind != RuntimeScheduleKind::Gateway
-                    || snapshot.schedule_id != service_id
-                    || gateway.service_id() != service_id
-                    || decision_epoch != snapshot.decision_epoch
-                    || reason.is_empty()
-                    || reason.len() > 8_192
-                    || (snapshot.reconcile_trigger == Some(RuntimeReconcileTrigger::Explicit)
-                        && (owner_user_id != snapshot.reconcile_owner_user_id
-                            || snapshot.reconcile_requested_state
-                                != Some(schedule_desired_state(desired_state))))
-                {
-                    return Err(ServiceEngineError::Invariant(
-                        "gateway reconciliation result escaped its durable fence",
-                    ));
-                }
                 let applied = self.store.apply_runtime_schedule_reconciliation(
                     &service_id,
                     decision_epoch,
@@ -2277,22 +2561,8 @@ impl ServiceController {
                 owner_user_id,
                 initial_delay_ms,
                 interval_ms,
-                reason,
+                reason: _,
             } => {
-                if snapshot.kind != RuntimeScheduleKind::Dynamic
-                    || snapshot.schedule_id != schedule_id
-                    || decision_epoch != snapshot.decision_epoch
-                    || reason.is_empty()
-                    || reason.len() > 8_192
-                    || (snapshot.reconcile_trigger == Some(RuntimeReconcileTrigger::Explicit)
-                        && (owner_user_id != snapshot.reconcile_owner_user_id
-                            || snapshot.reconcile_requested_state
-                                != Some(schedule_desired_state(desired_state))))
-                {
-                    return Err(ServiceEngineError::Invariant(
-                        "schedule reconciliation result escaped its durable fence",
-                    ));
-                }
                 let applied = self.store.apply_runtime_schedule_reconciliation(
                     &schedule_id,
                     decision_epoch,
@@ -2408,7 +2678,10 @@ impl ServiceController {
                     self.stop_gateway_lease(&snapshot.schedule_id)?;
                 }
                 RuntimeScheduleDesiredState::Running => {
-                    if !self.gateway_lease_ids.contains_key(&snapshot.schedule_id)
+                    // The last applied state belongs to the previous epoch
+                    // until this worker validates the new owner's request.
+                    if snapshot.reconcile_trigger.is_none()
+                        && !self.gateway_lease_ids.contains_key(&snapshot.schedule_id)
                         && !self
                             .pending_gateway_acquires
                             .contains_key(&snapshot.schedule_id)
@@ -2652,7 +2925,7 @@ impl ServiceController {
                             match self.store.reset_durable_service_for_explicit_retry("recall", now_ms) {
                                 Ok(_) => self.next_recall_attempt_ms = 0,
                                 Err(error) => {
-                                    eprintln!("[recall] automatic retry deferred: {error}");
+                                    breadboard_runtime_core::runtime_log!("[recall] automatic retry deferred: {error}");
                                 }
                             }
                             self.recall_recovery.due_ms = 0;
@@ -2793,7 +3066,8 @@ impl ServiceController {
         let lease_ids = self
             .held_leases
             .iter()
-            .filter(|(_, held)| !matches!(held.owner, HeldLeaseOwner::DashboardGeneration(_)))
+            .filter(|(_, held)| held.pending_release.is_none()
+                && !matches!(held.owner, HeldLeaseOwner::DashboardGeneration(_)))
             .map(|(lease_id, _)| lease_id.clone())
             .collect::<Vec<_>>();
         for lease_id in lease_ids {
@@ -2810,6 +3084,7 @@ impl ServiceController {
             }
             match self.store.renew_durable_service_lease(&mut held.claim, now_ms) {
                 Ok(_) => {}
+                Err(error) if error.is_database_busy() => break,
                 // The ledger already released it (its process exited). A
                 // released lease is not renewable, and treating that as fatal
                 // shut the whole runtime down (exit 70) three times on
@@ -2844,7 +3119,16 @@ impl ServiceController {
         }
     }
 
-    fn fail_older_reconcile_replies(&mut self, schedule_id: &str) {
+    fn supersede_older_reconciliations(&mut self, schedule_id: &str) {
+        // Only a committed explicit decision can cancel an earlier reply
+        // or a scheduled startup read. A refused write changes neither.
+        self.startup_reconcile_due_ms.remove(schedule_id);
+        if let Some(pending) = self.pending_gateway_acquires.get_mut(schedule_id) {
+            pending.superseded = true;
+            if let Some(reply) = pending.reply.take() {
+                let _ = reply.send(Err(RuntimeServiceControlError::Conflict));
+            }
+        }
         let keys = self
             .pending_reconcile_replies
             .keys()
@@ -2856,18 +3140,55 @@ impl ServiceController {
         }
     }
 
-    fn process_outbox(&mut self, now_ms: u64, draining: bool) -> Result<(), ServiceEngineError> {
+    // False defers new work until SQLite is writable. After claiming, only
+    // transitions which return the complete unacknowledged request may wait.
+    // Once a process can exist the core retains its generation instead.
+    fn process_outbox(&mut self, now_ms: u64, draining: bool) -> Result<bool, ServiceEngineError> {
         if self.quarantined_intent.is_some() {
             return Err(ServiceEngineError::Invariant(
                 "a quarantined service intent remains unresolved",
             ));
         }
         for _ in 0..MAX_INTENTS_PER_TICK {
-            let Some(claim) = self
-                .store
-                .claim_next_durable_service_intent(OUTBOX_CLAIM_TTL_MS, now_ms)?
-            else {
-                return Ok(());
+            let mut prepared = None;
+            let claimed = if let Some(waiting) = self.deferred_intent.take() {
+                match self.store.poll_unacknowledged_service_intent(waiting.claim(), now_ms) {
+                    Ok(false) => continue, // Expired or superseded by shutdown.
+                    Ok(true) => {}
+                    Err(error) if error.is_database_busy() => {
+                        self.deferred_intent = Some(waiting);
+                        return Ok(false);
+                    }
+                    Err(error) => {
+                        self.quarantined_intent = Some(waiting);
+                        return Err(error.into());
+                    }
+                }
+                match waiting {
+                    HeldServiceIntent::Launch(claim, request) => {
+                        prepared = Some(request);
+                        Some(claim)
+                    }
+                    HeldServiceIntent::Claim(claim) => {
+                        if let ServiceLeaseAction::StartTree { service_id, generation } = claim.action().clone() {
+                            // Preparation already failed. Only its atomic
+                            // disposition is outstanding, never a launch.
+                            self.finish_start_preparation_failure(claim, &service_id, generation, now_ms)?;
+                            continue;
+                        }
+                        Some(claim)
+                    }
+                }
+            } else if draining {
+                self.store.claim_next_durable_service_intent(OUTBOX_CLAIM_TTL_MS, now_ms)?
+            } else {
+                match self.store.poll_next_durable_service_intent(OUTBOX_CLAIM_TTL_MS, now_ms) {
+                    Err(error) if error.is_database_busy() => return Ok(false),
+                    result => result?,
+                }
+            };
+            let Some(claim) = claimed else {
+                return Ok(true);
             };
             match claim.action().clone() {
                 ServiceLeaseAction::StartTree {
@@ -2875,18 +3196,24 @@ impl ServiceController {
                     generation,
                 } => {
                     if draining {
-                        self.quarantined_intent = Some(QuarantinedIntent::Claim(claim));
+                        self.quarantined_intent = Some(HeldServiceIntent::Claim(claim));
                         return Err(ServiceEngineError::Invariant(
                             "shutdown observed an unsuperseded service start intent",
                         ));
                     }
-                    let request = match self.prepare_launch(&service_id) {
+                    let preparation = prepared.map(Ok).unwrap_or_else(|| self.prepare_launch(&service_id));
+                    if self.clock.now_ms() >= claim.claim_expires_at_ms() {
+                        // Slow file checks can outlive a claim. Only a fresh
+                        // epoch may authorize a launch on the next tick.
+                        return Ok(false);
+                    }
+                    let request = match preparation {
                         Ok(request) => request,
                         Err(error) => {
                             // The durable row only records that prerequisites
                             // were unavailable; the reason lives here so a
                             // failed dependency is attributable from the log.
-                            eprintln!(
+                            breadboard_runtime_core::runtime_log!(
                                 "[runtime-services] service={service_id} generation={generation} \
                                  launch preparation failed: {error}{}",
                                 self.describe_missing_install_probes(&service_id),
@@ -2901,7 +3228,7 @@ impl ServiceController {
                         }
                     };
                     if let Err(error) = self.release_endpoint_for_launch(&service_id) {
-                        eprintln!(
+                        breadboard_runtime_core::runtime_log!(
                             "[runtime-services] service={service_id} generation={generation} \
                              loopback endpoint release failed: {error}",
                         );
@@ -2931,8 +3258,13 @@ impl ServiceController {
                         }
                         Err(error) => {
                             let (claim, request, source) = error.into_parts();
+                            if source.is_database_busy() {
+                                self.deferred_intent = Some(HeldServiceIntent::Launch(claim, request));
+                                let _reserved = self.try_retain_endpoint_reservation(&service_id)?;
+                                return Ok(false);
+                            }
                             self.quarantined_intent =
-                                Some(QuarantinedIntent::Launch(claim, request));
+                                Some(HeldServiceIntent::Launch(claim, request));
                             return Err(source.into());
                         }
                     }
@@ -2961,14 +3293,18 @@ impl ServiceController {
                         }
                         Err(error) => {
                             let (claim, source) = error.into_parts();
-                            self.quarantined_intent = Some(QuarantinedIntent::Claim(claim));
+                            if source.is_database_busy() {
+                                self.deferred_intent = Some(HeldServiceIntent::Claim(claim));
+                                return Ok(false);
+                            }
+                            self.quarantined_intent = Some(HeldServiceIntent::Claim(claim));
                             return Err(source.into());
                         }
                     }
                 }
             }
         }
-        Ok(())
+        Ok(self.deferred_intent.is_none())
     }
 
     fn prepare_launch(&self, service_id: &str) -> Result<ServiceLaunchRequest, ServiceEngineError> {
@@ -3088,7 +3424,11 @@ impl ServiceController {
             }
             Err(error) => {
                 let (claim, source) = error.into_parts();
-                self.quarantined_intent = Some(QuarantinedIntent::Claim(claim));
+                if source.is_database_busy() {
+                    self.deferred_intent = Some(HeldServiceIntent::Claim(claim));
+                    return Ok(());
+                }
+                self.quarantined_intent = Some(HeldServiceIntent::Claim(claim));
                 Err(source.into())
             }
         }
@@ -3152,6 +3492,9 @@ impl ServiceController {
         let key = (service_id.to_owned(), snapshot.generation);
         if self.pending_terminals.contains_key(&key) {
             return self.finish_pending_terminal(&key, now_ms);
+        }
+        if self.pending_supervision_losses.contains(&key) {
+            return self.finish_supervision_lost(&key, now_ms);
         }
         let phase = match self
             .store
@@ -3221,11 +3564,11 @@ impl ServiceController {
                         .store
                         .retained_durable_service_launch_pids(service_id, snapshot.generation)?;
                     if root_pid.is_some() {
-                        self.store.settle_retained_durable_service_residency(
+                        retained_service_step(self.store.settle_retained_durable_service_residency(
                             service_id,
                             snapshot.generation,
                             now_ms,
-                        )?;
+                        ))?;
                     }
                 }
                 Some(ProcessOwnerEvent::Terminal(terminal)) => {
@@ -3239,11 +3582,11 @@ impl ServiceController {
                 None => {}
             },
             Some(RetainedServiceAuthorityPhase::Residency) => {
-                self.store.settle_retained_durable_service_residency(
+                retained_service_step(self.store.settle_retained_durable_service_residency(
                     service_id,
                     snapshot.generation,
                     now_ms,
-                )?;
+                ))?;
             }
             Some(RetainedServiceAuthorityPhase::Starting)
             | Some(RetainedServiceAuthorityPhase::ReadyProof) => {
@@ -3252,11 +3595,12 @@ impl ServiceController {
                     .get(&key)
                     .is_none_or(|deadline| Instant::now() >= *deadline);
                 if due {
-                    match self.store.advance_retained_durable_service_readiness(
+                    let Some(progress) = retained_service_step(self.store.advance_retained_durable_service_readiness(
                         service_id,
                         snapshot.generation,
                         now_ms,
-                    )? {
+                    ))? else { return Ok(()); };
+                    match progress {
                         RetainedServiceReadinessProgress::Pending { retry_after, .. } => {
                             let deadline = Instant::now()
                                 .checked_add(retry_after)
@@ -3326,11 +3670,11 @@ impl ServiceController {
             Some(RetainedServiceAuthorityPhase::NotCreated) => {
                 if self.launch_retry_attempted.insert(key.clone()) {
                     if !self.try_retain_endpoint_reservation(service_id)? {
-                        self.store.finish_retained_durable_service_not_created(
+                        let Some(_) = retained_service_step(self.store.finish_retained_durable_service_not_created(
                             service_id,
                             snapshot.generation,
                             now_ms,
-                        )?;
+                        ))? else { return Ok(()); };
                         self.fail_pending_acquires_for_generation(
                             service_id,
                             snapshot.generation,
@@ -3353,11 +3697,11 @@ impl ServiceController {
                         }
                     }
                 } else {
-                    self.store.finish_retained_durable_service_not_created(
+                    let Some(_) = retained_service_step(self.store.finish_retained_durable_service_not_created(
                         service_id,
                         snapshot.generation,
                         now_ms,
-                    )?;
+                    ))? else { return Ok(()); };
                     self.fail_pending_acquires_for_generation(
                         service_id,
                         snapshot.generation,
@@ -3410,6 +3754,7 @@ impl ServiceController {
             Err(DurableServiceStoreError::ProcessOwner(
                 ProcessOwnerError::MissingTerminalReceipt,
             )) => {
+                self.pending_supervision_losses.insert(key.clone());
                 self.finish_supervision_lost(key, now_ms)?;
                 Ok(None)
             }
@@ -3436,6 +3781,9 @@ impl ServiceController {
             Err(DurableServiceStoreError::ProcessOwner(
                 ProcessOwnerError::SupervisorExitTimeout | ProcessOwnerError::EventWaitTimeout,
             )) => return Ok(()),
+            // The core retained the exact exit proof. The event stream can
+            // never supply a normal terminal receipt for this generation.
+            Err(error) if error.is_database_busy() => return Ok(()),
             Err(error) => return Err(error.into()),
         }
         if self.registry.service(&key.0)?.startup_policy == ServiceStartupPolicy::OnDemand {
@@ -3505,6 +3853,9 @@ impl ServiceController {
             Err(DurableServiceStoreError::ProcessOwner(
                 ProcessOwnerError::EventWaitTimeout | ProcessOwnerError::SupervisorExitTimeout,
             )) => Ok(()),
+            // The store retained the exact exit proof. The controller still
+            // owns the terminal receipt and retries it on the next tick.
+            Err(error) if error.is_database_busy() => Ok(()),
             Err(error) => Err(error.into()),
         }
     }
@@ -3525,8 +3876,11 @@ impl ServiceController {
         Ok(())
     }
 
-    fn schedule_eager_restarts(&mut self, now_ms: u64) -> Result<(), ServiceEngineError> {
-        let snapshots = self.refresh_snapshots()?;
+    fn schedule_eager_restarts(
+        &mut self,
+        now_ms: u64,
+        snapshots: &ServiceSnapshots,
+    ) -> Result<(), ServiceEngineError> {
         for service_id in self.service_ids() {
             let snapshot = snapshots
                 .get(&service_id)
@@ -3570,20 +3924,19 @@ impl ServiceController {
                 }
                 continue;
             }
-            if !(service_state_allows_automatic_eager_restart(snapshot.status.state)
-                    || snapshot_awaits_bounded_restart(snapshot))
+            let local_due = self.next_eager_attempt_ms.get(&service_id).copied();
+            let due = if snapshot.status.state == RuntimeServiceState::AvailableButStopped {
+                // Only an explicit retry or a deferred initial start creates
+                // this obligation. A stopped service alone never starts a tree.
+                local_due
+            } else if service_state_allows_automatic_eager_restart(snapshot.status.state)
+                || snapshot_awaits_bounded_restart(snapshot)
             {
-                continue;
-            }
-            let Some(durable_due) = snapshot.restart.next_attempt_at_ms() else {
-                continue;
+                snapshot.restart.next_attempt_at_ms().map(|due| due.max(local_due.unwrap_or(due)))
+            } else {
+                None
             };
-            let local_due = self
-                .next_eager_attempt_ms
-                .get(&service_id)
-                .copied()
-                .unwrap_or(durable_due);
-            if now_ms >= durable_due.max(local_due) {
+            if due.is_some_and(|due| now_ms >= due) {
                 if let Err(error) = self.require_dependencies_ready(&service_id) {
                     if matches!(&error, ServiceEngineError::RequiredServiceUnavailable(_)) {
                         self.next_eager_attempt_ms
@@ -3635,18 +3988,7 @@ impl ServiceController {
         // durable row: history is never deleted. A stopped one with no leases
         // is inert, so it is left out of the engine instead of refusing to
         // start; one still running or leased remains a real invariant fault.
-        let live_unregistered = snapshots.values().any(|snapshot| {
-            snapshot.active_leases > 0
-                || snapshot.pending_leases > 0
-                || !matches!(
-                    snapshot.status.state,
-                    RuntimeServiceState::AvailableButStopped
-                        | RuntimeServiceState::Failed
-                        | RuntimeServiceState::InstallationUnavailable
-                        | RuntimeServiceState::ResourceBlocked
-                )
-        });
-        if live_unregistered {
+        if snapshots.values().any(unregistered_service_is_live) {
             return Err(ServiceEngineError::Invariant(
                 "durable store contained an unregistered service",
             ));
@@ -3656,6 +3998,10 @@ impl ServiceController {
 
     fn refresh_and_reconcile(&mut self) -> Result<(), ServiceEngineError> {
         let snapshots = self.refresh_snapshots()?;
+        self.reconcile_snapshots(&snapshots)
+    }
+
+    fn reconcile_snapshots(&mut self, snapshots: &ServiceSnapshots) -> Result<(), ServiceEngineError> {
         let mut statuses = Vec::with_capacity(snapshots.len());
         for service_id in self.registry.service_ids_in_dependency_order() {
             let snapshot = snapshots
@@ -3675,15 +4021,13 @@ impl ServiceController {
         {
             open_runtime_admission_if_running(&self.shutdown)?;
         }
-        self.reconcile_held_leases(&snapshots)
+        self.reconcile_held_leases(snapshots)
     }
 
     fn reconcile_held_leases(
         &mut self,
         snapshots: &BTreeMap<String, DurableServiceSnapshot>,
     ) -> Result<(), ServiceEngineError> {
-        let now_ms = self.clock.now_ms();
-        let now = Instant::now();
         let dashboard_id =
             breadboard_runtime_core::TrustedServiceEnvironmentProfile::Dashboard.service_id();
         let dashboard = snapshots
@@ -3693,9 +4037,17 @@ impl ServiceController {
             ))?;
         let lease_ids = self.held_leases.keys().cloned().collect::<Vec<_>>();
         for lease_id in lease_ids {
-            let Some(held) = self.held_leases.get(&lease_id) else {
+            // Another waiter for this same service may just have reacquired
+            // or disconnected. Its transaction advanced last_observed_at.
+            let now_ms = self.clock.now_ms();
+            let now = Instant::now();
+            let Some(held) = self.held_leases.get_mut(&lease_id) else {
                 continue;
             };
+            if let Some(request) = held.pending_release.take() {
+                self.try_release_held_lease(lease_id, request, now_ms)?;
+                continue;
+            }
             let pending_deadline_expired = held
                 .pending_deadline
                 .is_some_and(|deadline| now >= deadline);
@@ -3856,6 +4208,9 @@ impl ServiceController {
             Ok(_) | Err(DurableServiceStoreError::LeaseNotFound(_)) => {}
             Err(error) => {
                 self.held_leases.insert(lease_id.to_owned(), held);
+                if error.is_database_busy() {
+                    return Ok(());
+                }
                 return Err(error.into());
             }
         }
@@ -3958,27 +4313,7 @@ impl ServiceController {
     }
 
     fn revoke_held_lease(&mut self, lease_id: &str, now_ms: u64) -> Result<(), ServiceEngineError> {
-        let mut held = self
-            .held_leases
-            .remove(lease_id)
-            .ok_or(ServiceEngineError::Invariant(
-                "revoked service lease disappeared",
-            ))?;
-        match self.store.release_durable_service_lease(
-            &held.claim,
-            ServiceLeaseReleaseReason::Disconnect,
-            now_ms,
-        ) {
-            Ok(_) | Err(DurableServiceStoreError::LeaseNotFound(_)) => {}
-            Err(error) => {
-                self.held_leases.insert(lease_id.to_owned(), held);
-                return Err(error.into());
-            }
-        }
-        if let Some(reply) = held.pending_reply.take() {
-            let _ = reply.send_control(Err(RuntimeServiceControlError::Unavailable));
-        }
-        self.remember_release(lease_id.to_owned(), now_ms);
+        self.try_release_held_lease(lease_id.to_owned(), PendingLeaseRelease::Disconnect, now_ms)?;
         Ok(())
     }
 
@@ -4001,18 +4336,10 @@ impl ServiceController {
         if reply.send_control(Ok(response)) {
             return Ok(());
         }
-        let held = self
-            .held_leases
-            .remove(lease_id)
-            .expect("undeliverable lease must remain present");
+        // The reply channel closed. Use the same idempotent disconnect path
+        // as a superseded owner, retaining the claim on a real store error.
         let now_ms = self.clock.now_ms();
-        self.store.release_durable_service_lease(
-            &held.claim,
-            ServiceLeaseReleaseReason::Disconnect,
-            now_ms,
-        )?;
-        self.remember_release(lease_id.to_owned(), now_ms);
-        Ok(())
+        self.revoke_held_lease(lease_id, now_ms)
     }
 
     fn fresh_lease_id(&self) -> Result<String, ServiceEngineError> {
@@ -4072,6 +4399,7 @@ impl ServiceController {
         self.next_readiness_probe.remove(key);
         self.launch_retry_attempted.remove(key);
         self.pending_terminals.remove(key);
+        self.pending_supervision_losses.remove(key);
         self.stops.remove(key);
     }
 
@@ -4084,8 +4412,8 @@ impl ServiceController {
         // start (which by construction never crossed CreateProcess) or fences
         // the failed stop acknowledgement before this value is released.
         match self.quarantined_intent.take() {
-            Some(QuarantinedIntent::Claim(_claim)) => {}
-            Some(QuarantinedIntent::Launch(_claim, _request)) => {}
+            Some(HeldServiceIntent::Claim(_claim)) => {}
+            Some(HeldServiceIntent::Launch(_claim, _request)) => {}
             None => {}
         }
         self.fail_pending_acquires();
@@ -4120,6 +4448,9 @@ impl ServiceController {
     }
 
     fn fail_pending_acquires(&mut self) {
+        for (_, pending) in std::mem::take(&mut self.pending_service_retries) {
+            let _ = pending.reply.send(Err(RuntimeServiceControlError::Unavailable));
+        }
         for pending in self.pending_service_acquires.drain(..) {
             let _ = pending.reply.send_control(Err(RuntimeServiceControlError::Unavailable));
         }
@@ -4379,22 +4710,29 @@ fn occurrence_payload(
     })
 }
 
-fn validate_background_result_envelope(
-    envelope: &BackgroundResultEnvelope,
-    job: &JobRecord,
-) -> Result<(), ServiceEngineError> {
-    if envelope.protocol_version != 1
-        || envelope.identity.job_id != job.job_id
-        || envelope.identity.attempt != job.attempt
-        || Some(envelope.identity.worker_instance_id.as_str()) != job.worker_instance_id.as_deref()
-        || envelope.completion_sequence == 0
-        || envelope.completion_sequence != job.last_worker_sequence
-    {
-        return Err(ServiceEngineError::Invariant(
-            "background result identity escaped its worker fence",
-        ));
+impl BackgroundResultEnvelope {
+    fn matches_job(&self, job: &JobRecord) -> bool {
+        self.protocol_version == 1
+            && self.identity.job_id == job.job_id
+            && self.identity.attempt == job.attempt
+            && Some(self.identity.worker_instance_id.as_str()) == job.worker_instance_id.as_deref()
+            && self.completion_sequence != 0
+            && self.completion_sequence == job.last_worker_sequence
     }
-    Ok(())
+}
+
+fn invalid_result_file(error: &PathError) -> bool {
+    // Never follow a changed link or retry through an untrusted path.
+    // Loss of the root authority itself remains a controller error.
+    matches!(
+        error,
+        PathError::Io(_)
+            | PathError::FileChanged
+            | PathError::NotRegularFile
+            | PathError::MultipleHardLinks
+            | PathError::ReparsePoint
+            | PathError::OversizedFile { .. }
+    )
 }
 
 fn dashboard_generation_can_own_lease(
@@ -4553,6 +4891,18 @@ fn service_acquire_wait_fits_deadline(
     now.checked_add(delay).is_some_and(|due| due < deadline)
 }
 
+/// Only for core transitions that restore the exact process authority on
+/// failure. A busy writer leaves the same phase to advance on a later tick.
+fn retained_service_step<T>(
+    step: Result<T, DurableServiceStoreError>,
+) -> Result<Option<T>, ServiceEngineError> {
+    match step {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.is_database_busy() => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn resource_blocked_eager_recheck_due(now_ms: u64, next_attempt_ms: Option<u64>) -> bool {
     next_attempt_ms.is_none_or(|due| now_ms >= due)
 }
@@ -4566,6 +4916,22 @@ fn service_state_allows_automatic_eager_restart(state: RuntimeServiceState) -> b
 /// durable restart schedule rather than from that projection.
 fn snapshot_awaits_bounded_restart(snapshot: &DurableServiceSnapshot) -> bool {
     matches!(snapshot.restart, DurableServiceRestartStatus::Deferred(_))
+}
+
+fn unregistered_service_is_live(snapshot: &DurableServiceSnapshot) -> bool {
+    if snapshot.active_leases > 0 || snapshot.pending_leases > 0 {
+        return true;
+    }
+    match snapshot.status.state {
+        RuntimeServiceState::AvailableButStopped
+        | RuntimeServiceState::Failed
+        | RuntimeServiceState::InstallationUnavailable
+        | RuntimeServiceState::ResourceBlocked => false,
+        // Only a failed generation can have a durable deferred restart. Its
+        // public "starting" projection does not mean a process exists.
+        RuntimeServiceState::Starting => !snapshot_awaits_bounded_restart(snapshot),
+        _ => true,
+    }
 }
 
 fn eager_start_requires_fresh_host_retry(
@@ -4584,6 +4950,7 @@ fn eager_start_requires_fresh_host_retry(
 
 fn expected_acquire_error(error: &DurableServiceStoreError) -> Option<RuntimeServiceControlError> {
     match error {
+        error if error.is_database_busy() => Some(RuntimeServiceControlError::Unavailable),
         DurableServiceStoreError::ServiceNotFound(_) => Some(RuntimeServiceControlError::NotFound),
         DurableServiceStoreError::Lease(
             ServiceLeaseError::LeaseLimitReached { .. }
@@ -4604,6 +4971,7 @@ fn expected_acquire_error(error: &DurableServiceStoreError) -> Option<RuntimeSer
 
 fn expected_release_error(error: &DurableServiceStoreError) -> Option<RuntimeServiceControlError> {
     match error {
+        error if error.is_database_busy() => Some(RuntimeServiceControlError::Unavailable),
         DurableServiceStoreError::LeaseNotFound(_) => Some(RuntimeServiceControlError::NotFound),
         DurableServiceStoreError::Store(StoreError::AdmissionClosed) => {
             Some(RuntimeServiceControlError::Unavailable)
@@ -4659,6 +5027,10 @@ fn admitted_schedule_job(result: Result<JobRecord, RegistryError>) -> Result<Opt
     match result {
         Ok(job) => Ok(Some(job)),
         Err(RegistryError::Store(StoreError::AdmissionClosed)) => Ok(None),
+        // A writer may arrive between the last outbox poll and submission.
+        // The schedule key contains the same durable decision epoch or due
+        // time next tick. No worker starts directly from this call.
+        Err(RegistryError::Store(error)) if error.is_database_busy() => Ok(None),
         Err(error) => Err(error.into()),
     }
 }
@@ -4859,6 +5231,129 @@ fn system_time_ms() -> u64 {
 mod tests {
     use super::*;
 
+    fn pending_schedule(id: &str, kind: RuntimeScheduleKind) -> RuntimeScheduleSnapshot {
+        RuntimeScheduleSnapshot {
+            schedule_id: id.into(),
+            kind,
+            desired_state: RuntimeScheduleDesiredState::Stopped,
+            decision_epoch: 3,
+            owner_user_id: None,
+            initial_delay_ms: None,
+            interval_ms: None,
+            next_fire_at_ms: None,
+            pending_due_at_ms: None,
+            inflight_job_id: None,
+            reconcile_trigger: Some(RuntimeReconcileTrigger::Startup),
+            reconcile_requested_state: None,
+            reconcile_owner_user_id: None,
+            reconcile_job_id: Some("job3".into()),
+            launch_configuration: None,
+            configuration_fingerprint: None,
+        }
+    }
+
+    #[test]
+    fn worker_decision_requires_matching_binding_valid_timing_and_mailbox_owner() {
+        let mut schedule = pending_schedule("email-poll", RuntimeScheduleKind::Dynamic);
+        let valid = serde_json::json!({
+            "kind": "runtime-schedule-reconciliation",
+            "scheduleId": "email-poll",
+            "decisionEpoch": 3,
+            "desiredState": "running",
+            "ownerUserId": 7,
+            "initialDelayMs": 0,
+            "intervalMs": MAX_TIMEOUT_MS,
+            "reason": "configured",
+        });
+        let accepts = |value, snapshot: &RuntimeScheduleSnapshot| {
+            serde_json::from_value::<BackgroundReconcileResult>(value)
+                .is_ok_and(|result| result.matches_schedule(snapshot))
+        };
+        assert!(accepts(valid.clone(), &schedule));
+        for (field, invalid) in [
+            ("kind", serde_json::json!("unrecognized")),
+            ("scheduleId", serde_json::json!("skills-catalog-refresh")),
+            ("decisionEpoch", serde_json::json!(2)),
+            ("initialDelayMs", serde_json::json!(MAX_TIMEOUT_MS + 1)),
+            ("intervalMs", serde_json::json!(0)),
+            ("intervalMs", serde_json::json!(MAX_TIMEOUT_MS + 1)),
+            ("ownerUserId", serde_json::json!(0)),
+            ("ownerUserId", serde_json::json!(MAX_JSON_SAFE_INTEGER + 1)),
+            ("ownerUserId", serde_json::json!(null)),
+            ("reason", serde_json::json!("   ")),
+            ("reason", serde_json::json!("x".repeat(8193))),
+        ] {
+            let mut value = valid.clone();
+            value[field] = invalid;
+            assert!(!accepts(value, &schedule), "{field}");
+        }
+        let mut anonymous = valid.clone();
+        anonymous["ownerUserId"] = serde_json::Value::Null;
+        anonymous["desiredState"] = "stopped".into();
+        assert!(accepts(anonymous.clone(), &schedule));
+        anonymous["scheduleId"] = "skills-catalog-refresh".into();
+        anonymous["desiredState"] = "running".into();
+        assert!(accepts(
+            anonymous,
+            &pending_schedule("skills-catalog-refresh", RuntimeScheduleKind::Dynamic)
+        ));
+        schedule.reconcile_trigger = Some(RuntimeReconcileTrigger::Explicit);
+        schedule.reconcile_requested_state = Some(RuntimeScheduleDesiredState::Running);
+        schedule.reconcile_owner_user_id = Some(8);
+        assert!(!accepts(valid.clone(), &schedule));
+        schedule.reconcile_owner_user_id = Some(7);
+        assert!(accepts(valid.clone(), &schedule));
+        schedule.reconcile_requested_state = Some(RuntimeScheduleDesiredState::Stopped);
+        assert!(!accepts(valid.clone(), &schedule));
+        schedule.reconcile_trigger = None;
+        assert!(!accepts(valid, &schedule));
+    }
+
+    #[test]
+    fn worker_gateway_decision_cannot_cross_services_epochs_or_owners() {
+        let mut schedule = pending_schedule("telegram-gateway", RuntimeScheduleKind::Gateway);
+        let mut value = serde_json::json!({
+            "kind": "runtime-service-reconciliation",
+            "gateway": "telegram",
+            "serviceId": "telegram-gateway",
+            "decisionEpoch": 3,
+            "desiredState": "running",
+            "ownerUserId": 7,
+            "reason": "configured",
+        });
+        let accepts = |value, snapshot: &RuntimeScheduleSnapshot| {
+            serde_json::from_value::<BackgroundReconcileResult>(value)
+                .is_ok_and(|result| result.matches_schedule(snapshot))
+        };
+        assert!(accepts(value.clone(), &schedule));
+        schedule.decision_epoch = 4;
+        assert!(!accepts(value.clone(), &schedule));
+        schedule.decision_epoch = 3;
+        value["gateway"] = "whatsapp".into();
+        assert!(!accepts(value.clone(), &schedule));
+        value["gateway"] = "telegram".into();
+        value["ownerUserId"] = serde_json::Value::Null;
+        assert!(!accepts(value.clone(), &schedule));
+        value["desiredState"] = "stopped".into();
+        assert!(accepts(value, &schedule));
+    }
+
+    #[test]
+    fn worker_result_refusals_do_not_mask_loss_of_root_authority() {
+        assert!(invalid_result_file(&PathError::Io(
+            io::ErrorKind::NotFound.into()
+        )));
+        assert!(invalid_result_file(&PathError::OversizedFile {
+            maximum_bytes: 10
+        }));
+        assert!(invalid_result_file(&PathError::MultipleHardLinks));
+        assert!(invalid_result_file(&PathError::FileChanged));
+        assert!(invalid_result_file(&PathError::ReparsePoint));
+        assert!(!invalid_result_file(&PathError::RootChanged("data")));
+        assert!(!invalid_result_file(&PathError::WrongAuthority("data")));
+        assert!(!invalid_result_file(&PathError::EscapedRoot("data")));
+    }
+
     #[test]
     fn terminal_service_restart_failures_are_expected_unavailability() {
         for error in [
@@ -4899,6 +5394,35 @@ mod tests {
     }
 
     #[test]
+    fn a_full_controller_queue_does_not_drop_a_live_worker_release() {
+        let (commands, receiver) = mpsc::sync_channel(1);
+        let control = WorkerServiceDependencyControl {
+            commands,
+            service_acquire_timeouts: Arc::new(BTreeMap::new()),
+            shutdown_released_leases: Arc::new(AtomicBool::new(false)),
+        };
+        assert!(control.commands.try_send(ControllerCommand::Shutdown).is_ok());
+        let worker = control.clone();
+        let release = thread::spawn(move || worker.release(WorkerServiceDependencyLease {
+            lease_id: "held".into(),
+            service_id: "chatmock".into(),
+        }));
+        thread::sleep(Duration::from_millis(100));
+        assert!(!release.is_finished(), "queue pressure lost the release");
+        assert!(matches!(receiver.recv(), Ok(ControllerCommand::Shutdown)));
+        let ControllerCommand::ReleaseWorkerDependency { lease_id, reply } =
+            receiver.recv_timeout(Duration::from_secs(3)).unwrap()
+        else {
+            panic!("expected the original release");
+        };
+        assert_eq!(lease_id, "held");
+        assert!(!release.is_finished());
+        reply.send(Ok(RuntimeServiceLeaseReleaseResponse { ok: true, released: true })).unwrap();
+        assert_eq!(release.join().unwrap(), Ok(()));
+        assert!(matches!(receiver.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    }
+
+    #[test]
     fn worker_release_after_shutdown_requires_a_committed_lease_drain() {
         let (commands, receiver) = mpsc::sync_channel(1);
         let control = WorkerServiceDependencyControl {
@@ -4914,14 +5438,23 @@ mod tests {
         let held = lease.clone();
         let release = thread::spawn(move || worker.release(held));
         let queued = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
-        // A full queue is still an error while the service transaction has
-        // not committed, even if a shutdown command has already been sent.
+        // A full queue is not proof of release, even if a shutdown command
+        // has already been sent. A deadline still bounds the wait.
         assert!(control.commands.try_send(ControllerCommand::Shutdown).is_ok());
-        assert_eq!(control.release(lease.clone()), Err(RuntimeServiceControlError::Unavailable));
+        assert_eq!(
+            control.enqueue(ControllerCommand::Shutdown, Instant::now()),
+            Err(RuntimeServiceControlError::Unavailable)
+        );
+        let other = control.clone();
+        let blocked = lease.clone();
+        let waiting = thread::spawn(move || other.release(blocked));
+        thread::sleep(Duration::from_millis(50));
+        assert!(!waiting.is_finished());
         control.shutdown_released_leases.store(true, Ordering::Release);
         // The controller can still be draining process trees and holding the
         // queued reply channel open. The worker must not block on that drain.
         assert_eq!(release.join().unwrap(), Ok(()));
+        assert_eq!(waiting.join().unwrap(), Ok(()));
         drop(queued);
         drop(receiver);
         assert_eq!(control.release(lease), Ok(()));
@@ -5372,6 +5905,38 @@ mod tests {
     }
 
     #[test]
+    fn retired_service_with_a_deferred_retry_cannot_block_a_new_manifest() {
+        let mut removed = failed_service_snapshot(7, DurableServiceRestartSchedule {
+            eligible_at_ms: 110,
+            window_ends_at_ms: 1_100,
+            attempts_in_window: 1,
+            maximum_restarts: 2,
+            window_exhausted: false,
+        });
+        removed.status.state = RuntimeServiceState::Starting;
+        assert!(!unregistered_service_is_live(&removed));
+        removed.pending_leases = 1;
+        assert!(unregistered_service_is_live(&removed));
+        removed.pending_leases = 0;
+        removed.active_leases = 1;
+        assert!(unregistered_service_is_live(&removed));
+        removed.active_leases = 0;
+        removed.restart = DurableServiceRestartStatus::Idle {
+            attempts_in_window: 0,
+            window_ends_at_ms: None,
+        };
+        for state in [
+            RuntimeServiceState::Starting,
+            RuntimeServiceState::Ready,
+            RuntimeServiceState::Busy,
+            RuntimeServiceState::Stopping,
+        ] {
+            removed.status.state = state;
+            assert!(unregistered_service_is_live(&removed));
+        }
+    }
+
+    #[test]
     fn a_crashed_generation_awaiting_restart_releases_its_held_lease() {
         let schedule = DurableServiceRestartSchedule {
             eligible_at_ms: 110,
@@ -5545,7 +6110,7 @@ mod tests {
     }
 
     #[test]
-    fn scheduled_admission_can_defer_only_when_the_store_closed_its_gate() {
+    fn scheduled_admission_defers_a_closed_gate_but_rejects_bad_requests() {
         assert!(matches!(admitted_schedule_job(Err(RegistryError::Store(StoreError::AdmissionClosed))), Ok(None)));
         let invalid = RegistryError::Store(StoreError::InvalidInput("bad schedule".into()));
         assert!(matches!(admitted_schedule_job(Err(invalid)), Err(ServiceEngineError::Registry(_))));

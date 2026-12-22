@@ -24,7 +24,9 @@ only wants chat. Absence is reported as a 503 naming the install command
 rather than a stack trace.
 """
 
+from copy import copy
 import gc
+import math
 import os
 import threading
 import time
@@ -67,14 +69,22 @@ _local_lock = threading.Lock()
 # A loaded model holds ~400 MB of RAM (and more of ChatMock's commit limit).
 # Breadboard embeds in bursts — a chat's background backfill, a Garden index —
 # so an idle model is let go and reloaded (a second or two) on the next use.
-IDLE_UNLOAD_SECONDS = float(os.getenv("CHATMOCK_EMBEDDING_IDLE_SECONDS") or 600)
+def _idle_seconds() -> float:
+    try:
+        seconds = float(os.getenv("CHATMOCK_EMBEDDING_IDLE_SECONDS") or 600)
+    except ValueError:
+        return 600.0
+    return seconds if math.isfinite(seconds) else 600.0
+
+
+IDLE_UNLOAD_SECONDS = _idle_seconds()
 _independent_expiry = os.getenv("BREADBOARD_CHATMOCK_IDLE_MODELS") == "1"
 _model_users: Dict[str, int] = {}
 _last_used: Dict[str, float] = {}
 _reaper: threading.Thread | None = None
 
 
-def _retire_idle(now: float) -> tuple[list[Any], float | None]:
+def _retire_idle(now: float, *, immediately: bool = False) -> tuple[list[Any], float | None]:
     """Caller holds _local_lock. Never retire an engine with an open iterator."""
     retired = []
     delay = None
@@ -82,7 +92,7 @@ def _retire_idle(now: float) -> tuple[list[Any], float | None]:
         if _model_users.get(name) or (not _independent_expiry and _model_users):
             continue
         remaining = _last_used.get(name, now) + IDLE_UNLOAD_SECONDS - now
-        if remaining <= 0:
+        if immediately or remaining <= 0:
             retired.append(_local_models.pop(name))
             _last_used.pop(name, None)
         else:
@@ -109,6 +119,7 @@ def _reap_idle_models() -> None:
 
 def _release_local(name: str) -> None:
     global _reaper
+    retired = []
     with _local_lock:
         _model_users[name] -= 1
         if not _model_users[name]:
@@ -121,8 +132,18 @@ def _release_local(name: str) -> None:
             # Preserve the shared idle window in the default configuration.
             _last_used.update(dict.fromkeys(_local_models, now))
         if _local_models and _reaper is None and IDLE_UNLOAD_SECONDS > 0:
-            _reaper = threading.Thread(target=_reap_idle_models, name="embedding-idle-unload", daemon=True)
-            _reaper.start()
+            try:
+                reaper = threading.Thread(target=_reap_idle_models, name="embedding-idle-unload", daemon=True)
+                reaper.start()
+                _reaper = reaper
+            except (RuntimeError, OSError, MemoryError):
+                # The model can be the largest allocation in the gateway.
+                # If the OS cannot start an idle timer, release unused models
+                # now. Preserve active iterators and the caller's result.
+                retired, _ = _retire_idle(now, immediately=True)
+    # Native finalizers can wait for inference threads. Drop references only
+    # after releasing the lock needed by other requests.
+    retired.clear()
 
 
 class EmbeddingError(RuntimeError):
@@ -202,6 +223,87 @@ def model_cache_dir() -> str:
     return os.path.join(get_home_dir(), "embedding-models")
 
 
+class _BatchSession:
+    """A request-local view of a shared session. Reuse scratch space between runs."""
+
+    def __init__(self, session, batches: int, release):
+        self._session = session
+        self._batches = batches
+        self._release = release
+
+    def __getattr__(self, name):
+        return getattr(self._session, name)
+
+    def run(self, output_names, input_feed, *args, **kwargs):
+        self._batches -= 1
+        if self._batches == 0 and not args and not kwargs:
+            # Release unused arena blocks after the last batch, keeping
+            # weights and the shared model available for the next query.
+            return self._session.run(output_names, input_feed, self._release)
+        return self._session.run(output_names, input_feed, *args, **kwargs)
+
+
+def _embedding_factory(text_embedding):
+    """Keep FastEmbed's model selection, with a session-local idle policy."""
+    # FastEmbed is optional and its oldest supported releases don't all
+    # provide this hook. Leave their original backend intact.
+    try:
+        from fastembed.text.onnx_embedding import OnnxTextEmbedding
+    except ImportError:
+        return text_embedding
+    registry = getattr(text_embedding, "EMBEDDINGS_REGISTRY", ())
+    if OnnxTextEmbedding not in registry or not hasattr(OnnxTextEmbedding, "add_extra_session_options"):
+        return text_embedding
+
+    class LocalOnnxEmbedding(OnnxTextEmbedding):
+        @classmethod
+        def add_extra_session_options(cls, session_options, extra_options):
+            super().add_extra_session_options(session_options, extra_options)
+            # Several Gardens can index at once. Let the existing workers
+            # sleep between operators as well as after the final request.
+            # Keep the model, thread count and batching unchanged.
+            session_options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+            session_options.add_session_config_entry("session.force_spinning_stop", "1")
+
+        def embed(self, documents, batch_size=256, parallel=None, **kwargs):
+            session = getattr(self, "model", None)
+            owner = self
+            if (
+                session is not None
+                and parallel is None
+                and isinstance(documents, list)
+                and 0 < batch_size < len(documents)
+            ):
+                try:
+                    from onnxruntime import RunOptions
+                    if (
+                        session.get_session_options().enable_cpu_mem_arena
+                        and session.get_providers() == ["CPUExecutionProvider"]
+                    ):
+                        release = RunOptions()
+                        release.add_run_config_entry("memory.enable_memory_arena_shrinkage", "cpu:0")
+                        # Never swap the session on the shared engine. Another
+                        # request may be halfway through its own iterator.
+                        owner = copy(self)
+                        if owner is not self:
+                            batches = math.ceil(len(documents) / batch_size)
+                            owner.model = _BatchSession(session, batches, release)
+                except (ImportError, AttributeError, TypeError, RuntimeError):
+                    owner = self  # Older FastEmbed or ONNX Runtime.
+            return super(LocalOnnxEmbedding, owner).embed(
+                documents, batch_size=batch_size, parallel=parallel, **kwargs
+            )
+
+    class LocalTextEmbedding(text_embedding):
+        # Never change FastEmbed's registry for other users of the package.
+        EMBEDDINGS_REGISTRY = [
+            LocalOnnxEmbedding if entry is OnnxTextEmbedding else entry
+            for entry in registry
+        ]
+
+    return LocalTextEmbedding
+
+
 def _load_local(name: str):
     cached = _local_models.get(name)
     if cached is not None:
@@ -218,7 +320,8 @@ def _load_local(name: str):
         cache_dir = model_cache_dir()
         try:
             os.makedirs(cache_dir, exist_ok=True)
-            model = TextEmbedding(model_name=fastembed_id, cache_dir=cache_dir)
+            factory = _embedding_factory(TextEmbedding)
+            model = factory(model_name=fastembed_id, cache_dir=cache_dir)
         except Exception as exc:
             # The first use downloads the ONNX weights; no network means no
             # model, and that is worth saying plainly.
@@ -237,10 +340,9 @@ def embed_local(model: str, texts: List[str]) -> Tuple[List[List[float]], str, i
         _model_users[name] = _model_users.get(name, 0) + 1
     try:
         engine = _load_local(name)
-        # batch_size=2: ONNX Runtime keeps its memory arena at the largest batch
-        # it has seen. Sixteen 1,500-character texts committed ~950 MB in eights
-        # and ~745 MB in twos, and twos were faster (0.99 s vs 1.18 s; measured
-        # 2026-12-05). One at a time saved little more and was slower.
+        # Twos keep the peak small even before the last batch releases
+        # scratch space. Changing the batch shape can also change the
+        # numerical output of a quantized model.
         vectors = [[float(value) for value in vector] for vector in engine.embed(texts, batch_size=2)]
     except EmbeddingError:
         raise

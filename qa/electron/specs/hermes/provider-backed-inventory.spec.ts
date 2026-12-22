@@ -219,7 +219,7 @@ test("Hermes provider-backed scenario inventory", async ({ qa }) => {
   });
 
   await run("terminal-command-completion", async () => {
-    if (new URL(page.url()).pathname !== "/dashboard") {
+    if (new URL(page.url()).pathname !== "/terminal") {
       await page.getByRole("link", { name: "Back to dashboard", exact: true }).click();
     }
     await openTerminal(page, 60_000);

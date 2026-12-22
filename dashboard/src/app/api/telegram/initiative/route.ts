@@ -5,6 +5,7 @@ import { runInitiativePass } from "@/lib/initiative/engine.ts";
 import { getInitiativeStore } from "@/lib/initiative/instance.ts";
 import { initiativeDeps } from "@/lib/initiative/runtime.ts";
 import { getTelegramStore } from "@/lib/telegram/instance.ts";
+import { invalidateRecommendations } from "@/lib/recommendations/service.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -60,8 +61,10 @@ export async function PATCH(request: Request) {
       quietEnd: body.quietEnd,
       sources: body.sources,
       morningBrief: body.morningBrief,
+      briefOnActivity: body.briefOnActivity,
       callFirst: body.callFirst,
     });
+    if (body.sources) invalidateRecommendations(userId);
     if (typeof body.stopWatching === "string" && body.stopWatching) {
       store.setItemStatus(userId, body.stopWatching, "closed", Date.now());
     }

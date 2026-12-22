@@ -49,6 +49,7 @@ import {
   FEYNMAN_TOOLS,
   PRODUCT_SEARCH_TOOLS,
   CHAT_SEARCH_TOOLS,
+  BOOK_ARCHIVE_TOOLS,
   CHAT_COORDINATION_TOOLS,
   BAMBU_TOOLS,
   NOTIFICATION_TOOLS,
@@ -279,6 +280,7 @@ export const BROKERED_TOOLS: readonly string[] = [
       ...FEYNMAN_TOOLS,
       ...PRODUCT_SEARCH_TOOLS,
       ...CHAT_SEARCH_TOOLS,
+      ...BOOK_ARCHIVE_TOOLS,
       ...CHAT_COORDINATION_TOOLS,
       ...BAMBU_TOOLS,
       ...NOTIFICATION_TOOLS,
@@ -921,7 +923,7 @@ function buildToolMap(
   for (const tool of BAMBU_TOOLS) {
     map[tool] = authenticated && (surface === "dashboard_terminal" || surface === "garden_chat");
   }
-  for (const tool of CHAT_SEARCH_TOOLS) {
+  for (const tool of [...CHAT_SEARCH_TOOLS, ...BOOK_ARCHIVE_TOOLS]) {
     map[tool] = authenticated && (surface === "dashboard_terminal" || surface === "garden_chat");
   }
   for (const tool of CHAT_COORDINATION_TOOLS) {
@@ -1075,7 +1077,7 @@ function buildToolMap(
     for (const tool of FEYNMAN_TOOLS) map[tool] = false;
     for (const tool of PRODUCT_SEARCH_TOOLS) map[tool] = false;
     for (const tool of BAMBU_TOOLS) map[tool] = false;
-    for (const tool of CHAT_SEARCH_TOOLS) map[tool] = false;
+    for (const tool of [...CHAT_SEARCH_TOOLS, ...BOOK_ARCHIVE_TOOLS]) map[tool] = false;
     for (const tool of CHAT_COORDINATION_TOOLS) map[tool] = false;
     for (const tool of NOTIFICATION_TOOLS) map[tool] = false;
     for (const tool of PROCESS_STATUS_TOOLS) map[tool] = false;

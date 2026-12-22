@@ -1,3 +1,5 @@
+import { DECISIONS_MODEL } from "./ai-models.ts";
+
 /**
  * Browser helper for chat surfaces whose history is local-only. Canonical
  * conversations run the same title request on the server as part of their
@@ -9,6 +11,7 @@ export async function requestChatTitleFromFirstMessage(
 ): Promise<string | null> {
   const firstPrompt = message.trim();
   if (!firstPrompt) return null;
+  if (model === DECISIONS_MODEL) return firstPrompt.replace(/\s+/g, " ").slice(0, 80);
   try {
     const response = await fetch("/api/chat-title", {
       method: "POST",

@@ -7,6 +7,7 @@ import {
 } from "@/lib/hermes/route-helpers.ts";
 import { capabilityForInternalToolRequest } from "@/lib/hermes/tool-service-auth.ts";
 import { tokenAllows, verifyCapabilityToken } from "@/lib/hermes/capability-token.ts";
+import { documentExcerpt } from "@/lib/document-skills/reading.ts";
 import {
   getRuntimeSessionById,
   recordAuditEvent,
@@ -20,15 +21,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
-/** Bound on one tool result, so a chapter can never blow out the context. */
-const MAX_FILE_CHARS = 24_000;
-
-// Model-invoked reader for a distilled document skill.
-//
-// The skill's SKILL.md is already in the turn's system prompt; this is how the
-// model opens the rest — one chapter, the glossary, the cheatsheet — when the
-// question needs detail the index does not carry. That on-demand read is the
-// whole point of distilling the document instead of pasting it.
+// Model-invoked reader for exact sources, their indexes and study aids.
 //
 // Authority comes from the capability token minted for this runtime session,
 // and the owning user is resolved from the session row: a model-supplied slug
@@ -48,7 +41,7 @@ export async function POST(request: Request) {
     const session = getRuntimeSessionById(Number(verified.token.breadboardSessionId));
     if (
       !session ||
-      session.user_id === null ||
+      session.user_id === null || session.user_id !== verified.token.userId ||
       runtimeExternalSessionId(session) !== verified.token.hermesSessionId
     ) {
       throw new ApiError(
@@ -77,7 +70,9 @@ export async function POST(request: Request) {
       });
     }
 
-    const files = listSkillFiles(slug);
+    // Enumerating a book stats every part. Only discovery or a missing file
+    // needs the inventory. Reading one named part takes a single lookup.
+    const files = () => listSkillFiles(slug).map(file => file.path);
     const requested = typeof args.file === "string" ? args.file.trim() : "";
     if (!requested) {
       // No file named: answer with the map rather than guessing which one the
@@ -85,7 +80,7 @@ export async function POST(request: Request) {
       return NextResponse.json({
         ok: true,
         tool: "document_skill_read",
-        data: { slug, title: record.title, files: files.map((file) => file.path) },
+        data: { slug, title: record.title, files: files() },
       });
     }
 
@@ -95,18 +90,18 @@ export async function POST(request: Request) {
         ok: false,
         tool: "document_skill_read",
         error: `"${requested}" is not a file in this skill.`,
-        data: { files: files.map((file) => file.path) },
+        data: { files: files() },
       });
     }
 
-    const truncated = content.length > MAX_FILE_CHARS;
-    const excerpt = truncated ? `${content.slice(0, MAX_FILE_CHARS)}\n\n[…truncated…]` : content;
+    const excerpt = documentExcerpt(content, args.offset);
+    if (!excerpt) throw new ApiError(400, "document_offset_invalid", "Use an offset within this file, such as the returned nextOffset.");
     recordAuditEvent({
       eventType: "document_skill.read",
       runtimeSessionId: session.id,
       userId: session.user_id,
       gardenId: session.garden_id,
-      payload: { slug, file: requested, truncated },
+      payload: { slug, file: requested, offset: excerpt.offset, truncated: excerpt.truncated },
     });
     return NextResponse.json({
       ok: true,
@@ -115,8 +110,7 @@ export async function POST(request: Request) {
         slug,
         file: requested,
         title: record.title,
-        truncated,
-        content: excerpt,
+        ...excerpt,
       },
     });
   } catch (error) {

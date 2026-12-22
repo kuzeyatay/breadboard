@@ -168,7 +168,8 @@ def test_plugin_registers_real_request_middleware_and_keeps_tools():
     assert result.trace[0]["source"] == "breadboard-history"
 
 
-def test_real_agent_loop_projects_each_request_without_mutating_cached_prompt(monkeypatch):
+@pytest.fixture
+def capture_agent_requests(monkeypatch):
     """Exercise the actual loop/build-kwargs/middleware/provider seam."""
     from unittest.mock import MagicMock, patch
     from hermes_cli.plugins import PluginManager
@@ -183,10 +184,6 @@ def test_real_agent_loop_projects_each_request_without_mutating_cached_prompt(mo
         agent = AIAgent(model="test/model", api_key="test-key", base_url="https://example.invalid/v1",
                         quiet_mode=True, skip_context_files=True, skip_memory=True, max_iterations=2)
     agent.client = MagicMock()
-    # The real response/persistence boundary strips surrounding whitespace.
-    question, answer = QUESTION.strip(), ANSWER.strip()
-    agent._cached_system_prompt = "Preserve permissions.\n" + framed([("user", question), ("assistant", answer)])
-    cached = agent._cached_system_prompt
     agent._use_prompt_caching = False
     agent._disable_streaming = True
     agent.save_trajectories = False
@@ -203,17 +200,56 @@ def test_real_agent_loop_projects_each_request_without_mutating_cached_prompt(mo
     agent.client.chat.completions.create.side_effect = complete
     with patch.object(agent, "_persist_session"), patch.object(agent, "_save_trajectory"), \
          patch.object(agent, "_cleanup_task_resources"):
-        first = agent.run_conversation("Explain the pressure.", conversation_history=[
-            {"role": "user", "content": question}, {"role": "assistant", "content": answer}])
-        assert first["completed"] is True
-        assert agent._cached_system_prompt == cached
-        # A restarted/compacted replay no longer contains the source: the next
-        # real loop call must recover it from the untouched cached prompt.
-        second = agent.run_conversation("Explain the pressure.", conversation_history=[])
-        assert second["completed"] is True
+        yield agent, captured
+
+
+def test_real_agent_loop_projects_each_request_without_mutating_cached_prompt(capture_agent_requests):
+    agent, captured = capture_agent_requests
+    # The real response/persistence boundary strips surrounding whitespace.
+    question, answer = QUESTION.strip(), ANSWER.strip()
+    agent._cached_system_prompt = "Preserve permissions.\n" + framed([("user", question), ("assistant", answer)])
+    cached = agent._cached_system_prompt
+    first = agent.run_conversation("Explain the pressure.", conversation_history=[
+        {"role": "user", "content": question}, {"role": "assistant", "content": answer}])
+    assert first["completed"] is True
+    assert agent._cached_system_prompt == cached
+    # A restarted/compacted replay no longer contains the source: the next
+    # real loop call must recover it from the untouched cached prompt.
+    second = agent.run_conversation("Explain the pressure.", conversation_history=[])
+    assert second["completed"] is True
     assert len(captured) == 2
     systems = ["\n".join(m["content"] for m in r["messages"] if m["role"] in {"system", "developer"}) for r in captured]
     assert answer not in systems[0]
     assert answer in systems[1]
     assert answer in next(m["content"] for m in captured[0]["messages"] if m["role"] == "assistant")
     assert agent._cached_system_prompt == cached
+
+
+def test_standalone_projection_ends_at_the_real_provider_boundary(capture_agent_requests):
+    from agent.turn_context import TURN_CONTEXT_MARKER
+
+    agent, captured = capture_agent_requests
+    agent._cached_system_prompt = "Dashboard rules."
+    old = "Detailed notes from the previous source. " * 120
+    published = "The article mentions a community garden."
+    history = [
+        {"role": "user", "content": "Please read the article."},
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "call_read", "type": "function", "function": {"name": "web_extract", "arguments": "{}"}}]},
+        {"role": "tool", "content": old, "tool_call_id": "call_read"},
+        {"role": "assistant", "content": published},
+    ]
+    prefix = f"Style\n{TURN_CONTEXT_MARKER}\n"
+    grants = "# server_capability_decision\nKeep the current approval rules."
+    agent.ephemeral_system_prompt = prefix + "<!-- breadboard:omit-prior-reads:v1 -->\n\n" + grants
+    first = agent.run_conversation("Mute my speakers.", conversation_history=deepcopy(history))
+    assert first["completed"] is True
+    assert any(old.strip() in (msg.get("content") or "") for msg in first["messages"])
+    agent.ephemeral_system_prompt = prefix + grants
+    second = agent.run_conversation("Go back to that article.", conversation_history=first["messages"])
+    assert second["completed"] is True
+    assert len(captured) == 2
+    sent = ["\n".join(msg.get("content") or "" for msg in call["messages"]) for call in captured]
+    assert "Earlier research omitted" in sent[0] and old.strip() not in sent[0]
+    assert old.strip() in sent[1] and "Earlier research omitted" not in sent[1]
+    assert all(published in body and grants in body for body in sent)

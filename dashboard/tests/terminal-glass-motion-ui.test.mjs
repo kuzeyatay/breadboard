@@ -1,15 +1,28 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import sharp from "sharp";
 import { buildTerminalGlassFixture } from "./helpers/terminal-glass-fixture.mjs";
 import { chromium, expect } from "@playwright/test";
 
-test("Terminal keeps the live toolbar, wallpaper and refracted rings through refresh and Gardens changes", { timeout: 120_000 }, async t => {
-  const { css, js } = await buildTerminalGlassFixture();
+async function glassPage(t) {
   const executablePath = ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe", "/usr/bin/chromium"].find(fs.existsSync);
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1000, height: 760 }, deviceScaleFactor: 1.25 });
+  return page;
+}
+
+async function openTerminal(page, css) {
+  await page.route("https://glass.test/**", route => route.fulfill({ contentType: "text/html",
+    body: '<!doctype html><html data-theme="dark"><body><div id="root"></div></body></html>' }));
+  await page.goto("https://glass.test/new-tab");
+  await page.addStyleTag({ content: css });
+}
+
+test("Terminal keeps the live toolbar, wallpaper and refracted rings through refresh and Gardens changes", { timeout: 120_000 }, async t => {
+  const { css, js } = await buildTerminalGlassFixture({ gardenContents: true });
+  const page = await glassPage(t);
   const errors = [];
   const trial = process.env.BREADBOARD_GLASS_TRIAL !== "0";
   const noDepth = process.env.BREADBOARD_GLASS_NO_DEPTH !== "0";
@@ -18,10 +31,7 @@ test("Terminal keeps the live toolbar, wallpaper and refracted rings through ref
   }
   if (!trial) await page.addInitScript(() => localStorage.setItem("breadboard:pause-hidden-glass", "0"));
   page.on("pageerror", e => errors.push(e.message));
-  await page.route("https://glass.test/**", route => route.fulfill({ contentType: "text/html",
-    body: '<!doctype html><html data-theme="dark"><body><div id="root"></div></body></html>' }));
-  await page.goto("https://glass.test/new-tab");
-  await page.addStyleTag({ content: css });
+  await openTerminal(page, css);
   const setup = fixedTime => {
     if (fixedTime) Date.now = () => fixedTime;
     const state = (browsing = false) => ({
@@ -55,7 +65,13 @@ test("Terminal keeps the live toolbar, wallpaper and refracted rings through ref
     new MutationObserver((_, observer) => {
       const canvas = document.querySelector("[data-ambient-canvas][data-drawing]");
       if (canvas) {
-        window.firstPixel = window.readPixel(canvas);
+        window.firstPixel = window.readPixel(canvas, 0.02, 0.98);
+        // The thumbnail is uniformly blue and contains no rings. The center
+        // scanline must already cross a live ring on the first painted frame.
+        const gl = canvas.getContext("webgl2");
+        const row = new Uint8Array(4 * canvas.width);
+        gl.readPixels(0, Math.floor(canvas.height / 2), canvas.width, 1, gl.RGBA, gl.UNSIGNED_BYTE, row);
+        window.firstRing = Math.max(...row.filter((_, i) => i % 4 === 0)) - window.firstPixel[0];
         observer.disconnect();
       }
     }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["data-drawing"] });
@@ -74,6 +90,7 @@ test("Terminal keeps the live toolbar, wallpaper and refracted rings through ref
     await expect(page.locator("#probe")).toHaveAttribute("data-glass-ready", "");
     const first = await page.evaluate(() => window.firstPixel);
     assert.ok(first.every((v, i) => Math.abs(v - [24,48,204,255][i]) < 4), "first frame preserves the cached palette: " + first);
+    assert.ok(await page.evaluate(() => window.firstRing >= 8), "the cached lights must not cover the rings");
     await expect.poll(() => page.evaluate(() => localStorage.getItem("breadboard:terminal-wallpaper:dark")?.length)).toBeGreaterThan(10_000);
     const settled = await wallpaper.evaluate(canvas => window.readPixel(canvas));
     assert.notDeepEqual(first, settled);
@@ -160,7 +177,8 @@ test("Terminal keeps the live toolbar, wallpaper and refracted rings through ref
   await expect(shared).toBeFocused();
   await expect(grid).toHaveAttribute("data-view", "public");
   if (supported) {
-    await expect(grid.locator(".dashboard-garden-card").first()).toHaveAttribute("data-glass-ready", "");
+    const card = grid.locator(".dashboard-garden-card").first();
+    await expect(card).toHaveAttribute("data-glass-ready", "");
     const countWallpaperDraws = () => wallpaper.evaluate(async canvas => {
       const gl = canvas.getContext("webgl2");
       const draw = gl.drawArrays.bind(gl);
@@ -171,6 +189,28 @@ test("Terminal keeps the live toolbar, wallpaper and refracted rings through ref
       return draws;
     });
     assert.equal(await countWallpaperDraws(), 0, "the reduced-motion wallpaper sleeps while idle");
+
+    await grid.locator(".dashboard-garden-card").last().scrollIntoViewIfNeeded();
+    // Keep the title clear of the fixed toolbar.
+    await card.evaluate(node => node.scrollIntoView({ block: "center" }));
+    await expect(card).toHaveCSS("content-visibility", "visible");
+    await expect(card.getByRole("button")).toHaveCSS("backdrop-filter", "none");
+    // Sample the label interiors so a sharp glass bevel cannot mask blurred text.
+    for (const label of [card.locator("strong"), card.getByRole("button")]) {
+      const { data, info } = await sharp(await label.screenshot()).greyscale().raw().toBuffer({ resolveWithObject: true });
+      let edge = 0;
+      for (let y = 5; y < info.height - 5; y++) {
+        for (let x = 6; x < info.width - 5; x++) {
+          const i = y * info.width + x;
+          edge = Math.max(edge, Math.abs(data[i] - data[i - 1]));
+        }
+      }
+      t.diagnostic(`Garden label ${await label.textContent()} edge ${edge}`);
+      assert.ok(edge > 40, `Garden label needs a sharp text edge after scrolling, got ${edge}`);
+    }
+    await page.evaluate(() => window.scrollTo(0, 0));
+    // Scrolling can request a fresh wallpaper frame. It must settle again.
+    await expect.poll(countWallpaperDraws).toBe(0);
     await page.setViewportSize({ width: 920, height: 760 });
     await expect.poll(() => wallpaper.evaluate(canvas => canvas.width)).toBe(1150);
     await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -280,6 +320,116 @@ test("Terminal keeps the live toolbar, wallpaper and refracted rings through ref
     const maxDelta = Math.max(difference(fresh.first), difference(fresh.presented));
     t.diagnostic(`Largest channel difference across nine wallpaper samples before and after the switch: ${maxDelta}`);
     assert.ok(maxDelta <= 2, "fresh and resumed tabs show the same colors at the same time");
+
+    // Measure the ring in the actual light-theme lens before any song plays.
+    // Hold the palette and geometry fixed and change only the outline ink.
+    await page.reload();
+    await page.setViewportSize({ width: 1001, height: 761 });
+    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    await page.addStyleTag({ content: css + `
+      [data-terminal-rings]::before { animation:none !important; transform:none !important;
+        left:40% !important; top:230px !important; width:330px !important; height:150px !important; }
+      [data-terminal-rings]::after { opacity:0 !important; }
+      [data-terminal-rings][data-no-ink]::before { border-color:transparent !important; }
+    ` });
+    await page.evaluate(setup, Date.UTC(2026, 0, 1));
+    await page.addScriptTag({ content: js });
+    await expect(page.locator("#probe")).toHaveAttribute("data-glass-ready", "");
+    const contrast = await page.locator("#probe > canvas").evaluate(lens => {
+      const rings = document.querySelector("[data-terminal-rings]");
+      const ctx = lens.getContext("2d");
+      const sample = hidden => {
+        rings.toggleAttribute("data-no-ink", hidden);
+        document.documentElement.dispatchEvent(new Event("breadboard:prepare-terminal", { bubbles: true }));
+        return ctx.getImageData(0, Math.floor(lens.height / 2), lens.width, 1).data;
+      };
+      sample(false);
+      const without = sample(true), withInk = sample(false);
+      return Math.max(...without.map((value, i) => Math.abs(value - withInk[i])));
+    });
+    t.diagnostic("Light glass ring contrast: " + contrast);
+    assert.ok(contrast >= 8, "one-pixel rings remain visible inside light glass");
   }
   assert.deepEqual(errors, []);
+});
+
+test("Terminal glass follows the latest intersection after a quick hide and reveal", { timeout: 60_000 }, async t => {
+  const { css, js } = await buildTerminalGlassFixture();
+  const page = await glassPage(t);
+  await openTerminal(page, css);
+  await page.evaluate(() => {
+    window.paletteTime = Date.parse("2026-12-21T15:54:50Z");
+    Date.now = () => window.paletteTime;
+    // Keep Chromium's real intersection measurements, but deliver both
+    // transitions in one callback as can happen after a busy frame.
+    window.IntersectionObserver = class extends IntersectionObserver {
+      constructor(deliver, options) {
+        super((entries, observer) => {
+          if (window.batch && entries.every(e => e.target.id === "probe")) {
+            window.batch.push(...entries);
+            window.flushProbe = () => {
+              const pending = window.batch;
+              window.batch = null;
+              deliver(pending, observer);
+            };
+          } else deliver(entries, observer);
+        }, options);
+      }
+    };
+  });
+  await page.addScriptTag({ content: js });
+  const host = page.locator("#probe");
+  await expect(host).toHaveAttribute("data-glass-ready", "");
+  const batch = async (...transitions) => {
+    await page.evaluate(() => { window.batch = []; });
+    const recorded = [];
+    for (const shown of transitions) {
+      await host.evaluate((el, shown) => { el.style.translate = shown ? "" : "0 -200vh"; }, shown);
+      recorded.push(shown);
+      await expect.poll(() => page.evaluate(() => window.batch.map(entry => entry.isIntersecting))).toEqual(recorded);
+    }
+    await page.evaluate(() => window.flushProbe());
+  };
+  await batch(false, true);
+  const result = await host.evaluate(async el => {
+    const lens = el.querySelector("canvas");
+    const ctx = lens.getContext("2d");
+    const wall = document.querySelector("[data-ambient-canvas]");
+    const gl = wall.getContext("webgl2");
+    const sample = () => {
+      const px = new Uint8Array(4);
+      gl.readPixels(Math.floor(wall.width / 2), Math.floor(wall.height / 2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return { wallpaper: [...px], glass: [...ctx.getImageData(Math.floor(lens.width / 2), Math.floor(lens.height / 2), 1, 1).data] };
+    };
+    const seek = async () => {
+      document.documentElement.dispatchEvent(new Event("breadboard:prepare-terminal", { bubbles: true }));
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+      return sample();
+    };
+    const before = await seek();
+    window.paletteTime += 60_000;
+    return { before, after: await seek() };
+  });
+  t.diagnostic(JSON.stringify(result));
+  assert.notDeepEqual(result.after.wallpaper, result.before.wallpaper, "the wallpaper changed palette");
+  // Blue to purple increases the red component above green. A tiny change
+  // from a moving ring alone would not demonstrate that the palette caught up.
+  for (const channel of ["wallpaper", "glass"]) {
+    assert.ok(result.before[channel][0] < result.before[channel][1], channel + " starts blue");
+    assert.ok(result.after[channel][0] > result.after[channel][1], channel + " follows the purple palette");
+  }
+
+  await batch(false);
+  await batch(true, false);
+  const copies = await host.evaluate(async el => {
+    const ctx = el.querySelector("canvas").getContext("2d");
+    const copy = ctx.drawImage.bind(ctx);
+    let count = 0;
+    ctx.drawImage = (...args) => { count++; copy(...args); };
+    window.paletteTime += 60_000;
+    document.documentElement.dispatchEvent(new Event("breadboard:prepare-terminal", { bubbles: true }));
+    for (let i = 0; i < 8; i++) await new Promise(requestAnimationFrame);
+    return count;
+  });
+  assert.equal(copies, 0, "a reveal followed by a hide must leave the lens idle");
 });

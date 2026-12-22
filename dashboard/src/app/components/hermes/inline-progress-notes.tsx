@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import ChatMarkdown from "@/app/components/chat-markdown";
-import { CourseCorrectionBubble } from "@/app/components/steered-assistant-response";
+import { CourseCorrectionBubble, type CourseCorrectionLane } from "@/app/components/steered-assistant-response";
 import {
   interleaveProgressNotes,
   type CourseCorrectionBoundary,
@@ -106,10 +106,13 @@ export default function InlineProgressNotes({
   timeline,
   live = false,
   waiting = false,
+  correctionLane,
 }: {
   timeline: readonly ProgressTimelineItem<CourseCorrectionBoundary>[];
   live?: boolean;
   waiting?: boolean;
+  /** Where this surface's user messages sit, so a steer lines up with them. */
+  correctionLane?: CourseCorrectionLane;
 }) {
   // Notes already present when this view opened (a reload mid-turn) are shown
   // whole, except the newest, which types in like every note after it. The
@@ -137,6 +140,7 @@ export default function InlineProgressNotes({
           <CourseCorrectionBubble
             key={`steer-${item.correction.id}`}
             {...item.correction}
+            lane={correctionLane}
           />
         ),
       )}
@@ -183,11 +187,17 @@ export function IntermediateTurn({
   notes,
   answer,
   corrections = [],
+  correctionLane,
   renderPanel,
 }: {
   live: boolean;
   notes?: readonly string[];
   answer: string;
+  /**
+   * Where this surface's user messages sit. A steer is the person's own
+   * message, so it lines up with their bubbles rather than this answer's lane.
+   */
+  correctionLane?: CourseCorrectionLane;
   /**
    * Steers the user sent during this turn. While it runs they sit between the
    * notes where they happened. An unanswered steer shows a pulsing dot beside
@@ -222,17 +232,22 @@ export function IntermediateTurn({
   return (
     <>
       {!liveNotes && corrections.length ? (
-        <div data-turn-corrections>
+        // Spaced like a user row of its own: below the last steer, the room a
+        // user message leaves before the next one (its hover actions and the
+        // row gap). Drawn tight against the Thinking row, it read as the start
+        // of the answer and left the question above it looking unanswered.
+        <div data-turn-corrections className="pb-12">
           {corrections.map((correction) => (
             <CourseCorrectionBubble
               key={`steer-${correction.id}`}
               {...correction}
+              lane={correctionLane}
             />
           ))}
         </div>
       ) : null}
       <ThinkingRow locked={liveNotes}>{renderPanel(liveNotes, notesOnly)}</ThinkingRow>
-      {liveNotes ? <InlineProgressNotes timeline={timeline} live waiting={waiting} /> : null}
+      {liveNotes ? <InlineProgressNotes timeline={timeline} live waiting={waiting} correctionLane={correctionLane} /> : null}
       {heldOnly ? <InlineProgressNotes timeline={[]} live waiting /> : null}
     </>
   );

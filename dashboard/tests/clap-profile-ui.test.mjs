@@ -192,7 +192,7 @@ test('clap and snap AI instructions persist and dispatch directly once per detec
    assert.deepEqual(h.fixture.executionBodies.at(-1).expectedAction,{kind:'assistant',prompt:instructions[control]});
    assert.equal(h.fixture.executionBodies.at(-1).confirmed,undefined);
    assert.equal(await page.getByRole('dialog',{name:'Review clap request'}).count(),0);
-   assert.equal(await destination.evaluate(()=>window.navigated[0]),'/dashboard?terminalChat=conv_gesture_test');assert.equal(await destination.locator('.clap-notice').count(),0);await destination.close();await page.bringToFront();
+   assert.equal(await destination.evaluate(()=>window.navigated[0]),'/terminal?terminalChat=conv_gesture_test');assert.equal(await destination.locator('.clap-notice').count(),0);await destination.close();await page.bringToFront();
    await page.evaluate(async c=>{const p=window.clapSnapshot()[c==='snap'?'snapPreferences':'preferences'];await window.savePreferences({...p,enabled:false},false,c);},control);
   }
   assert.deepEqual(h.fixture.action.action,{kind:'assistant',prompt:instructions.clap});

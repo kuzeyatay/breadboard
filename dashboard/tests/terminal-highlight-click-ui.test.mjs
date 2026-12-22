@@ -13,18 +13,20 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 // Exercise the terminal's actual click handler without booting its agents.
 const source = fs.readFileSync(path.join(root, 'src/app/components/hermes/agent-runtime-panel.tsx'), 'utf8');
 const tree = ts.createSourceFile('panel.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-let handler;
+let handler, answerTree;
 function visit(node) {
   if (ts.isVariableDeclaration(node) && node.name.getText(tree) === 'openAnnotation') handler = node.getText(tree);
+  if (ts.isVariableDeclaration(node) && node.name.getText(tree) === 'inlineAnswerTree') answerTree = node.getText(tree);
   ts.forEachChild(node, visit);
 }
 visit(tree);
-assert.ok(handler);
+assert.ok(handler && answerTree);
 
 test('terminal highlight clicks show their popup above the dock and preserve the composer', {timeout:60000}, async t => {
   const fixtureScript = await bundleBrowserScript({bundle:true, write:false, platform:'browser', format:'iife', jsx:'automatic',
     alias:{'@':path.join(root, 'src')}, logLevel:'silent', stdin:{resolveDir:root, loader:'tsx', contents:`
-      import React, {useState,useRef,useCallback} from 'react';
+      import React, {useState,useRef,useCallback,useMemo} from 'react';
+      import {openInlineAnswer, closeInlineAnswer} from '@/lib/open-inline-answers';
       import {createRoot} from 'react-dom/client';
       import {SelectableAssistantMarkdown,ChatSelectionMenu,InlineSelectionAnswerPopover} from '@/app/components/chat-text-selection-ui';
       const make = (id,sourceMessageId,quote,start=0) => ({id,mode:'inline',sourceMessageId,quote,start,end:start+quote.length});
@@ -45,6 +47,7 @@ test('terminal highlight clicks show their popup above the dock and preserve the
         const [selectionMenu,setSelectionMenu] = useState(null);
         const [composerSelection,setComposerSelection] = useState(null);
         const composerTextareaRef = useRef(null);
+        const ${answerTree};
         const ${handler};
         window.composerSelection = composerSelection;
         return <>

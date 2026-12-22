@@ -44,30 +44,40 @@ export function holdForegroundAudio(): () => void {
   return () => { if (done) return; done = true; unlock(); state().holds--; changed(); };
 }
 /** Queues a shared foreground lease after ambient's exclusive lease is fully released. */
-export async function requestForegroundMicrophone(constraints: MediaStreamConstraints): Promise<MediaStream> {
+export async function requestForegroundMicrophone(constraints: MediaStreamConstraints, signal?: AbortSignal): Promise<MediaStream> {
+  signal?.throwIfAborted();
   const unhold = holdForegroundAudio();
-  let releaseLock = () => {};
   let finish!: () => void;
   const finished = new Promise<void>(resolve => { finish = resolve; });
+  const releaseLock = () => { finish(); unhold(); };
+  // getUserMedia cannot be cancelled. Yield focus immediately if keys come
+  // up during a permission prompt, and stop any late stream before use.
+  signal?.addEventListener('abort', releaseLock, { once: true });
   try {
     if (navigator.locks) {
       await new Promise<void>((resolve, reject) => {
-        void navigator.locks.request(AUDIO_LOCK, { mode: 'shared' }, async () => {
-          releaseLock = finish; resolve(); await finished;
+        void navigator.locks.request(AUDIO_LOCK, { mode: 'shared', signal }, async () => {
+          resolve(); await finished;
         }).catch(reject);
       });
     }
+    signal?.throwIfAborted();
     const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    if (signal?.aborted) {
+      for (const track of stream.getTracks()) track.stop();
+      signal.throwIfAborted();
+    }
     let released = false;
     const release = () => {
-      if (released) return; released = true; state().releases.delete(stream); releaseLock(); unhold();
+      if (released) return; released = true; state().releases.delete(stream); releaseLock();
     };
     state().releases.set(stream, release);
     for (const track of stream.getTracks()) track.addEventListener('ended', () => {
       if (stream.getTracks().every(t => t.readyState === 'ended')) release();
     }, { once: true });
     return stream;
-  } catch (error) { releaseLock(); unhold(); throw error; }
+  } catch (error) { releaseLock(); throw error; }
+  finally { signal?.removeEventListener('abort', releaseLock); }
 }
 export function stopForegroundStream(stream: MediaStream | null | undefined): void {
   if (!stream) return;

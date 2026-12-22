@@ -1,0 +1,873 @@
+{
+  "scope": "Component trials on generated local data. Arms vary by experiment. Keep separate from packaged application acceptance.",
+  "date": "2026-12-19",
+  "source": {
+    "startRevision": "cd30728c8624797589008454fc35250e2cfe10a3",
+    "includesUncommittedWork": true,
+    "sourceFilesAtStart": 7572,
+    "os": "Windows",
+    "node": "v24.14.1",
+    "electron": "43.8.10"
+  },
+  "wholeSession": {
+    "targetRatios": {
+      "cpuSeconds": 0.7,
+      "timeWeightedPrivateWorkingSet": 0.75
+    },
+    "pairedPackagedRuns": 0,
+    "met": null,
+    "returnLatencyVerified": false,
+    "visualParityVerified": false,
+    "blocker": "No matched packages. Windows denied the smallest standard standalone build for insufficient available commit."
+  },
+  "reopen": {
+    "earlier": [
+      {
+        "messages": 0,
+        "chats": 0,
+        "prepares": 22,
+        "medianMs": 0.75,
+        "medianCpuMs": 0,
+        "medianHeapGrowthBytes": 216464,
+        "samples": {
+          "ms": [0.6983, 0.6988, 0.8194, 0.8865, 0.75, 0.7836, 0.8422, 0.6912, 0.6686],
+          "cpuMs": [0, 0, 0, 0, 0, 0, 0, 0, 0],
+          "heapDelta": [219984, 223592, 215816, 216464, 220248, 226192, 209992, 209352, 209352]
+        }
+      },
+      {
+        "messages": 1000,
+        "chats": 10,
+        "prepares": 1062,
+        "medianMs": 9.4641,
+        "medianCpuMs": 15,
+        "medianHeapGrowthBytes": 2676512,
+        "samples": {
+          "ms": [9.5815, 9.1593, 9.5511, 8.6875, 10.6887, 10.7768, 8.8288, 9.4641, 8.569],
+          "cpuMs": [16, 0, 0, 15, 16, 16, 15, 0, 0],
+          "heapDelta": [2674536, 2674536, 2676512, 2676512, 2676512, 2677440, 2676512, 2676512, 2676512]
+        }
+      },
+      {
+        "messages": 10000,
+        "chats": 10,
+        "prepares": 10062,
+        "medianMs": 101.7806,
+        "medianCpuMs": 125,
+        "medianHeapGrowthBytes": 24311992,
+        "samples": {
+          "ms": [99.9323, 101.7272, 198.4387, 236.5627, 94.2119, 82.8958, 101.7806, 128.5873, 128.7472],
+          "cpuMs": [141, 109, 172, 187, 109, 78, 93, 141, 125],
+          "heapDelta": [11822352, 9609792, 11898224, 24723432, 24446224, 24312576, 24312024, 24311992, 24311992]
+        }
+      },
+      {
+        "messages": 10000,
+        "chats": 100,
+        "prepares": 10422,
+        "medianMs": 129.5242,
+        "medianCpuMs": 125,
+        "medianHeapGrowthBytes": 24468424,
+        "samples": {
+          "ms": [121.328, 147.3971, 132.1209, 129.5242, 139.0443, 121.1449, 114.3452, 131.1745, 112.3468],
+          "cpuMs": [125, 141, 125, 125, 156, 125, 125, 125, 109],
+          "heapDelta": [24466528, 24466448, 24885232, 24878504, 24525408, 24468424, 24468424, 24468424, 24468424]
+        }
+      },
+      {
+        "messages": 10000,
+        "chats": 1000,
+        "prepares": 14022,
+        "medianMs": 170.4143,
+        "medianCpuMs": 172,
+        "medianHeapGrowthBytes": 26332592,
+        "samples": {
+          "ms": [168.0559, 175.4341, 161.5464, 159.0367, 166.0478, 170.4143, 183.3226, 172.1661, 178.1853],
+          "cpuMs": [171, 188, 172, 172, 172, 172, 188, 172, 172],
+          "heapDelta": [26330616, 26330616, 26838400, 26737240, 26332592, 26332592, 26332592, 26332592, 26332592]
+        }
+      }
+    ],
+    "candidate": [
+      {
+        "messages": 0,
+        "chats": 0,
+        "prepares": 30,
+        "medianMs": 0.8779,
+        "medianCpuMs": 0,
+        "medianHeapGrowthBytes": 219664,
+        "samples": {
+          "ms": [0.7819, 0.8267, 0.8779, 0.9554, 0.7954, 0.9235, 0.9002, 0.874, 1.0389],
+          "cpuMs": [0, 0, 0, 0, 0, 0, 0, 0, 0],
+          "heapDelta": [223184, 226792, 219016, 219664, 223448, 230984, 213192, 212704, 210608]
+        }
+      },
+      {
+        "messages": 1000,
+        "chats": 10,
+        "prepares": 31,
+        "medianMs": 1.5578,
+        "medianCpuMs": 0,
+        "medianHeapGrowthBytes": 221272,
+        "samples": {
+          "ms": [1.5552, 1.4769, 1.8802, 1.4341, 1.5632, 1.4466, 1.5925, 1.5578, 1.6551],
+          "cpuMs": [0, 0, 0, 0, 0, 0, 62, 0, 0],
+          "heapDelta": [219336, 219336, 222360, 221272, 221272, 221352, 221272, 221272, 221272]
+        }
+      },
+      {
+        "messages": 10000,
+        "chats": 10,
+        "prepares": 31,
+        "medianMs": 6.8092,
+        "medianCpuMs": 0,
+        "medianHeapGrowthBytes": 221288,
+        "samples": {
+          "ms": [6.7396, 7.68, 6.6156, 9.211, 7.7349, 6.8092, 6.6864, 6.6337, 8.2297],
+          "cpuMs": [0, 78, 16, 0, 16, 0, 0, 16, 0],
+          "heapDelta": [221288, 221288, 221272, 230240, 225408, 221872, 221320, 221288, 221288]
+        }
+      },
+      {
+        "messages": 10000,
+        "chats": 100,
+        "prepares": 31,
+        "medianMs": 7.3496,
+        "medianCpuMs": 0,
+        "medianHeapGrowthBytes": 317776,
+        "samples": {
+          "ms": [7.466, 7.0158, 7.0997, 7.2011, 7.2506, 7.4251, 8.6931, 7.3496, 7.5757],
+          "cpuMs": [16, 0, 0, 15, 0, 16, 16, 0, 0],
+          "heapDelta": [317424, 317344, 317776, 317776, 318792, 317776, 317776, 317776, 317776]
+        }
+      },
+      {
+        "messages": 10000,
+        "chats": 1000,
+        "prepares": 31,
+        "medianMs": 11.0967,
+        "medianCpuMs": 15,
+        "medianHeapGrowthBytes": 1289600,
+        "samples": {
+          "ms": [13.7445, 10.4577, 11.4817, 11.0485, 13.6981, 10.8157, 12.5137, 10.9394, 11.0967],
+          "cpuMs": [15, 16, 15, 0, 0, 0, 15, 16, 16],
+          "heapDelta": [1297216, 1297216, 1283208, 1283208, 1283208, 1283208, 1289600, 1299192, 1299192]
+        }
+      }
+    ]
+  },
+  "idleWorkers": {
+    "dispatcher": {
+      "earlier": [
+        {
+          "operation": "scheduled-chats",
+          "cpuMs": 1968,
+          "peakKiB": 204592,
+          "elapsedMs": 1662.9227,
+          "readings": {
+            "cpuMs": [1968, 2015, 2061, 1921, 1889],
+            "peakKiB": [212132, 204592, 203844, 213940, 202432],
+            "elapsedMs": [1673.889, 1662.9227, 1587.789, 1623.9515, 1719.2873]
+          }
+        },
+        {
+          "operation": "review-scheduler",
+          "cpuMs": 655,
+          "peakKiB": 117100,
+          "elapsedMs": 458.6939,
+          "readings": {
+            "cpuMs": [921, 593, 655, 608, 749],
+            "peakKiB": [117100, 116948, 117156, 117220, 116868],
+            "elapsedMs": [830.9435, 485.3575, 430.834, 418.4797, 458.6939]
+          }
+        },
+        {
+          "operation": "caldav-sync",
+          "cpuMs": 593,
+          "peakKiB": 107456,
+          "elapsedMs": 392.6527,
+          "readings": {
+            "cpuMs": [593, 671, 499, 484, 843],
+            "peakKiB": [107112, 107456, 107576, 107308, 107476],
+            "elapsedMs": [576.1435, 392.6527, 373.319, 378.2911, 817.1745]
+          }
+        },
+        {
+          "operation": "calendar-reminders",
+          "cpuMs": 609,
+          "peakKiB": 108124,
+          "elapsedMs": 401.9277,
+          "readings": {
+            "cpuMs": [671, 577, 421, 609, 656],
+            "peakKiB": [108124, 107912, 108048, 108256, 108380],
+            "elapsedMs": [501.1524, 396.2312, 401.9277, 386.0485, 435.6055]
+          }
+        }
+      ],
+      "candidate": [
+        {
+          "operation": "scheduled-chats",
+          "cpuMs": 202,
+          "peakKiB": 93224,
+          "elapsedMs": 156.727,
+          "readings": {
+            "cpuMs": [202, 202, 311, 234, 171],
+            "peakKiB": [92616, 93112, 93224, 93316, 93264],
+            "elapsedMs": [155.7221, 161.8046, 156.727, 153.2432, 157.6513]
+          }
+        },
+        {
+          "operation": "review-scheduler",
+          "cpuMs": 218,
+          "peakKiB": 92328,
+          "elapsedMs": 160.7393,
+          "readings": {
+            "cpuMs": [218, 156, 234, 249, 171],
+            "peakKiB": [92208, 92468, 92328, 91852, 92488],
+            "elapsedMs": [156.346, 145.8726, 168.3406, 162.1548, 160.7393]
+          }
+        },
+        {
+          "operation": "caldav-sync",
+          "cpuMs": 249,
+          "peakKiB": 92076,
+          "elapsedMs": 166.9811,
+          "readings": {
+            "cpuMs": [249, 139, 218, 265, 312],
+            "peakKiB": [92076, 92064, 92296, 91856, 92476],
+            "elapsedMs": [176.3198, 144.5783, 166.9811, 189.5187, 164.5497]
+          }
+        },
+        {
+          "operation": "calendar-reminders",
+          "cpuMs": 218,
+          "peakKiB": 92332,
+          "elapsedMs": 165.4981,
+          "readings": {
+            "cpuMs": [218, 186, 171, 250, 296],
+            "peakKiB": [92324, 92376, 92540, 92332, 92312],
+            "elapsedMs": [144.2254, 167.2766, 169.7614, 165.4981, 151.2686]
+          }
+        }
+      ]
+    },
+    "settledDelegation": [
+      {
+        "operation": "scheduled-chats",
+        "cpuMs": 202,
+        "peakKiB": 92756,
+        "elapsedMs": 160.8379,
+        "readings": {
+          "cpuMs": [202, 202, 171, 202, 187],
+          "peakKiB": [92644, 93060, 92988, 92628, 92756],
+          "elapsedMs": [159.0509, 166.4036, 160.4695, 160.8379, 169.2371]
+        }
+      }
+    ],
+    "enabledReviewNotDue": {
+      "earlier": [
+        {
+          "operation": "review-scheduler",
+          "cpuMs": 952,
+          "peakKiB": 117296,
+          "elapsedMs": 684.8662,
+          "readings": {
+            "cpuMs": [1031, 952, 671, 765, 1015],
+            "peakKiB": [118060, 117140, 117416, 117184, 117296],
+            "considered": [1, 1, 1, 1, 1],
+            "elapsedMs": [777.4276, 825.8068, 481.0306, 534.0794, 684.8662]
+          }
+        }
+      ],
+      "candidate": [
+        {
+          "operation": "review-scheduler",
+          "cpuMs": 265,
+          "peakKiB": 92420,
+          "elapsedMs": 210.1812,
+          "readings": {
+            "cpuMs": [265, 265, 234, 311, 343],
+            "peakKiB": [92812, 92420, 92440, 92292, 91836],
+            "considered": [1, 1, 1, 1, 1],
+            "elapsedMs": [182.4755, 189.4123, 210.1812, 242.6683, 272.7282]
+          }
+        }
+      ]
+    },
+    "comparison": "Five processes after one initialization. Dispatcher compares the old and new executor with matching other dependencies. Configured review compares the additional no-due fast path."
+  },
+  "probe": {
+    "rows": 10000,
+    "recent": 40,
+    "cases": [
+      {
+        "indexed": false,
+        "medianMs": 78.9114,
+        "migrationMs": 0.0029,
+        "runs": [137.9399, 78.9114, 74.0793, 75.718, 74.6679, 176.9365, 141.1706, 79.91, 75.9967]
+      },
+      {
+        "indexed": true,
+        "medianMs": 0.7834,
+        "migrationMs": 85.7183,
+        "runs": [0.8826, 0.6417, 0.7693, 0.6292, 0.8379, 0.7834, 0.793, 0.7196, 0.8127]
+      }
+    ],
+    "note": "Median milliseconds for an idle check with and without the time index, excluding the index build."
+  },
+  "serviceTimers": {
+    "services": 33,
+    "sweepsPerRun": 10,
+    "raw": [
+      {
+        "pair": 0,
+        "batch": false,
+        "sweep_median_us": 18337,
+        "tx_p95_us": 809,
+        "max_tx_us": 1516,
+        "cpu_10_us": 31250
+      },
+      {
+        "pair": 0,
+        "batch": true,
+        "sweep_median_us": 819,
+        "tx_p95_us": 1055,
+        "max_tx_us": 1055,
+        "cpu_10_us": 0
+      },
+      {
+        "pair": 1,
+        "batch": true,
+        "sweep_median_us": 855,
+        "tx_p95_us": 1152,
+        "max_tx_us": 1152,
+        "cpu_10_us": 0
+      },
+      {
+        "pair": 1,
+        "batch": false,
+        "sweep_median_us": 20599,
+        "tx_p95_us": 859,
+        "max_tx_us": 2003,
+        "cpu_10_us": 93750
+      },
+      {
+        "pair": 2,
+        "batch": false,
+        "sweep_median_us": 29137,
+        "tx_p95_us": 2381,
+        "max_tx_us": 7194,
+        "cpu_10_us": 125000
+      },
+      {
+        "pair": 2,
+        "batch": true,
+        "sweep_median_us": 1505,
+        "tx_p95_us": 1787,
+        "max_tx_us": 1787,
+        "cpu_10_us": 15625
+      },
+      {
+        "pair": 3,
+        "batch": true,
+        "sweep_median_us": 1338,
+        "tx_p95_us": 1814,
+        "max_tx_us": 1814,
+        "cpu_10_us": 0
+      },
+      {
+        "pair": 3,
+        "batch": false,
+        "sweep_median_us": 26771,
+        "tx_p95_us": 2294,
+        "max_tx_us": 2976,
+        "cpu_10_us": 46875
+      },
+      {
+        "pair": 4,
+        "batch": false,
+        "sweep_median_us": 21101,
+        "tx_p95_us": 2208,
+        "max_tx_us": 4498,
+        "cpu_10_us": 31250
+      },
+      {
+        "pair": 4,
+        "batch": true,
+        "sweep_median_us": 879,
+        "tx_p95_us": 1045,
+        "max_tx_us": 1045,
+        "cpu_10_us": 15625
+      }
+    ]
+  },
+  "gardenHeaps": [
+    {
+      "count": 512,
+      "shared": false,
+      "elapsedMs": 662.6893,
+      "warmMiB": 16.6498,
+      "totalMiB": 33.17804,
+      "additionalMiB": 16.52824
+    },
+    {
+      "count": 512,
+      "shared": true,
+      "elapsedMs": 7.604,
+      "warmMiB": 8.76869,
+      "totalMiB": 8.80289,
+      "additionalMiB": 0.03419
+    },
+    {
+      "count": 512,
+      "shared": true,
+      "elapsedMs": 6.8876,
+      "warmMiB": 8.75739,
+      "totalMiB": 8.79941,
+      "additionalMiB": 0.04202
+    },
+    {
+      "count": 512,
+      "shared": false,
+      "elapsedMs": 476.6219,
+      "warmMiB": 16.6498,
+      "totalMiB": 33.17795,
+      "additionalMiB": 16.52814
+    },
+    {
+      "count": 512,
+      "shared": false,
+      "elapsedMs": 442.425,
+      "warmMiB": 16.64913,
+      "totalMiB": 33.17824,
+      "additionalMiB": 16.52911
+    },
+    {
+      "count": 512,
+      "shared": true,
+      "elapsedMs": 6.9627,
+      "warmMiB": 8.78889,
+      "totalMiB": 8.83099,
+      "additionalMiB": 0.04209
+    }
+  ],
+  "passiveData": [
+    {
+      "kind": "saved PDF response",
+      "mode": "direct",
+      "inputMiB": 16,
+      "extraArrayBufferMiB": 32,
+      "ms": 4.1001
+    },
+    {
+      "kind": "saved PDF response",
+      "mode": "stream",
+      "inputMiB": 16,
+      "extraArrayBufferMiB": 0,
+      "ms": 0.3509
+    },
+    {
+      "kind": "thumbnails",
+      "mode": "unbounded",
+      "count": 500,
+      "retainedHeapMiB": 62.76195
+    },
+    {
+      "kind": "thumbnails",
+      "mode": "bounded",
+      "count": 500,
+      "retainedHeapMiB": 8.0395
+    },
+    {
+      "kind": "note text only",
+      "count": 1,
+      "retainedHeapMiB": 7.9019
+    },
+    {
+      "kind": "note text only",
+      "count": 3,
+      "retainedHeapMiB": 23.70969
+    },
+    {
+      "kind": "note text only",
+      "count": 12,
+      "retainedHeapMiB": 94.82668
+    },
+    {
+      "kind": "note text only",
+      "count": 13,
+      "retainedHeapMiB": 94.82922
+    },
+    {
+      "kind": "return to Garden 2",
+      "reread": 0
+    },
+    {
+      "kind": "worker after eviction",
+      "reread": 1000
+    },
+    {
+      "kind": "server with saved text",
+      "warmMs": 0.184,
+      "afterEvictionMs": 17.1301,
+      "bytesReadPerEviction": 8212968
+    }
+  ],
+  "textIndex": [
+    {
+      "width": 512,
+      "name": "control",
+      "medians": {
+        "coldMs": 255.4028,
+        "coldCpuMs": 234,
+        "coldHeapMiB": 10.20898,
+        "peakDeltaMiB": 6.13281,
+        "warmMs": 5.4234,
+        "updateMs": 5.6555,
+        "analyzedMs": 6.062,
+        "thousandWritesMs": 8.2519,
+        "thousandIndexMs": 31.837,
+        "extraIndexKiB": 0
+      },
+      "values": {
+        "coldMs": [266.5552, 241.8483, 263.1407, 255.2831, 255.4028],
+        "coldCpuMs": [250, 234, 266, 234, 218],
+        "coldHeapMiB": [10.20898, 10.20898, 10.20898, 10.20898, 10.20898],
+        "peakDeltaMiB": [2.67188, 6.16797, 6.26563, 2.57813, 6.13281],
+        "warmMs": [5.3548, 5.4234, 6.007, 5.9673, 5.275],
+        "updateMs": [6.1097, 5.6555, 5.6215, 5.9433, 5.3555],
+        "analyzedMs": [6.0751, 5.1137, 6.0987, 6.062, 5.7822],
+        "thousandWritesMs": [8.0209, 8.2519, 8.0878, 8.3551, 9.0817],
+        "thousandIndexMs": [29.2776, 29.5352, 32.3951, 31.837, 32.4419],
+        "extraIndexKiB": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "width": 512,
+      "name": "current",
+      "medians": {
+        "coldMs": 108.6816,
+        "coldCpuMs": 94,
+        "coldHeapMiB": 0.04566,
+        "peakDeltaMiB": 4.15625,
+        "warmMs": 1.8023,
+        "updateMs": 2.2501,
+        "analyzedMs": 1.9646,
+        "thousandWritesMs": 10.3373,
+        "thousandIndexMs": 18.2555,
+        "extraIndexKiB": 288
+      },
+      "values": {
+        "coldMs": [110.3103, 114.8664, 108.6816, 102.1937, 100.1819],
+        "coldCpuMs": [110, 94, 110, 94, 94],
+        "coldHeapMiB": [0.04566, 0.04566, 0.04566, 0.04566, 0.04566],
+        "peakDeltaMiB": [4.15625, 4.15625, 4.33594, 3.96484, 4.00781],
+        "warmMs": [1.7993, 1.9029, 1.9057, 1.7689, 1.8023],
+        "updateMs": [2.1536, 2.2944, 2.3323, 2.1403, 2.2501],
+        "analyzedMs": [1.9174, 1.9875, 1.9646, 1.8893, 1.9722],
+        "thousandWritesMs": [9.7537, 11.859, 10.3373, 12.8584, 9.9796],
+        "thousandIndexMs": [15.354, 18.2555, 16.1773, 19.911, 18.9325],
+        "extraIndexKiB": [288, 288, 288, 288, 288]
+      }
+    },
+    {
+      "width": 4096,
+      "name": "control",
+      "medians": {
+        "coldMs": 1438.4657,
+        "coldCpuMs": 1140,
+        "coldHeapMiB": 44.56248,
+        "peakDeltaMiB": 40.52734,
+        "warmMs": 118.0888,
+        "updateMs": 116.3191,
+        "analyzedMs": 114.8745,
+        "thousandWritesMs": 73.2622,
+        "thousandIndexMs": 332.924,
+        "extraIndexKiB": 0
+      },
+      "values": {
+        "coldMs": [945.3588, 1438.4657, 1268.8034, 1498.9039, 1953.3323],
+        "coldCpuMs": [906, 907, 1140, 1344, 1328],
+        "coldHeapMiB": [44.56243, 44.56155, 44.56248, 44.56318, 44.564],
+        "peakDeltaMiB": [40.4375, 40.34375, 40.88281, 42.42969, 40.52734],
+        "warmMs": [92.3298, 118.0888, 118.2337, 120.5992, 102.1288],
+        "updateMs": [116.3191, 162.6528, 102.9841, 115.436, 117.7095],
+        "analyzedMs": [101.8182, 164.458, 100.6852, 140.2795, 114.8745],
+        "thousandWritesMs": [69.3524, 80.3204, 60.7556, 130.4216, 73.2622],
+        "thousandIndexMs": [262.9055, 332.924, 285.7258, 366.5172, 416.6346],
+        "extraIndexKiB": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "width": 4096,
+      "name": "current",
+      "medians": {
+        "coldMs": 742.6901,
+        "coldCpuMs": 656,
+        "coldHeapMiB": 0.04566,
+        "peakDeltaMiB": 0,
+        "warmMs": 1.8239,
+        "updateMs": 2.128,
+        "analyzedMs": 1.9034,
+        "thousandWritesMs": 66.0021,
+        "thousandIndexMs": 118.061,
+        "extraIndexKiB": 288
+      },
+      "values": {
+        "coldMs": [655.9837, 668.1497, 742.6901, 799.3689, 857.7541],
+        "coldCpuMs": [625, 640, 656, 719, 828],
+        "coldHeapMiB": [0.04566, 0.04566, 0.04566, 0.04566, 0.04566],
+        "peakDeltaMiB": [0, 0, 0, 0, 0],
+        "warmMs": [1.7866, 1.8083, 1.9468, 1.8239, 2.2518],
+        "updateMs": [2.0957, 2.0844, 2.2966, 2.128, 2.9688],
+        "analyzedMs": [1.9034, 1.8037, 1.937, 1.8764, 3.5597],
+        "thousandWritesMs": [49.5729, 50.8489, 69.4847, 66.0021, 128.024],
+        "thousandIndexMs": [103.8148, 106.1953, 118.061, 159.9528, 294.8707],
+        "extraIndexKiB": [288, 288, 288, 288, 288]
+      }
+    }
+  ],
+  "vectorHistory": {
+    "streamingVsOriginal": {
+      "control": {
+        "coldMs": 65.5593,
+        "warmMs": 5.297,
+        "unrelatedMs": 5.5232,
+        "appendMs": 5.8595,
+        "sawAppend": false,
+        "sawDelete": false,
+        "arrayBufferMiB": 18.35895,
+        "rssDeltaMiB": 40.30469
+      },
+      "current": {
+        "coldMs": 57.2916,
+        "warmMs": 8.2531,
+        "unrelatedMs": 8.4591,
+        "appendMs": 6.1159,
+        "sawAppend": true,
+        "sawDelete": true,
+        "arrayBufferMiB": 3.70172,
+        "rssDeltaMiB": 7.38281
+      },
+      "pairedWarm": {
+        "count": 100,
+        "controlMs": 5.346,
+        "currentMs": 7.0952,
+        "ratio": 1.07278
+      }
+    },
+    "incrementalVsFullReload": {
+      "control": {
+        "coldMs": 52.4037,
+        "warmMs": 7.6038,
+        "unrelatedMs": 8.0529,
+        "appendMs": 60.2013,
+        "sawAppend": true,
+        "sawDelete": true,
+        "arrayBufferMiB": 3.70172,
+        "rssDeltaMiB": 7.42188
+      },
+      "current": {
+        "coldMs": 51.975,
+        "warmMs": 7.6081,
+        "unrelatedMs": 7.8098,
+        "appendMs": 5.6235,
+        "sawAppend": true,
+        "sawDelete": true,
+        "arrayBufferMiB": 3.70172,
+        "rssDeltaMiB": 8.22266
+      },
+      "pairedWarm": {
+        "count": 100,
+        "controlMs": 4.4473,
+        "currentMs": 4.5346,
+        "ratio": 1.02978
+      }
+    },
+    "spareCapacityVsExactAllocation": {
+      "control": {
+        "coldMs": 55.1387,
+        "warmMs": 7.5443,
+        "unrelatedMs": 7.5161,
+        "appendBytes": 3882700,
+        "appendMs": 9.8402,
+        "sawAppend": true,
+        "sawDelete": true,
+        "arrayBufferMiB": 3.70172,
+        "rssDeltaMiB": 8.02344
+      },
+      "current": {
+        "coldMs": 52.1983,
+        "warmMs": 7.5768,
+        "unrelatedMs": 7.9244,
+        "appendBytes": 83104,
+        "appendMs": 5.0188,
+        "sawAppend": true,
+        "sawDelete": true,
+        "arrayBufferMiB": 3.73987,
+        "rssDeltaMiB": 8.34375
+      },
+      "pairedWarm": {
+        "count": 100,
+        "controlMs": 4.3872,
+        "currentMs": 4.5832,
+        "ratio": 1.02896
+      }
+    },
+    "appendBytesDefinition": "Median change in process.memoryUsage().arrayBuffers over seven insert-then-search iterations. A matrix expansion can cost more."
+  },
+  "gardenRanking": {
+    "narrow": {
+      "count": 10000,
+      "dimensions": 384,
+      "top60Digest": "41dbfbbc260560dfc918b73d442fb1afc2fd449df1726a81c2126791d5cc8857",
+      "cases": [
+        {
+          "name": "control",
+          "ms": 91.4714,
+          "cpuMs": 94,
+          "runs": {
+            "ms": [110.0176, 85.6665, 93.5816, 94.861, 88.2582, 91.4714, 87.6016, 100.8622, 90.0698, 89.5953, 94.1585],
+            "cpuMs": [125, 78, 109, 109, 93, 109, 78, 95, 93, 94, 94]
+          }
+        },
+        {
+          "name": "current",
+          "ms": 77.6441,
+          "cpuMs": 78,
+          "runs": {
+            "ms": [84.0735, 81.2513, 82.8892, 75.201, 77.6441, 75.0742, 67.1167, 79.6861, 72.7222, 79.3804, 68.0455],
+            "cpuMs": [78, 94, 95, 62, 94, 110, 79, 77, 78, 78, 63]
+          }
+        }
+      ],
+      "scoring": {
+        "exactScores": 10000,
+        "tsMs": 6.7649,
+        "rustMs": 2.9984
+      }
+    },
+    "wide": {
+      "count": 10000,
+      "dimensions": 384,
+      "top60Digest": "98d0991032b3f78a8e216a2fae1dbcbec81f393146db7be6f58c5962950368d0",
+      "cases": [
+        {
+          "name": "control",
+          "ms": 114.5675,
+          "cpuMs": 125,
+          "runs": {
+            "ms": [130.0752, 112.8714, 110.0422, 125.3275, 131.3573, 114.0773, 114.5675, 113.7672, 107.5101, 120.9584, 177.2229],
+            "cpuMs": [155, 108, 111, 125, 140, 109, 93, 126, 124, 156, 172]
+          }
+        },
+        {
+          "name": "current",
+          "ms": 75.7373,
+          "cpuMs": 79,
+          "runs": {
+            "ms": [80.2055, 76.1289, 79.6439, 78.8618, 69.6886, 75.7373, 72.2956, 71.8761, 73.1427, 71.4701, 94.3375],
+            "cpuMs": [94, 79, 77, 63, 78, 79, 79, 62, 78, 94, 94]
+          }
+        }
+      ],
+      "scoring": {
+        "exactScores": 10000,
+        "tsMs": 6.1261,
+        "rustMs": 2.8458
+      }
+    }
+  },
+  "voiceTransfer": [
+    {
+      "count": 1000,
+      "historyRows": 100,
+      "connectedSse": {
+        "ms": 8.9048,
+        "cpuMs": 15,
+        "bytes": 2124000
+      },
+      "detached": {
+        "current": {
+          "ms": 8.0355,
+          "cpuMs": 16
+        },
+        "control": {
+          "ms": 74.2714,
+          "cpuMs": 78
+        }
+      }
+    },
+    {
+      "count": 5000,
+      "historyRows": 100,
+      "connectedSse": {
+        "ms": 156.4114,
+        "cpuMs": 203,
+        "bytes": 50620000
+      },
+      "detached": {
+        "current": {
+          "ms": 41.3739,
+          "cpuMs": 47
+        },
+        "control": {
+          "ms": 548.8182,
+          "cpuMs": 547
+        }
+      }
+    }
+  ],
+  "progress": {
+    "artifactReads": 5000,
+    "events": 1000,
+    "units": "readMS and progressMs are wall ms. readCPU and progressCPU are CPU ms.",
+    "pairs": 5,
+    "medians": [
+      {
+        "arm": "control",
+        "metadataBytes": 256,
+        "readMS": 99.85,
+        "readCPU": 94,
+        "readPrep": 5000,
+        "progressMs": 357.91,
+        "progressCPU": 343,
+        "prepares": 4000,
+        "rows": 3000
+      },
+      {
+        "arm": "current",
+        "metadataBytes": 256,
+        "readMS": 16.5,
+        "readCPU": 16,
+        "readPrep": 1,
+        "progressMs": 159.85,
+        "progressCPU": 156,
+        "prepares": 2,
+        "rows": 2000
+      },
+      {
+        "arm": "control",
+        "metadataBytes": 32768,
+        "readMS": 126.58,
+        "readCPU": 125,
+        "readPrep": 5000,
+        "progressMs": 730.54,
+        "progressCPU": 703,
+        "prepares": 4000,
+        "rows": 3000
+      },
+      {
+        "arm": "current",
+        "metadataBytes": 32768,
+        "readMS": 19.3,
+        "readCPU": 16,
+        "readPrep": 1,
+        "progressMs": 290.04,
+        "progressCPU": 250,
+        "prepares": 2,
+        "rows": 2000
+      }
+    ]
+  }
+}

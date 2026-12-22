@@ -97,6 +97,22 @@ test('Quartz menus fit clipped panels while Garden workspace keeps its original 
     await trigger.click();
     const modelSearch = menu.getByRole('searchbox', {name:'Search models'});
     const modelList = menu.getByRole('group', {name:'Models',exact:true});
+    const artifacts = path.join(root, '.tmp-intelligence-menu-qa');
+    fs.mkdirSync(artifacts, {recursive:true});
+    await t.test('Decisions API heads the picker and changes the chat model', async () => {
+      assert.equal(await modelList.locator('span').first().textContent(), 'Decisions API');
+      assert.equal(await modelList.getByRole('button').first().textContent(), 'Decisions v1');
+      assert.equal(await modelList.evaluate(list => list.scrollTop), 0);
+      await fits(modelList.getByRole('button').first());
+      await modelSearch.fill('decisions api');
+      assert.deepEqual(await modelList.getByRole('button').allTextContents(), ['Decisions v1']);
+      await modelList.getByRole('button').first().click();
+      assert.equal(await page.evaluate(() => window.selection.model), 'decisions/decisions-v1');
+      await page.locator('button[title="Decisions API · Decisions v1"]').waitFor();
+      await menu.getByText(/Agent tools stay off/).waitFor();
+      await modelSearch.fill('');
+      await page.screenshot({path:path.join(artifacts,'decisions-v1.png')});
+    });
     await t.test('searching for Astra 6.3 selects its exact model ID and keeps Ultra', async () => {
       await modelSearch.fill('astra 6.3');
       assert.deepEqual(await modelList.getByRole('button').allTextContents(), ['GPT-6.3 Astra']);
@@ -121,7 +137,7 @@ test('Quartz menus fit clipped panels while Garden workspace keeps its original 
     assert.equal(await modelList.getByRole('button').count(), 0);
     assert.equal(await page.evaluate(()=>window.selection.model), 'gpt-6.2-sol');
     await modelSearch.fill('');
-    assert.equal(await modelList.getByRole('button').count(), models.length);
+    assert.equal(await modelList.getByRole('button').count(), models.length + 1);
     await modelSearch.fill('astra');
     await page.keyboard.press('Escape');
     await menu.waitFor({state:'detached'});
@@ -161,8 +177,6 @@ test('Quartz menus fit clipped panels while Garden workspace keeps its original 
       await page.setViewportSize(viewport);
       await fits(settings);
     }
-    const artifacts = path.join(root, '.tmp-intelligence-menu-qa');
-    fs.mkdirSync(artifacts, {recursive:true});
     await settings.getByRole('button', {name:'Close settings'}).click();
     await page.setViewportSize({width:624,height:934});
     await menu.getByRole('button', {name:'Ultra Maximum reasoning depth',exact:true}).click();

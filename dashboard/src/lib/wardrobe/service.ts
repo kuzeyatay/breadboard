@@ -14,9 +14,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import net from "node:net";
-import { ServiceLifecycle, waitForServiceReady, type ServiceStartup } from "../service-lifecycle.ts";
+import { canReuseService, ServiceLifecycle, waitForServiceReady, type ServiceStartup } from "../service-lifecycle.ts";
 import { config } from "./client.ts";
-import { closeImagesBridge, ensureImagesBridge } from "./bridge.ts";
+import { closeImagesBridge, currentImagesBridge, ensureImagesBridge, type ImagesBridge } from "./bridge.ts";
 import {
   modelReferencePath,
   resolveWardrobeRoot,
@@ -35,6 +35,7 @@ export interface WardrobeService {
 interface ServiceState extends WardrobeService {
   userId?: number | null;
   child: ChildProcess;
+  bridge: ImagesBridge;
   /** ChatMock's base URL this server's bridge was pointed at. */
   upstreamUrl: string;
   /** The settings it booted with. The clone reads them once, at config time. */
@@ -167,6 +168,7 @@ async function start(options: StartOptions, startup: ServiceStartup): Promise<Wa
     root,
     startedAt: Date.now(),
     child,
+    bridge,
     upstreamUrl: options.upstreamUrl.replace(/\/$/, ""),
     model: options.model,
     quality: options.quality,
@@ -183,9 +185,13 @@ async function start(options: StartOptions, startup: ServiceStartup): Promise<Wa
 export async function ensureService(options: StartOptions): Promise<WardrobeService> {
   return lifecycle.ensure(JSON.stringify([options.upstreamUrl, options.model, options.quality, options.userId]), async startup => {
     const existing = runtimeGlobal.__breadboardWardrobeService;
-    if (existing && sameShape(existing, options)) return currentService() as WardrobeService;
     if (existing) {
+      const usable = sameShape(existing, options) &&
+        await canReuseService(existing.child, startup.signal, existing.baseUrl) && currentImagesBridge() === existing.bridge;
+      startup.signal.throwIfAborted();
+      if (usable && runtimeGlobal.__breadboardWardrobeService === existing) return currentService() as WardrobeService;
       runtimeGlobal.__breadboardWardrobeService = null;
+      existing.bridge?.close();
       await lifecycle.retire([existing.child]);
       startup.signal.throwIfAborted();
     }

@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Download, File, FolderOpen, Search, X } from "lucide-react";
-import { browserDownloadsControl, type BrowserDownloadCommand, type BrowserDownloadsSnapshot } from "@/lib/desktop-browser-downloads";
+import { useBrowserDownloads } from "./use-browser-downloads";
 import styles from "./browser-downloads.module.css";
 
 export function downloadBytes(bytes: number): string {
@@ -12,51 +12,8 @@ export function downloadBytes(bytes: number): string {
 }
 
 export default function BrowserDownloadsPanel({ active, closeButton }: { active: boolean; closeButton: ReactNode }) {
-  const [snapshot, setSnapshot] = useState<BrowserDownloadsSnapshot>({ items: [], error: null });
-  const [ready, setReady] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { snapshot, ready, error, setError, busy, refresh, act } = useBrowserDownloads(active);
   const [filter, setFilter] = useState("");
-  const [busy, setBusy] = useState(false);
-  const sequence = useRef(0);
-  const refresh = useCallback(async () => {
-    const request = ++sequence.current;
-    try {
-      const control = browserDownloadsControl();
-      if (!control) throw new Error("Restart Breadboard to enable Downloads.");
-      const next = await control.getBrowserDownloads();
-      if (request !== sequence.current) return;
-      setSnapshot(next);
-      setReady(true);
-    } catch (error) {
-      if (request === sequence.current) setSnapshot(current => ({ ...current, error: error instanceof Error ? error.message : "Couldn’t load downloads. Try again." }));
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!active) return;
-    const frame = requestAnimationFrame(() => { void refresh(); });
-    const timer = setInterval(() => { void refresh(); }, 1_000);
-    return () => {
-      cancelAnimationFrame(frame);
-      clearInterval(timer);
-    };
-  }, [active, refresh]);
-
-  async function act(command: BrowserDownloadCommand) {
-    setBusy(true);
-    setError(null);
-    try {
-      const control = browserDownloadsControl();
-      if (!control) throw new Error("Restart Breadboard to enable Downloads.");
-      const result = await control.browserDownloadCommand(command);
-      if (!result.ok) throw new Error(result.error ?? "Couldn’t update this download.");
-      await refresh();
-    } catch (error) {
-      setError(error instanceof Error ? error.message : "Couldn’t update this download.");
-    } finally {
-      setBusy(false);
-    }
-  }
 
   const visible = snapshot.items.filter(item => item.filename.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()));
   const downloading = snapshot.items.filter(item => item.active).length;

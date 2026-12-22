@@ -393,12 +393,12 @@ test("legacy regeneration writes only to a detached candidate before fenced prom
     "utf8",
   );
   const legacyBranch = route.slice(route.indexOf("// Locate the markdown file carrying this visual block."));
-  assert.match(legacyBranch, /createDetachedGardenMutation\([\s\S]*?'legacy-visual-regeneration'/);
+  assert.match(legacyBranch, /createDetachedGardenMutation\(\s*gardenDir,\s*["']legacy-visual-regeneration["']/);
   assert.match(legacyBranch, /saveVisualSpec\(\s*mutation\.temporaryRoot,/);
-  assert.match(legacyBranch, /appendGardenEvent\(mutation\.temporaryRoot,/);
+  assert.match(legacyBranch, /appendGardenEvent\(\s*mutation\.temporaryRoot,/);
   assert.match(legacyBranch, /promoteDetachedGardenMutation\(\{/);
   assert.match(legacyBranch, /legacyVisualPublicationPointersMatch\(\{/);
-  assert.doesNotMatch(legacyBranch, /fs\.writeFileSync\(filePath,/);
-  assert.doesNotMatch(legacyBranch, /saveVisualSpec\(contentPath,/);
-  assert.doesNotMatch(legacyBranch, /appendGardenEvent\(contentPath,/);
+  assert.doesNotMatch(legacyBranch, /fs\.writeFileSync\(\s*filePath,/);
+  assert.doesNotMatch(legacyBranch, /saveVisualSpec\(\s*contentPath,/);
+  assert.doesNotMatch(legacyBranch, /appendGardenEvent\(\s*contentPath,/);
 });

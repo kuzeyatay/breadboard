@@ -82,6 +82,7 @@ export default async function ProfilePage({
   return (
     <ProfileClient
       stats={stats}
+      renderedAtMs={Date.now()}
       returnTo={returnTo}
       initialThoughtTopologyAutoUpdate={thoughtTopologyAutoUpdateEnabled(userId)}
       initialWebPdfCleanup={webPdfCleanupEnabled(userId)}

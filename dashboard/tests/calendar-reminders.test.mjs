@@ -15,6 +15,8 @@ import {
   LEAD_MINUTES,
   dueReminders,
   formatReminderMessage,
+  formatReminderSentences,
+  reminderFacts,
   reminderWindow,
   runCalendarReminders,
 } from "../src/lib/calendar/reminders.ts";
@@ -447,6 +449,19 @@ test("the destination is the owner's own thread and nothing a caller can choose"
   assert.match(service, /store\.bindConversation\(input\.target\.chatId, conversation\.id\)/);
 });
 
+
+test("parallel room listings preserve all locations and give the countdown only once", () => {
+  const now="2026-08-31T08:40";
+  const reminders=["Matrix 1.345","Matrix 1.340","Matrix 1.333","Matrix 1.340"].map((location,i)=>({
+    kind:"lead", dueAt:now, occurrence:occurrence({eventId:i+1,title:"Engineering ethics",location}),
+  }));
+  const text=formatReminderSentences(reminders,now);
+  assert.equal(text,"Engineering ethics starts in 20 minutes. The timetable lists Matrix 1.345, Matrix 1.340, and Matrix 1.333.");
+  assert.equal(reminderFacts(reminders,now).events.length,1);
+  assert.equal(reminders.length,4);
+  reminders[1].occurrence.description="For teams 1 and 2.";
+  assert.equal(reminderFacts(reminders,now).events.length,2);
+});
 
 test("identical reminder blocks are shown once without hiding different times or locations", () => {
   const now = "2026-08-31T08:40";

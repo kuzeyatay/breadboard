@@ -174,13 +174,16 @@ test("jobs are restored on mount and polling is single-loop with terminal stop",
   assert.match(componentSource, /nextPollDelayMs/);
 });
 
-test("completion notifies the workspace to refresh the source tree", () => {
+test("media completion refreshes sources and shows a toast without writing to chat", () => {
   assert.match(componentSource, /onSourceCreated/);
   const workspace = fs.readFileSync(
     new URL("../src/app/gardens/[clusterSlug]/workspace-client.tsx", import.meta.url),
     "utf8",
   );
-  assert.match(workspace, /handleMediaSourceCreated/);
-  assert.match(workspace, /fetchDocuments\(\);/);
-  assert.match(workspace, /transcription completed/);
+  const handler = workspace.match(/function handleMediaSourceCreated\([\s\S]*?^  }$/m)?.[0];
+  assert.ok(handler);
+  assert.match(handler, /fetchDocuments\(\);/);
+  assert.match(handler, /setGraphRefreshVersion\(/);
+  assert.match(handler, /addToast\(.*transcribed: .*info\.sourceTitle.*"success"\)/);
+  assert.doesNotMatch(handler, /activeChatId|updateChatMessages|setChatSessions/);
 });

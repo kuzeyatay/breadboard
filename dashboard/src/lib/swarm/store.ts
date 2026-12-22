@@ -23,7 +23,14 @@ const ACTIVE_ATTEMPTS = "('starting','running','cancelling')";
 const TERMINAL_RUNS = new Set<SwarmStatus>(["completed", "cancelled", "failed"]);
 const TERMINAL_ATTEMPTS = new Set<SwarmAttempt["status"]>(["verifying", "completed", "failed", "cancelled", "uncertain"]);
 
+// Polls use the same SQLite connection. Recheck after DDL, including
+// migrations in other processes. Never remember an uncommitted schema.
+const initialized = new WeakMap<Database.Database, { read: Database.Statement; version: unknown }>();
+const latestRun = new WeakMap<Database.Database, Database.Statement>();
+
 export function ensureSwarmSchema(db: Database.Database): void {
+  const previous = initialized.get(db);
+  if (previous && previous.read.get() === previous.version) return;
   db.exec(`
     CREATE TABLE IF NOT EXISTS swarm_runs (
       id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -79,6 +86,10 @@ export function ensureSwarmSchema(db: Database.Database): void {
       WHEN EXISTS (SELECT 1 FROM swarm_runs WHERE conversation_id=OLD.id AND status NOT IN ('completed','cancelled','failed'))
       BEGIN SELECT RAISE(ABORT,'Team workers must stop before their conversation is deleted.'); END;
   `);
+  if (!db.inTransaction) {
+    const read = previous?.read ?? db.prepare("PRAGMA main.schema_version").pluck();
+    initialized.set(db, { read, version: read.get() });
+  }
 }
 
 function taskFrom(row: TaskRow): SwarmTask {
@@ -100,6 +111,15 @@ export class SwarmStore {
   readonly now: () => number;
   constructor(db: Database.Database, now: () => number = Date.now) {
     this.db = db; this.now = now; ensureSwarmSchema(db);
+  }
+
+  latestRunId(userId: number, conversationId: number): string | undefined {
+    let query = latestRun.get(this.db);
+    if (!query) {
+      query = this.db.prepare("SELECT id FROM swarm_runs WHERE user_id=? AND conversation_id=? ORDER BY created_at DESC LIMIT 1").pluck();
+      latestRun.set(this.db, query);
+    }
+    return query.get(userId, conversationId) as string | undefined;
   }
 
   private owned(userId: number, runId: string): RunRow {

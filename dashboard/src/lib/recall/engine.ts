@@ -52,8 +52,9 @@ export function buildEngineArgs(
     "--data-dir",
     config.dataDir,
   ];
-  // Keep the engine's broader deletion policy off. Only an explicit local
-  // video policy may expire replay. Runtime maintains older accessibility data.
+  // Keep the engine's own retention off. Breadboard applies the owner's history
+  // rule (history-retention.ts) and opt-in video rule (video-storage.ts) itself.
+  // Runtime maintains older accessibility data.
   args.push("--visual-check-interval-ms", "10000", "--video-quality", "low",
     "--min-capture-interval-ms", "1000", "--prioritize-input-latency", "--retention-days", "0");
   if (!settings.captureAudio) args.push("--disable-audio");

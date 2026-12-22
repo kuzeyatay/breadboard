@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
@@ -86,6 +87,35 @@ test('dismissal while waiting for another window cannot claim or play a sound', 
   f.locks.shift()();
   assert.equal(f.contexts.length, 0);
   assert.equal(f.stored.size, 0);
+});
+
+test('one overlay signal withdraws stale work and releases a completed chime', async () => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const f = fixture({ deferredLock: true, deferredAudio: true });
+  f.chimeForNotifications(['gone'], () => true, signal);
+  f.chimeForNotifications(['queued'], () => true, signal);
+  f.locks.shift()();
+  assert.equal(getEventListeners(signal, 'abort').length, 1);
+  controller.abort();
+  assert.equal(f.contexts[0].state, 'closed');
+  f.locks.shift()();
+  f.resumes.shift()();
+  await Promise.resolve();
+  assert.equal(f.notes(), 0);
+  assert.deepEqual([...f.notificationDeliveryReceipts()], ['gone']);
+  assert.equal(getEventListeners(signal, 'abort').length, 0);
+
+  const visible = new AbortController();
+  const next = fixture();
+  for (let i = 0; i < 500; i++) {
+    next.chimeForNotifications(['same'], () => true, visible.signal);
+  }
+  await Promise.resolve();
+  assert.equal(next.notes(), 2);
+  assert.equal(getEventListeners(visible.signal, 'abort').length, 0);
+  visible.abort();
+  assert.equal(next.contexts[0].state, 'running');
 });
 
 for (const cancel of [false, true]) {

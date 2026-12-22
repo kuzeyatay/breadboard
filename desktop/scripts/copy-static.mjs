@@ -12,6 +12,12 @@ await import("./build-code-dock.mjs");
 // Reuse the production tab strip and browser navigation components without
 // Next's route loader/hydration or the page's terminal and content bundles.
 const { build } = await import(pathToFileURL(path.join(desktopRoot, "../dashboard/node_modules/esbuild/lib/main.js")).href);
+// Sandboxed extension frames and workers cannot require local modules.
+await build({
+  entryPoints: [path.join(desktopRoot, "src/preload/extension-preload.ts")],
+  outfile: path.join(desktopRoot, "dist/preload/extension-preload.js"),
+  bundle: true, platform: "browser", format: "iife", target: "chrome130", external: ["electron"],
+});
 // Ship the JSONC editor with the desktop module; packaged apps exclude node_modules.
 await build({
   entryPoints: [path.join(desktopRoot, "src/main/vscode-profile.ts")],
@@ -19,6 +25,10 @@ await build({
   bundle: true, platform: "node", format: "cjs", target: "node20", sourcemap: true, mainFields: ["module", "main"],
 });
 fs.copyFileSync(path.join(desktopRoot, "node_modules/jsonc-parser/LICENSE.md"), path.join(desktopRoot, "dist/main/jsonc-parser.LICENSE.txt"));
+// Remove the retired dedicated PiP host from incremental builds too.
+for (const name of ["google-pip-extension", "google-pip-extension-api"]) {
+  for (const suffix of [".js", ".js.map"]) fs.rmSync(path.join(desktopRoot, "dist/main", name + suffix), { force: true });
+}
 // The desktop package excludes node_modules. Bundle the push transport and its
 // encryption dependencies so installed builds receive the same support as dev.
 await build({

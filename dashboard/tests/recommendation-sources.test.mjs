@@ -4,12 +4,43 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
 import Database from 'better-sqlite3';
+import { InitiativeStore } from '../src/lib/initiative/store.ts';
 import { generateRecommendations } from './helpers/recommendation-model-fixture.mjs';
 import { parseRecommendations, selectRecommendations } from '../src/lib/recommendations/types.ts';
 
 const root=path.resolve(import.meta.dirname,'..');
+test('Connections changes one preference for the signed-in user and never changes delivery settings',async t=>{
+  const db=new Database(':memory:');
+  t.after(()=>{db.close();delete globalThis.sourceRouteFixture;});
+  db.exec('CREATE TABLE users(id INTEGER PRIMARY KEY);INSERT INTO users VALUES(1),(2);');
+  const store=new InitiativeStore(db);
+  const cfg=globalThis.sourceRouteFixture={owner:1,store,invalidated:[]};
+  const route=await bundle('src/app/api/recommendations/sources/route.ts',{
+    '@/lib/server-auth': 'export const requireUserId=async()=>{if(!globalThis.sourceRouteFixture.owner)throw Error();return globalThis.sourceRouteFixture.owner}',
+    '@/lib/hermes/route-helpers':'export const readJsonBody=r=>r.json(); export const apiErrorResponse=()=>new Response(null,{status:401})',
+    '@/lib/initiative/instance':'export const getInitiativeStore=()=>globalThis.sourceRouteFixture.store',
+    '@/lib/recommendations/service':'export const invalidateRecommendations=id=>globalThis.sourceRouteFixture.invalidated.push(id)',
+  });
+  const initial=store.updateSettings(1,{mode:"off",quietEnd:"08:00",briefOnActivity:true,sources:{mailFiles:true}});
+  const patch=body=>route.PATCH(new Request('https://unit.test/api/recommendations/sources',{method:'PATCH',body:JSON.stringify(body)}));
+  const response=await route.GET();
+  assert.equal(response.headers.get('Cache-Control'),'private, no-store');
+  assert.deepEqual(await response.json(),{sources:{mailFiles:true}});
+  for(const body of [{key:"mode",enabled:true},{key:"teamMessages",enabled:"true"},{key:"__proto__",enabled:false}]) {
+    assert.equal((await patch(body)).status,400);
+  }
+  assert.equal((await patch({key:"teamMessages",enabled:true,userId:2,mode:"on",quietEnd:"04:00"})).status,200);
+  assert.deepEqual(store.settings(1),{...initial,sources:{...initial.sources,teamMessages:true}});
+  assert.deepEqual(store.settings(2).sources,{});
+  cfg.owner=2;
+  assert.deepEqual(await (await route.GET()).json(),{sources:{}});
+  cfg.owner=null;
+  assert.equal((await route.GET()).status,401);
+  assert.equal((await patch({key:"github",enabled:true})).status,401);
+  assert.deepEqual(cfg.invalidated,[1]);
+});
 async function bundle(file,mocks) {
-  const built=await build({entryPoints:[path.join(root,file)],bundle:true,write:false,format:'cjs',platform:'node',
+  const built=await build({entryPoints:[path.join(root,file)],bundle:true,write:false,format:'cjs',platform:'node',alias:{'@':path.join(root,'src')},
     plugins:[{name:'test-boundaries',setup(builder){
       builder.onResolve({filter:/.*/},args=>Object.hasOwn(mocks,args.path)?{path:args.path,namespace:'fixture'}:undefined);
       builder.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:mocks[args.path],loader:'js'}));
@@ -159,6 +190,20 @@ test('a reminder-only Telegram transcript is excluded, while an actual exchange 
   const chat = (await read()).find(item => item.id === 'chat:5');
   assert.match(chat.summary, /calibrate the encoder.*reference angle/);
   assert.doesNotMatch(JSON.stringify(chat), /Telegram|notification|registration|⏰/);
+});
+
+test('a new notification cannot make a stale question look like recent work', async t => {
+  const {db} = fixture(t);
+  db.exec(`ALTER TABLE conversation_messages ADD COLUMN created_at TEXT;
+    INSERT INTO conversations VALUES(5,1,'Bread',1,0,datetime('now'),'conv_primary');
+    INSERT INTO conversation_messages VALUES
+      (5,'Do my plots agree?','complete',0,'user','plot',NULL,datetime('now','-60 days')),
+      (5,'A phone notification','complete',1,'assistant','external-event-5',NULL,datetime('now'));`);
+  const latest = async () => (await sources.readRecommendationEvidence(1,{gardenSlug:'circuits'})).find(item=>item.id==='chat:5');
+  assert.equal(await latest(),undefined);
+  db.exec("UPDATE conversation_messages SET created_at=datetime('now','-3 days') WHERE client_message_id='plot'");
+  const actual = db.prepare("SELECT created_at FROM conversation_messages WHERE client_message_id='plot'").pluck().get();
+  assert.equal((await latest()).timestamp,actual);
 });
 
 test('an archived itinerary and a class on a second calendar reach the same suggestion', async t => {
@@ -436,4 +481,49 @@ test('the PDF assistant scopes personal suggestions to the open document and use
   assert.match(panel, /suggestionPageTitle=\{title\}/);
   assert.match(panel, /gardenSlug=\{gardenSlug\}/);
   assert.match(pdf, /fetch\("\/api\/pdf-suggestions"/);
+});
+
+test('personal cards join the latest Gmail attachment and Google Calendar without reopening old previews or sharing their contents',async t=>{
+  const f=fixture(t);
+  const title='EE325 Circuits Lab',now=Date.now();
+  const raw='Check the time axis and label voltage in volts. Include the measured resistance from the second trial.';
+  const bytes=text=>({size:Buffer.byteLength(text),data:Buffer.from(text).toString('base64url')});
+  const message={id:'privateMailId',labelIds:['INBOX'],internalDate:String(now-60_000),snippet:'Please bring the plot.',
+    payload:{headers:[{name:'Subject',value:title+' handout'}],parts:[
+      {mimeType:'text/plain',body:bytes('Please bring your graph and check the attached instructions before class.')},
+      {mimeType:'text/plain',filename:'week-four.txt',body:bytes(raw)}]}};
+  f.connections=async user=>['gmail','google-calendar','googletasks','todoist','google-flow'].map(slug=>({slug,enabled:true,connectionId:user+':'+slug}));
+  f.read=async(request,{signal})=>{
+    if(!signal || request.method!=='GET') throw Error('Read failed');
+    f.calls.push(request);
+    const path=request.endpoint;
+    if(path.endsWith('/threads/t1')) return {status:200,data:{messages:[message]}};
+    if(path.endsWith('/messages')) return {status:200,data:{messages:[{threadId:'t1',id:'m1'}]}};
+    if(path.endsWith('/calendarList')) return {status:200,data:{items:[]}};
+    if(path.endsWith('/events')) return {status:200,data:{items:[{id:'course',summary:title,
+      start:{dateTime:new Date(now+7200_000).toISOString()},end:{dateTime:new Date(now+10_800_000).toISOString()}}]}};
+    return {status:403,data:{}};
+  };
+  const options={connectedCards:true,sources:{mailFiles:true,connectedTasks:true}};
+  const result=await sources.readRecommendationEvidence(1,{},options);
+  assert.equal(f.calls.filter(r=>r.endpoint.endsWith('/threads/t1')).length,1);
+  assert.ok(f.calls.every(r=>r.method==='GET' && r.connectedAccountId.startsWith('1:') && !r.endpoint.endsWith('/messages/m1')));
+  assert.ok(f.calls.some(r=>r.endpoint==='https://tasks.googleapis.com/tasks/v1/users/@me/lists'));
+  assert.ok(f.calls.some(r=>r.endpoint==='https://api.todoist.com/api/v1/tasks'));
+  assert.doesNotMatch(JSON.stringify(f.calls),/EE325|Circuits/);
+  const action=result.find(r=>r.connectionAction);
+  assert.equal(action?.connectionAction.label,'Gmail · Calendar');
+  assert.match(action.connectionAction.prompt,/units and axis labels/);
+  assert.doesNotMatch(JSON.stringify(result),/second trial|privateMailId/);
+  assert.deepEqual(result.find(r=>r.source==='gmail')?.attachmentNames,['week-four.txt']);
+  message.labelIds=['SENT'];
+  const answered=await sources.readRecommendationEvidence(1,{},options);
+  assert.equal(!!answered.find(r=>r.connectionAction || r.source==='gmail'),false);
+  for (const [context,opts] of [[{gardenSlug:'circuits'},options],[{surface:'web-search'},options],
+    [{pageTitle:'An open webpage'},options],[{},{...options,initiative:true}],[{},{...options,sources:{...options.sources,mail:false,tasks:false}}]]){
+    f.calls.length=0;
+    const scoped=await sources.readRecommendationEvidence(1,context,opts);
+    assert.ok(!scoped.some(r=>r.connectionAction));
+    assert.ok(!f.calls.some(r=>/\/threads\/|\/attachments\/|tasks\.googleapis\.com|api\.todoist/.test(r.endpoint)));
+  }
 });

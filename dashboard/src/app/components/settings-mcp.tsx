@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronLeft } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invalidateCommandResponseCache } from "@/lib/hermes/command-client-cache";
 import { openAuthorizationUrl } from "@/lib/auth-window";
@@ -231,7 +232,7 @@ export default function SettingsMcp() {
     return (
       <div>
         <div className="flex items-center justify-between gap-3">
-          <button type="button" onClick={() => setAdding(false)} className="text-xs font-medium text-[var(--botanical)]">← MCP servers</button>
+          <button type="button" onClick={() => setAdding(false)} className="text-xs font-medium text-[var(--botanical)]"><ChevronLeft className="inline" size="1em" aria-hidden="true" /> MCP servers</button>
           <span className="text-xs text-[var(--ink-muted)]">Credentials stay outside chat.</span>
         </div>
         <div className="neu-segmented mt-4 grid grid-cols-2 rounded-xl p-1">

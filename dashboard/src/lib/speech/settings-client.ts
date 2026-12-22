@@ -30,7 +30,9 @@ export function onSpeechSettingsChanged(listener: () => void) {
 export async function loadSpeechSettings(signal?: AbortSignal) {
   listen(); signal?.throwIfAborted();
   if (cached && Date.now() < expires) return cached;
-  const request = pending ??= fetch('/api/speech/settings', { cache: 'no-store' }).then(async response => {
+  // A stalled startup lookup is shared by every subsequent hold. Bound the
+  // shared fetch separately from each caller's cancellation.
+  const request = pending ??= fetch('/api/speech/settings', { cache: 'no-store', signal: AbortSignal.timeout(10_000) }).then(async response => {
     const body = await response.json();
     if (!response.ok || !body.settings) throw new Error(body.error || 'Speech settings are unavailable.');
     if (pending === request) { cached = body; expires = Date.now() + 10_000; }

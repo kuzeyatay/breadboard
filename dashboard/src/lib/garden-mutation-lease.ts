@@ -14,6 +14,7 @@ import {
   recoverGardenIngestionConflict,
 } from "./garden-mutation-recovery.ts";
 import { dashboardDataDir } from "./runtime-paths.ts";
+import { waitForGardenWrite } from "./garden-write-wait.ts";
 import type {
   GardenMutationLease,
   GardenMutationLeaseOptions,
@@ -67,7 +68,7 @@ export async function withGardenMutationLease<T>(
   action: (lease: GardenMutationLease) => Promise<T> | T,
   options: GardenMutationLeaseOptions = {},
 ): Promise<T> {
-  const lease = acquireGardenMutationLease(gardenDir, operation, options);
+  const lease = await waitForGardenWrite(() => acquireGardenMutationLease(gardenDir, operation, options));
   try {
     return await action(lease);
   } finally {

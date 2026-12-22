@@ -7,17 +7,9 @@
 // model (scanClusterKnowledge, retrieveGraphRag, the SQLite store). Results are
 // bounded so a single tool call never dumps an entire garden or source file.
 //
-// Write-like tools never mutate published Quartz markdown on their own account.
-// They create typed proposals the user reviews and applies through Breadboard.
-//
-// The exceptions are the direct writers. `garden_save_note` writes a new note:
-// it exists to serve an explicit "save this to my garden" instruction, so the
-// review step it would otherwise add is a step the user already took. The
-// structure tools (`garden_create_folder`, `garden_move_page`,
-// `garden_rename_folder`, `garden_delete_folder`) are the same bargain applied
-// to organization: they change where content lives, never what it says. All of
-// them are restricted to what makes that reasoning hold — an authenticated
-// surface, and the garden's own owner.
+// Direct saves require the Garden's owner in a signed-in chat. Existing
+// Markdown edits also require standing approval on the active run. Otherwise
+// the same tool prepares an exact change for the owner to review.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -37,13 +29,14 @@ import {
 import { GARDEN_STRUCTURE_TOOLS, isProposalTool } from "./tool-scopes.ts";
 import { createProposal } from "./runtime-store.ts";
 import { applyGardenRevision } from "../garden-revision.ts";
+import { unexpectedGardenCut } from "../garden-revision-scope.ts";
 import { parseSemanticMarkdown } from "../garden-semantics.ts";
 import { getRuntimeRun, parseRuntimeRunDispatch } from "./run-store.ts";
 import { gardenNavigationResourceFromSources } from "../generative-ui/contracts.ts";
 import { noteDepthError, noteProseWordCount } from "./note-depth.ts";
 import { activeRunForToken } from "./active-run-for-token.ts";
 import { preservesLiteralTeachingText, teachingReviewHash } from "../teaching-plan.ts";
-import { boundedGardenFileList, gardenReadEntries, gardenPageExcerpt, lazyRetrievalGarden, readGardenPage } from "./garden-reader.ts";
+import { boundedGardenFileList, convertedSourceExcerpt, gardenReadEntries, gardenPageExcerpt, lazyRetrievalGarden, readGardenPage } from "./garden-reader.ts";
 
 export interface GardenToolResult {
   ok: boolean;
@@ -113,6 +106,22 @@ function contentPath(): string {
   const value = process.env.QUARTZ_CONTENT_PATH;
   if (!value) throw new Error("QUARTZ_CONTENT_PATH not configured");
   return value;
+}
+
+// A page search returns a reader link as well as a raw path. Accept the
+// link unchanged for reads, so a model needn't reconstruct a long path.
+// The Garden in the link goes through exactly the same scope checks as
+// an explicit gardenId. Do not follow external URLs or use links for edits.
+function readerAddress(slug: unknown) {
+  if (typeof slug !== "string" || !/^\/garden\/[^?]*\?/.test(slug.trim())) return;
+  const link = /^\/garden\/([^/?#]+)\?note=([^&#]+)(?:#.*)?$/.exec(slug.trim());
+  if (!link) return null;
+  try {
+    const garden = decodeURIComponent(link[1]);
+    const relPath = decodeURIComponent(link[2]) + ".md";
+    if (gardenDocumentHref(garden,relPath)) return { garden,relPath };
+  } catch { /* malformed URL */ }
+  return null;
 }
 
 function nodeSummary(node: KnowledgeNode) {
@@ -194,11 +203,16 @@ export async function executeGardenTool(input: {
     }
   }
 
+  const address = input.tool === "garden_get_page" || input.tool === "garden_get_source_excerpt"
+    ? readerAddress(input.args.slug ?? input.args.pageSlug) : undefined;
+  if (address === null) {
+    return { ok: false, tool: input.tool, error: "Invalid reader link. Use the exact href or relPath returned by search." };
+  }
   const requestedGarden =
     typeof input.args.gardenId === "string" ||
     typeof input.args.gardenId === "number"
       ? input.args.gardenId
-      : (token.gardenId ?? token.activeGardenId);
+      : (address?.garden ?? token.gardenId ?? token.activeGardenId);
   if (requestedGarden === undefined) {
     return {
       ok: false,
@@ -310,10 +324,12 @@ export async function executeGardenTool(input: {
       return await executeStructureTool(input.tool, cluster, token, input.args);
     }
     if (isProposalTool(input.tool)) {
-      return await executeProposalTool(input.tool, cluster, token, input.args);
+      return await executeProposalTool(input.tool, cluster, token, input.args, input.signal);
     }
-    const read = await executeReadTool(input.tool, cluster, input.args, token, input.signal);
-    return read;
+    if (address && address.garden !== cluster.slug) {
+      return { ok:false, tool:input.tool, error:"The supplied link and gardenId refer to different Gardens." };
+    }
+    return await executeReadTool(input.tool, cluster, input.args, token, input.signal, address?.relPath);
   } catch (error) {
     return {
       ok: false,
@@ -432,6 +448,7 @@ async function executeReadTool(
   args: Record<string, unknown>,
   token: CapabilityToken,
   signal?: AbortSignal,
+  readerPath?: string,
 ): Promise<GardenToolResult> {
   const { userId } = token;
   if (tool === "garden_get_source_figure") {
@@ -443,11 +460,36 @@ async function executeReadTool(
       ...await gardenSourceFigures(contentPath(), cluster.slug, result.node, args, signal) } };
   }
   if (tool === "garden_get_page" || tool === "garden_get_source_excerpt") {
-    const result = await readGardenPage(contentPath(), cluster.slug, String(args.slug ?? args.pageSlug ?? ""), signal);
-    if (!result.node) return { ok: false, tool, error: "Page not found or ambiguous. Use an exact relPath from availableMatches; do not guess another slug.", data: { availableMatches: result.availableMatches } };
+    const result = await readGardenPage(contentPath(), cluster.slug, readerPath ?? String(args.slug ?? args.pageSlug ?? ""),
+      signal, readerPath ? "exact" : "reader");
+    if (!result.node) return { ok: false, tool, error: "Page not found or ambiguous. Use the gardenId and an exact relPath from availableMatches.", data: { gardenId: cluster.slug, availableMatches: result.availableMatches } };
+    const { relPath } = result.node;
+    const href = gardenDocumentHref(cluster.slug, relPath);
+    // Continue on exactly this page and coordinate system. Offsets in a
+    // converted PDF range are relative to that range, not to the full file.
+    const continuation = (offset: number | null, conversion = false) => offset === null ? {} : {
+      next: {
+        gardenId: cluster.slug,
+        slug: href && relPath.startsWith(cluster.slug + "/") ? href : relPath,
+        offset,
+        ...(Number.isSafeInteger(args.limit) && Number(args.limit) > 0 && Number(args.limit) < 12_000 ? { limit: args.limit } : {}),
+        ...(conversion ? {
+          view: args.view === "page_index" ? "page_index" : "markdown",
+          ...(args.pdfPage !== undefined ? { pdfPage: args.pdfPage } : {}),
+          ...(args.throughPage !== undefined ? { throughPage: args.throughPage } : {}),
+        } : {}),
+      },
+    };
+    if (tool === "garden_get_source_excerpt") {
+      const converted = convertedSourceExcerpt(result.node, args);
+      if (converted) return { ok: true, tool, data: {
+        gardenId: cluster.slug, title: result.node.title, relPath, href,
+        ...converted, ...continuation(converted.nextOffset, true),
+      } };
+    }
     const excerpt = gardenPageExcerpt(result.node, args);
-    return { ok: true, tool, data: { ...nodeSummary(result.node), ...excerpt,
-      href: gardenDocumentHref(cluster.slug, result.node.relPath),
+    return { ok: true, tool, data: { gardenId: cluster.slug, ...nodeSummary(result.node), ...excerpt,
+      ...continuation(excerpt.nextOffset), href,
       understanding: pageUnderstanding.get(userId, cluster.slug, result.node.relPath),
       understandingSource: "reader self-report, not tested mastery or a review grade",
     } };
@@ -518,7 +560,7 @@ async function executeReadTool(
       data: {
         pageExists: Boolean(node),
         ...(node ? { relPath: node.relPath } : { availableMatches }),
-        notes: node ? "Target page exists. Read its current text before proposing a revision."
+        notes: node ? "Target page exists. Read its current text before editing."
           : availableMatches.length ? "No unique target. Use an exact relPath from availableMatches."
             : "Target page not found; propose a new note instead.",
       },
@@ -888,6 +930,7 @@ async function executeProposalTool(
   cluster: ClusterRow,
   token: CapabilityToken,
   args: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<GardenToolResult> {
   const evidence = Array.isArray(args.evidenceAnchorIds)
     ? args.evidenceAnchorIds
@@ -938,12 +981,15 @@ async function executeProposalTool(
   }
 
   if (tool === "garden_propose_page_revision") {
+    if (args.reviewOnly !== undefined && typeof args.reviewOnly !== "boolean") {
+      return { ok: false, tool, error: "reviewOnly must be a boolean." };
+    }
+    const activeRun = activeRunForToken(token, true);
     let patchOrReplacement = args.patchOrReplacement;
     const originalText = args.originalText;
     const usesDraft = args.replacementDraftRunId !== undefined || args.replacementDraftIndex !== undefined;
-    const { node, rawContent } = await readGardenPage(contentPath(), cluster.slug, String(args.pageSlug ?? ""));
+    const { node, rawContent } = await readGardenPage(contentPath(), cluster.slug, String(args.pageSlug ?? ""), signal);
     if (!node || rawContent === null) return { ok: false, tool, error: "The revision must identify one existing page." };
-    const activeRun = activeRunForToken(token, true);
     if (usesDraft) {
       if (patchOrReplacement !== undefined || typeof args.replacementDraftRunId !== "string" ||
           !Number.isSafeInteger(args.replacementDraftIndex) || Number(args.replacementDraftIndex) < 0) {
@@ -973,13 +1019,45 @@ async function executeProposalTool(
     if (patchOrReplacement.length > 100000 || (originalText?.length ?? 0) > 100000) {
       return { ok: false, tool, error: "Revision passages must be at most 100,000 characters. Use smaller targeted edits." };
     }
-    // Validate before offering Apply, then check again against the current
-    // canonical file under the write lease when the user applies the proposal.
-    // The base hash detects shifted diff coordinates; exact targets protect
-    // against conflicts while allowing independent proposals to be applied.
-    applyGardenRevision(rawContent, patchOrReplacement, originalText);
-    activeRunForToken(token, true);
     const pageSlug = node.relPath.replace(/\.md$/i, "");
+    const teachingBaseHash = teachingReviewHash(rawContent, null);
+    // A replacement turn in this session must never lend its approval to an
+    // earlier tool call. Recheck under the write lease as well.
+    const canSave = () => {
+      signal?.throwIfAborted();
+      const current = activeRunForToken(token, true);
+      if (current?.id !== activeRun?.id) throw new Error("This turn was superseded; nothing was saved.");
+      const dispatch = current && parseRuntimeRunDispatch(current);
+      return dispatch?.gardenEditApproval === true && !dispatch.goalMode?.readOnly &&
+        dispatch.tools?.garden_propose_page_revision === true &&
+        (token.surface === "garden_chat" || token.surface === "dashboard_terminal") &&
+        token.userId === cluster.user_id && args.reviewOnly !== true;
+    };
+    if (canSave()) {
+      const { reviseGardenDocument } = await import("../garden-documents.ts");
+      const document = await reviseGardenDocument({
+        userId: token.userId, clusterSlug: cluster.slug, pageSlug,
+        patchOrReplacement, originalText, teachingBaseHash,
+        beforeWrite: (relPath, previous, revised) => {
+          const owner = loadClusterByIdentifier(cluster.id);
+          if (owner?.user_id !== token.userId || owner.slug !== cluster.slug || relPath !== node.relPath) {
+            throw new Error("The Garden or page changed. Read it again before editing.");
+          }
+          if (!canSave()) throw new Error("Standing approval changed. Retry the edit for review.");
+          const task = activeRun && (parseRuntimeRunDispatch(activeRun).taskRecovery?.request ?? activeRun.instruction);
+          const loss = unexpectedGardenCut(task ?? "", parseSemanticMarkdown(previous).body, parseSemanticMarkdown(revised).body);
+          if (loss) throw new Error(loss);
+        },
+      });
+      return { ok: true, tool, data: {
+        status: "applied", saved: true, gardenId: cluster.slug, gardenName: cluster.name,
+        slug: document.slug, relPath: document.relPath, folder: document.folder,
+      } };
+    }
+
+    // Reviewed edits are validated before showing Apply and again under the
+    // write lease. Direct edits already went through that same writer above.
+    applyGardenRevision(rawContent, patchOrReplacement, originalText);
     const proposal = createProposal({
       clusterId: cluster.id,
       gardenId: cluster.slug,
@@ -991,7 +1069,7 @@ async function executeProposalTool(
         pageSlug,
         patchOrReplacement,
         ...(usesDraft ? { replacementDraftRunId: args.replacementDraftRunId, replacementDraftIndex: args.replacementDraftIndex } : {}),
-        teachingBaseHash: teachingReviewHash(rawContent, null),
+        teachingBaseHash,
         ...(originalText !== undefined ? { originalText } : {}),
         affectedConcepts: Array.isArray(args.affectedConcepts)
           ? args.affectedConcepts

@@ -437,6 +437,41 @@ test("several steers in a row all show at once and are delivered in order, one a
   await chat.close();
 });
 
+test("Enter in the empty composer steers one message per press in the displayed order", { timeout: 90_000 }, async () => {
+  const chat = await openChat("?steer=hold");
+  const { page, composer } = chat;
+  const input = composer.locator("textarea");
+  try {
+    await chat.type("First message");
+    await page.waitForFunction(() => window.session.activeRunId === "run-1");
+    await chat.queue("Use examples");
+    await chat.queue("Explain the units");
+    await composer.getByRole("button", { name: /^Reorder queued message 2 of 2/ }).press("ArrowUp");
+    await input.press("Shift+Enter");
+    assert.equal(await input.inputValue(), "\n");
+    await input.fill("");
+    await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+    assert.equal(await chat.queuedRows(), 2);
+
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter"); // Holding the key must not drain the queue.
+    await page.keyboard.up("Enter");
+    assert.equal(await chat.queuedRows(), 1);
+    await chat.expectHeld("Explain the units");
+    await page.keyboard.press("Enter");
+    await chat.expectHeld("Use examples");
+    assert.equal(await chat.queuedRows(), 0);
+    await page.keyboard.press("Enter");
+    await chat.backend(() => window.backend.answerSteer(0, "accept"));
+    await page.waitForFunction(() => window.backend.steers.length === 2);
+    await chat.backend(() => window.backend.answerSteer(1, "accept"));
+    await page.waitForFunction(() => window.session.messages.filter(m => m.courseCorrection && !m.courseCorrectionPending).length === 2);
+    const state = await chat.state();
+    assert.deepEqual(state.steers.map(s => s.text), ["Explain the units", "Use examples"]);
+    assert.equal(state.dispatched, 1);
+  } finally { await chat.close(); }
+});
+
 test("Stop during a held steer keeps the message and sends it next", { timeout: 90_000 }, async () => {
   const chat = await openChat("?steer=hold");
   await chat.type("First message");

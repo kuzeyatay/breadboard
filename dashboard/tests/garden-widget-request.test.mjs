@@ -94,7 +94,7 @@ for (const file of ["../src/lib/hermes/event-stream.ts", "../src/lib/hermes/gard
       const context = {
         event, toolOperation, toolResultNotices, toolNotices: [], streamRun: { instruction }, runId: "run-1", getRuntimeRun: () => ({ instruction }),
         uiResourcesForUserRequest, normalizeGenerativeUiResources, uiResources, toolCalls, evidence,
-        associateArtifactToolCall() {}, recordAuditEvent() {},
+        associateArtifactToolCall() {}, recordAuditEvent() {}, checkpointToolCalls() {},
         session: { row: { id: 1 } }, evidenceKindForTool: () => "garden", evidenceTitleForTool: () => "Garden source",
         emit: value => emitted.push(value),
         recordCompletedTool: value => { emitted.push(value.payload); uiResources.push(...value.payload.uiResources); evidence.push(value.payload.details); },

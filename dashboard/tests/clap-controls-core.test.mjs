@@ -98,6 +98,6 @@ test('authenticated SQLite preferences default off, validate, migrate and isolat
     db.prepare('UPDATE clap_controls_preferences SET preferences_json=? WHERE user_id=1').run('{"enabled":true}');
     assert.deepEqual(readClapPreferences(db, 1), DEFAULT_CLAP_PREFERENCES);
     for (const path of ['/notification-overlay', '/auth/login', '/embed/hello', '/workflows/teach-controller']) assert.equal(trustedClapPath(path), false);
-    for (const path of ['/new-tab', '/browser', '/dashboard', '/profile']) assert.equal(trustedClapPath(path), true);
+    for (const path of ['/terminal', '/browser', '/terminal', '/profile']) assert.equal(trustedClapPath(path), true);
   } finally { db.close(); }
 });

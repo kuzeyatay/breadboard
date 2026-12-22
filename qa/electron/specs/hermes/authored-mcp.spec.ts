@@ -20,7 +20,7 @@ test("Bread codes, installs and uses a server that another chat can read", async
   await post("/api/register", { name: "MCP QA", password: qa.run.bootstrap.auth.password });
   const { csrfToken } = await (await client.get("/api/auth/csrf")).json();
   const login = await client.post("/api/auth/callback/credentials", {
-    form: { csrfToken, password: qa.run.bootstrap.auth.password, json: "true", callbackUrl: origin + "/dashboard" },
+    form: { csrfToken, password: qa.run.bootstrap.auth.password, json: "true", callbackUrl: origin + "/terminal" },
     maxRedirects: 0,
   });
   expect(login.status()).toBeLessThan(400);

@@ -45,7 +45,9 @@ import { embedTexts, embeddingSettings } from "../embeddings.ts";
 import { systemPromptText } from "../system-prompts/service.ts";
 import {
   buildTfidfVectors,
-  centeredCosine,
+  centeredVector,
+  cosineSimilarity,
+  vectorNorm,
   combinedAffinity,
   embeddingCentering,
   lexicalTokens,
@@ -364,9 +366,8 @@ function gardenCorpus(garden: GardenBridgeGarden, model: string): GardenCorpus |
   return corpus;
 }
 
-function titleWordOverlap(query: ReadonlySet<string>, title: string): number {
-  const words = new Set(lexicalTokens(bridgeTitle(title)));
-  if (query.size === 0 || words.size === 0) return 0;
+function titleWordOverlap(query: ReadonlySet<string>, words: ReadonlySet<string> | null): number {
+  if (!words || query.size === 0 || words.size === 0) return 0;
   let shared = 0;
   for (const word of query) if (words.has(word)) shared += 1;
   return shared / Math.sqrt(query.size * words.size);
@@ -381,40 +382,72 @@ export function rankBridgePages(
   corpora: readonly Pick<GardenCorpus, "pages" | "centering" | "titleCentering">[],
   limit = MAX_CANDIDATES,
 ): GardenBridgeCandidate[] {
-  const pages = corpora.flatMap((corpus) => corpus.pages);
+  if (!queries.length || !corpora.length) return [];
   const queryDocuments: ScoringDocument[] = queries.map((query, index) => ({
     id: `\u0000query${index}`, folderId: "", primaryConcepts: [], supportingConcepts: [], lexicalText: query.text,
   }));
-  const lexical = buildTfidfVectors([...pages, ...queryDocuments]);
   const queryWords = queries.map((query) => new Set(lexicalTokens(query.text)));
-  const scored: Array<{ page: BridgePage; score: number; matched: string }> = [];
+  const matches: Array<{ page: BridgePage; pairs: { index: number; embedding: number; title: number }[] }> = [];
+  const candidates = new Set<string>();
   for (const corpus of corpora) {
+    // All pages in the Garden use the same two means. Subtract each mean
+    // and calculate each norm once per query and once per page.
+    const probes = queries.map(query => {
+      const content = centeredVector(query.embedding, corpus.centering);
+      const title = centeredVector(query.embedding, corpus.titleCentering);
+      return { content, title, norm: vectorNorm(content), titleNorm: vectorNorm(title) };
+    });
+    // Only scalar scores survive each iteration, so reuse the two page vectors.
+    const pageBuffer: number[] = [];
+    const titleBuffer: number[] = [];
     for (const page of corpus.pages) {
-      // Without a vector the lexical cosine is the whole score, and a lexical
-      // cosine against a short query never clears the floor on merit.
       if (!page.embedding) continue;
-      const pageTerms = lexical.get(page.id) ?? new Map();
-      let best = { score: 0, matched: "" };
-      queries.forEach((query, index) => {
-        if (query.embedding.length !== page.embedding!.length) return;
-        const content = combinedAffinity(
-          {
-            embedding: centeredCosine(query.embedding, page.embedding!, corpus.centering),
-            concept: 0,
-            lexical: sparseCosine(lexical.get(queryDocuments[index].id) ?? new Map(), pageTerms),
-          },
-          true,
-          false,
-        );
-        const title = page.titleEmbedding?.length === query.embedding.length
-          ? TITLE_EMBEDDING_WEIGHT * centeredCosine(query.embedding, page.titleEmbedding, corpus.titleCentering) +
-            (1 - TITLE_EMBEDDING_WEIGHT) * titleWordOverlap(queryWords[index], page.title)
+      const center = centeredVector(page.embedding, corpus.centering, pageBuffer);
+      const norm = vectorNorm(center);
+      const titleVector = page.titleEmbedding ? centeredVector(page.titleEmbedding, corpus.titleCentering, titleBuffer) : null;
+      const titleNorm = titleVector ? vectorNorm(titleVector) : 0;
+      const titleWords = titleVector ? new Set(lexicalTokens(bridgeTitle(page.title))) : null;
+      const pairs = [];
+      for (const [index, probe] of probes.entries()) {
+        if (probe.content.length !== center.length) continue;
+        const embedding = cosineSimilarity(probe.content, center, probe.norm * norm);
+        const title = titleVector?.length === probe.content.length
+          ? TITLE_EMBEDDING_WEIGHT * cosineSimilarity(probe.title, titleVector, probe.titleNorm * titleNorm) +
+            (1 - TITLE_EMBEDDING_WEIGHT) * titleWordOverlap(queryWords[index]!, titleWords)
           : 0;
-        const score = Math.max(content, title);
-        if (score > best.score) best = { score, matched: query.text };
-      });
-      if (best.score >= GARDEN_BRIDGE_MIN_SCORE) scored.push({ page, ...best });
+        // A lexical cosine is at most 1. Leave a margin for floating-point
+        // rounding. Keep even a weak text match when the title qualifies.
+        const ceiling = combinedAffinity({ embedding, concept: 0, lexical: 1.000001 }, true, false);
+        if (Math.max(ceiling, title) >= GARDEN_BRIDGE_MIN_SCORE) pairs.push({ index, embedding, title });
+      }
+      if (pairs.length) {
+        matches.push({ page, pairs });
+        candidates.add(page.id);
+      }
     }
+  }
+  if (!matches.length) return [];
+  // Document frequencies include every page, even one that couldn't rank.
+  // Only keep weighted term maps for pages that could make the cut.
+  for (const query of queryDocuments) candidates.add(query.id);
+  const pages = corpora.flatMap(corpus => corpus.pages);
+  const lexical = buildTfidfVectors([...pages, ...queryDocuments], candidates);
+  const termVectors = queryDocuments.map(doc => lexical.get(doc.id)!);
+  const termNorms = termVectors.map(v => vectorNorm(v.values()));
+  const scored: Array<{ page: BridgePage; score: number; matched: string }> = [];
+  for (const { page, pairs } of matches) {
+    const pageTerms = lexical.get(page.id)!;
+    const pageNorm = vectorNorm(pageTerms.values());
+    let best = { score: 0, matched: "" };
+    for (const { index, embedding, title } of pairs) {
+      const content = combinedAffinity({
+        embedding, concept: 0,
+        lexical: sparseCosine(termVectors[index]!, pageTerms, termNorms[index], pageNorm),
+      }, true, false);
+      const score = Math.max(content, title);
+      if (score > best.score) best = { score, matched: queries[index]!.text };
+    }
+    if (best.score >= GARDEN_BRIDGE_MIN_SCORE) scored.push({ page, ...best });
   }
   scored.sort((left, right) => right.score - left.score || left.page.id.localeCompare(right.page.id));
   const perGarden = new Map<string, number>();

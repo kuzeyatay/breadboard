@@ -12,6 +12,7 @@ import {
 } from "./processors/parse"
 import { options } from "./util/sourcemap"
 import { MarkdownContent, ProcessedContent } from "./plugins/vfile"
+import { storeTree, type SpilledTree } from "./processors/treeSpill"
 
 // only called from worker thread
 export async function parseMarkdown(
@@ -30,20 +31,18 @@ export async function parseMarkdown(
 export async function processChunk(
   partialCtx: WorkerSerializableBuildCtx,
   fps: FilePath[],
-): Promise<ProcessedContent[]> {
+  target?: { directory: string; offset: number } | null,
+): Promise<Array<ProcessedContent | SpilledTree>> {
   const ctx: BuildCtx = {
     ...partialCtx,
     cfg,
   }
-  const result = await createFusedParser(
-    ctx,
-    fps,
-    null,
-  )(createMdProcessor(ctx), createHtmlProcessor(ctx))
-  // Math-error messages carry `ancestors` up to the root; cloning them back to
-  // the main thread would copy every tree a second time for nothing.
-  for (const [, file] of result) file.messages.length = 0
-  return result
+  let sequence = target?.offset ?? 0
+  return createFusedParser(ctx, fps, (page) => {
+    if (target) return storeTree(target.directory, ++sequence, page)
+    page[1].messages.length = 0
+    return page
+  })(createMdProcessor(ctx), createHtmlProcessor(ctx))
 }
 
 // only called from worker thread

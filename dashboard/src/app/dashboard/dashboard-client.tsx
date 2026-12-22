@@ -312,7 +312,7 @@ export default function DashboardClient({
   const [nowTick, setNowTick] = useState(0);
   const [uploadLabel, setUploadLabel] = useState("");
   const [isHandwriting, setIsHandwriting] = useState(false);
-  const [parseWithVlm, setParseWithVlm] = useState(false);
+  const [parseWithVlm, setParseWithVlm] = useState(true);
   const [generateMap, setGenerateMap] = useState(true);
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -438,7 +438,10 @@ export default function DashboardClient({
     const dragging = () => dock.dataset.terminalResizing === "true";
     // A click-driven glide holds the box at its open size and moves it by
     // offset, so its size says nothing about where the edge is until it lands.
-    const moving = () => dragging() || dock.style.transform !== "";
+    // The Terminal's bottom dock glides by its frame (DockFrame); a dock
+    // without one moves itself.
+    const glider = dock.closest<HTMLElement>("[data-terminal-dock-frame]") ?? dock;
+    const moving = () => dragging() || glider.style.transform !== "";
     const settle = (height: number) => {
       for (const follower of followers) follower.style.removeProperty("--bb-dock-live-height");
       followers = [];
@@ -467,6 +470,8 @@ export default function DashboardClient({
       });
     });
     gesture.observe(dock, { attributes: true, attributeFilter: ["data-terminal-resizing", "style"] });
+    // A glide ends when its frame lets go of the offset.
+    if (glider !== dock) gesture.observe(glider, { attributes: true, attributeFilter: ["style"] });
     return () => {
       observer.disconnect();
       gesture.disconnect();
@@ -1889,6 +1894,7 @@ export default function DashboardClient({
     uploadStartedAtRef.current = {};
     setUploadLabel("");
     setIsHandwriting(false);
+    setParseWithVlm(true);
     setGenerateMap(true);
     setIsDragging(false);
     setIsUploading(false);
@@ -2831,7 +2837,7 @@ export default function DashboardClient({
                               </span>
                             )}
 
-                            <div className="min-h-0 flex min-w-0 flex-1 flex-col overflow-hidden">
+                            <div className="dashboard-garden-card-content min-h-0 flex min-w-0 flex-1 flex-col overflow-hidden">
                               <div className="shrink-0">
                                 <div
                                   className={`flex items-start gap-2 ${
@@ -2901,7 +2907,7 @@ export default function DashboardClient({
                               )}
                             </div>
 
-                            <div className="flex shrink-0 flex-col gap-2 pt-3 border-t border-gray-800">
+                            <div className="dashboard-garden-card-content flex shrink-0 flex-col gap-2 pt-3 border-t border-gray-800">
                               {canManage && cluster.visibility !== "private" && (
                                 <>
                                   <button

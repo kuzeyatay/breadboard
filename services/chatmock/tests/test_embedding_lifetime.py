@@ -1,13 +1,116 @@
 from __future__ import annotations
 
+import os
+import sys
 import threading
 import unittest
-from unittest.mock import patch
+from types import ModuleType
+from unittest.mock import Mock, call, patch
 
 from chatmock import embeddings as models
 
 
 class EmbeddingLifetimeTests(unittest.TestCase):
+    def test_idle_policy_is_local_and_preserves_fastembed_options_and_backends(self):
+        class Backend:
+            @classmethod
+            def add_extra_session_options(cls, options, extra):
+                options.inherited(extra)
+
+        class Wrapper:
+            EMBEDDINGS_REGISTRY = [str, Backend, int]
+
+        module = ModuleType("fastembed.text.onnx_embedding")
+        module.OnnxTextEmbedding = Backend
+        with patch.dict(sys.modules, {module.__name__: module}):
+            local = models._embedding_factory(Wrapper)
+            self.assertIs(models._embedding_factory(object), object)
+            self.assertEqual(Wrapper.EMBEDDINGS_REGISTRY, [str, Backend, int])
+            first, backend, last = local.EMBEDDINGS_REGISTRY
+            self.assertEqual((first, last), (str, int))
+            self.assertTrue(issubclass(backend, Backend))
+            options = Mock()
+            backend.add_extra_session_options(options, {"enable_cpu_mem_arena": False})
+            options.inherited.assert_called_once_with({"enable_cpu_mem_arena": False})
+            self.assertEqual(options.add_session_config_entry.call_args_list, [
+                call("session.intra_op.allow_spinning", "0"),
+                call("session.force_spinning_stop", "1"),
+            ])
+
+    def _local_backend(self):
+        class Backend:
+            @classmethod
+            def add_extra_session_options(cls, options, extra):
+                pass
+
+            def embed(self, documents, batch_size=256, parallel=None, **kwargs):
+                for start in range(0, len(documents), batch_size):
+                    yield self.model.run(None, documents[start:start + batch_size], **kwargs)
+
+        class Wrapper:
+            EMBEDDINGS_REGISTRY = [Backend]
+
+        module = ModuleType("fastembed.text.onnx_embedding")
+        module.OnnxTextEmbedding = Backend
+        runtime = ModuleType("onnxruntime")
+        runtime.RunOptions = Mock(side_effect=Mock)
+        self.enterContext(patch.dict(sys.modules, {module.__name__: module, "onnxruntime": runtime}))
+        backend = models._embedding_factory(Wrapper).EMBEDDINGS_REGISTRY[0]()
+        backend.model = Mock()
+        backend.model.run.side_effect = lambda *a, **kwargs: (a[1], a[2:], kwargs)
+        backend.model.get_session_options.return_value.enable_cpu_mem_arena = True
+        backend.model.get_providers.return_value = ["CPUExecutionProvider"]
+        return backend, runtime.RunOptions
+
+    def test_only_the_last_batch_in_each_interleaved_request_releases_scratch(self):
+        backend, options = self._local_backend()
+        shared = backend.model
+        first = iter(backend.embed(["a", "b", "c"], batch_size=2))
+        second = iter(backend.embed(["d", "e", "f", "g", "h", "i"], batch_size=2))
+        self.assertEqual(next(first), (["a", "b"], (), {}))
+        self.assertEqual(next(second), (["d", "e"], (), {}))
+        self.assertEqual(list(backend.embed(["one"], batch_size=2)), [(["one"], (), {})])
+        self.assertEqual(next(second), (["f", "g"], (), {}))
+        tail1, tail2 = next(first), next(second)
+        self.assertEqual((tail1[0], tail2[0]), (["c"], ["h", "i"]))
+        self.assertIsNot(tail1[1][0], tail2[1][0])
+        for tail in (tail1, tail2):
+            tail[1][0].add_run_config_entry.assert_called_once_with(
+                "memory.enable_memory_arena_shrinkage", "cpu:0"
+            )
+        self.assertEqual((list(first), list(second)), ([], []))
+        self.assertEqual(options.call_count, 2)
+        self.assertIs(backend.model, shared)
+
+    def test_no_arena_policy_for_other_providers_or_explicit_run_options(self):
+        backend, options = self._local_backend()
+        session = backend.model
+        data = ["a", "b"]
+        plain = [(["a"], (), {}), (["b"], (), {})]
+        session.get_providers.return_value = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+        self.assertEqual(list(backend.embed(data, batch_size=1)), plain)
+        session.get_providers.return_value = ["CPUExecutionProvider"]
+        session.get_session_options.return_value.enable_cpu_mem_arena = False
+        self.assertEqual(list(backend.embed(data, batch_size=1)), plain)
+        session.get_session_options.return_value.enable_cpu_mem_arena = True
+        self.assertEqual(list(backend.embed(data, batch_size=1, parallel=4)), plain)
+        options.assert_not_called()
+        explicit = object()
+        results = list(backend.embed(data, batch_size=1, run_options=explicit))
+        self.assertEqual(results, [([x], (), {"run_options": explicit}) for x in data])
+        options.side_effect = AttributeError("unsupported")
+        self.assertEqual(list(backend.embed(data, batch_size=1)), plain)
+        self.assertIs(backend.model, session)
+
+    def test_older_fastembed_registries_fall_back_unchanged(self):
+        class Wrapper:
+            EMBEDDINGS_REGISTRY = [str]
+
+        module = ModuleType("fastembed.text.onnx_embedding")
+        module.OnnxTextEmbedding = str
+        with patch.dict(sys.modules, {module.__name__: module}):
+            self.assertIs(models._embedding_factory(Wrapper), Wrapper)
+
     def setUp(self):
         for name, value in {
             "_local_models": {}, "_model_users": {}, "_last_used": {},
@@ -44,6 +147,32 @@ class EmbeddingLifetimeTests(unittest.TestCase):
         models._release_local(name)
         self.assertEqual(models._model_users, {})
         self.assertIsNone(models._reaper)
+
+    def test_invalid_idle_settings_cannot_prevent_chatmock_startup(self):
+        for value in ("not-a-number", "NaN", "inf", "-inf", "1e9999", ""):
+            with patch.dict(os.environ, {"CHATMOCK_EMBEDDING_IDLE_SECONDS": value}):
+                self.assertEqual(models._idle_seconds(), 600)
+        with patch.dict(os.environ, {"CHATMOCK_EMBEDDING_IDLE_SECONDS": "0"}):
+            self.assertEqual(models._idle_seconds(), 0)
+
+    def test_reaper_start_failure_preserves_result_and_retries_on_next_release(self):
+        name = models.DEFAULT_LOCAL_MODEL
+
+        class FakeEngine:
+            def embed(self, texts, batch_size):
+                yield [1.0, 0.0]
+
+        models._local_models.update({name: FakeEngine(), "active": object()})
+        models._model_users["active"] = 1
+        with patch.object(models.threading, "Thread") as thread:
+            thread.return_value.start.side_effect = [RuntimeError("thread unavailable"), None]
+            self.assertEqual(models.embed_local(name, ["fixture"])[0], [[1.0, 0.0]])
+            self.assertIsNone(models._reaper)
+            self.assertEqual(list(models._local_models), ["active"])
+            self.assertNotIn(name, models._last_used)
+            models._release_local("active")
+            self.assertIs(models._reaper, thread.return_value)
+            self.assertEqual(thread.return_value.start.call_count, 2)
 
     def test_overlapping_calls_cannot_unload_active_engine(self):
         name = models.DEFAULT_LOCAL_MODEL

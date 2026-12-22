@@ -300,7 +300,7 @@ test("a source card is upserted, not duplicated", () => {
     title: "Deep research: tariffs",
     source: "agent_run",
     sourceRef: "run-42",
-    sourceUrl: "/dashboard?run=42",
+    sourceUrl: "/terminal?run=42",
   });
   const second = store.upsertSourceTask(1, {
     projectId: project.id,
@@ -311,7 +311,7 @@ test("a source card is upserted, not duplicated", () => {
 
   assert.equal(first.id, second.id);
   assert.equal(second.title, "Deep research: tariffs (done)");
-  assert.equal(second.sourceUrl, "/dashboard?run=42", "an absent url keeps the old one");
+  assert.equal(second.sourceUrl, "/terminal?run=42", "an absent url keeps the old one");
   assert.equal(store.queryTasks(1, {}).length, 1);
 });
 

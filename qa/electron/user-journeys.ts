@@ -234,8 +234,8 @@ export async function ensureAuthenticatedDashboard(
   timeoutMs = DEFAULT_UI_TIMEOUT_MS,
   authenticatedHome?: (origin: string) => Promise<Page>,
 ): Promise<void> {
-  if (!authenticatedHome || !["/auth/login", "/new-tab", "/dashboard"].includes(new URL(page.url()).pathname)) {
-    await page.goto(appUrl(page, "/dashboard"), {
+  if (!authenticatedHome || !["/auth/login", "/terminal"].includes(new URL(page.url()).pathname)) {
+    await page.goto(appUrl(page, "/terminal"), {
       waitUntil: "domcontentloaded",
       timeout: timeoutMs,
     });
@@ -274,7 +274,7 @@ export async function assertAuthenticatedDashboard(
   garden?: Pick<GardenInfo, "name">,
   timeoutMs = DEFAULT_UI_TIMEOUT_MS,
 ): Promise<void> {
-  await page.waitForURL((url) => ["/dashboard", "/new-tab"].includes(url.pathname), {
+  await page.waitForURL((url) => ["/terminal"].includes(url.pathname), {
     waitUntil: "domcontentloaded",
     timeout: timeoutMs,
   });
@@ -351,7 +351,7 @@ export async function openGardenWorkspace(
   timeoutMs = DEFAULT_UI_TIMEOUT_MS,
 ): Promise<void> {
   const targetPath = new URL(garden.workspaceHref, page.url()).pathname;
-  if (["/dashboard", "/new-tab"].includes(new URL(page.url()).pathname)) {
+  if (["/terminal"].includes(new URL(page.url()).pathname)) {
     const workspaceLink = gardenCard(page, garden.name).getByRole("link", {
       name: "Workspace",
       exact: true,

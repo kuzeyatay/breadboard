@@ -2,43 +2,29 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 
-const assistantSource = fs.readFileSync(
-  new URL("../src/app/garden/garden-assistant.tsx", import.meta.url),
+// Learn left the Quartz assistant on 2026-08-31; the Garden workspace is now its
+// only launcher, so the explicit-selection promise is checked there.
+const workspaceSource = fs.readFileSync(
+  new URL("../src/app/gardens/[clusterSlug]/workspace-client.tsx", import.meta.url),
   "utf8",
 );
 
-function sourceBetween(source, startMarker, endMarker) {
-  const start = source.indexOf(startMarker);
-  assert.ok(start >= 0, `expected ${startMarker}`);
-  const end = source.indexOf(endMarker, start + startMarker.length);
-  assert.ok(end > start, `expected ${endMarker} after ${startMarker}`);
-  return source.slice(start, end);
-}
+test("Learn planning always sends an explicit teaching-source and syllabus selection", () => {
+  const start = workspaceSource.indexOf("/learn/${endpoint}`");
+  assert.ok(start >= 0, "expected the Learn action request");
+  const request = workspaceSource.slice(start, start + 1_500);
+  // A missing field would fall back to the server's all-documents/no-syllabus default.
+  assert.match(
+    request,
+    /includedSourceIds: \([\s\S]*?\)\.filter\(\(sourceSlug\) => sourceSlug !== learnSyllabusSlug\),/,
+  );
+  assert.match(request, /syllabusSourceId: learnSyllabusSlug,/);
+});
 
-test("assistant planning always sends an explicit teaching-source and syllabus selection", () => {
-  const learnState = sourceBetween(
-    assistantSource,
-    "interface AssistantLearnState",
-    "interface SavedPrompt",
+test("the Quartz assistant no longer starts Learn runs", () => {
+  const assistant = fs.readFileSync(
+    new URL("../src/app/garden/garden-assistant.tsx", import.meta.url),
+    "utf8",
   );
-  assert.match(learnState, /selectedSourceIds\?: string\[\]/);
-  assert.match(learnState, /syllabusSourceId\?: string \| null/);
-
-  const handler = sourceBetween(
-    assistantSource,
-    "async function handleAssistantLearn()",
-    "const chatPanelStyle",
-  );
-  assert.match(
-    handler,
-    /const syllabusSourceId =[\s\S]*?learnState\.syllabusSourceId\.trim\(\)[\s\S]*?: null/,
-  );
-  assert.match(
-    handler,
-    /const selectedTeachingSourceIds = selectedSourceIds\.filter\([\s\S]*?sourceId !== syllabusSourceId/,
-  );
-  assert.match(
-    handler,
-    /endpoint === 'plan'[\s\S]*?includedSourceIds: selectedTeachingSourceIds,[\s\S]*?syllabusSourceId,/,
-  );
+  assert.doesNotMatch(assistant, /\/learn\/(?:plan|generate|confirm)/);
 });

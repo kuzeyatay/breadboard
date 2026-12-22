@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from concurrent.futures import Future
@@ -44,6 +45,65 @@ class _AllocationGuardReader:
 
 
 class ServingTests(unittest.TestCase):
+    def test_incomplete_upload_yields_to_waiting_health_and_runtime_stop(self) -> None:
+        fixture = Path(__file__).parent / "fixtures" / "managed_server.py"
+        with tempfile.TemporaryDirectory() as folder:
+            ready = Path(folder) / "port"
+            reading = ready.with_suffix(".reading")
+            with subprocess.Popen(
+                [sys.executable, "-B", str(fixture), str(ready)],
+                cwd=Path(__file__).parents[1],
+                env={**os.environ, "BREADBOARD_RUNTIME_V2_ACTIVE": "true"},
+                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            ) as child:
+                try:
+                    port = ""
+                    deadline = time.monotonic() + 30
+                    while time.monotonic() < deadline and child.poll() is None:
+                        if ready.exists():
+                            port = ready.read_text()
+                            if port.isdecimal():
+                                break
+                        time.sleep(0.02)
+                    self.assertTrue(port.isdecimal())
+                    address = ("127.0.0.1", int(port))
+                    header = b"POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\n"
+
+                    def send_partial(stream: socket.socket) -> None:
+                        reading.unlink(missing_ok=True)
+                        stream.sendall(header + b"ab")
+                        deadline = time.monotonic() + 3
+                        while not reading.exists() and time.monotonic() < deadline:
+                            time.sleep(0.01)
+                        self.assertTrue(reading.exists())
+
+                    # A split body still arrives intact.
+                    with socket.create_connection(address, timeout=3) as normal:
+                        send_partial(normal)
+                        normal.sendall(b"cd")
+                        self.assertIn(b"200 OK", normal.recv(1024))
+                        self.assertTrue(ready.with_suffix(".received").exists())
+                    # One slot serves a streaming reply. A stalled sender
+                    # in the other must not lock every subsequent probe out.
+                    with urlopen(f"http://127.0.0.1:{port}/drain", timeout=4) as active:
+                        self.assertEqual(active.read(1), b"a")
+                        with socket.create_connection(address, timeout=3) as stalled:
+                            send_partial(stalled)
+                            with urlopen(f"http://127.0.0.1:{port}/", timeout=3) as response:
+                                self.assertEqual(response.read(), b"ok")
+                        with socket.create_connection(address, timeout=3) as unfinished:
+                            send_partial(unfinished)
+                            assert child.stdin is not None
+                            child.stdin.write(b'{"type":"stop","force":false}\n')
+                            child.stdin.flush()
+                            ready.with_suffix(".resume").touch()
+                            self.assertEqual(active.read(), b"b")
+                            self.assertEqual(child.wait(timeout=3), 0)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                    child.wait(timeout=3)
+
     def test_managed_server_accepts_a_split_stop_record_and_exits_cleanly(self) -> None:
         # Publish the bound ephemeral port before serve_forever so the test
         # exercises the real WSGI listener without racing for a fixed port.
@@ -130,6 +190,27 @@ class ServingTests(unittest.TestCase):
             next_request.set_result(None)
             self.assertEqual(server._outstanding, 0)
             self.assertFalse(server.requests_waiting.is_set())
+
+    def test_denied_thread_creation_never_replays_a_closed_request(self) -> None:
+        for error in (RuntimeError("thread unavailable"), OSError("denied"), MemoryError()):
+            with self.subTest(error=type(error).__name__), patch.dict(
+                os.environ, {"BREADBOARD_RUNTIME_V2_ACTIVE": "true"}
+            ):
+                server = BoundedThreadPoolWSGIServer("127.0.0.1", 0, Mock(), max_workers=1)
+                with patch.object(server, "shutdown_request") as close, patch.object(
+                    server, "process_request_thread"
+                ) as serve:
+                    try:
+                        with patch.object(threading.Thread, "start", side_effect=error):
+                            server.process_request("refused", None)
+                        close.assert_called_once_with("refused")
+                        self.assertEqual(server._outstanding, 0)
+                        server.process_request("accepted", None)
+                        server._request_executor.submit(lambda: None).result(timeout=3)
+                        serve.assert_called_once_with("accepted", None)
+                        self.assertEqual(server._outstanding, 0)
+                    finally:
+                        server.server_close()
 
     def test_cleanup_initialization_failure_does_not_prevent_serving(self) -> None:
         with patch("chatmock.serving.BoundedThreadPoolWSGIServer") as server_type, patch(

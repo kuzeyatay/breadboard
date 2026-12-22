@@ -1,10 +1,19 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Download, Ellipsis, Globe, PictureInPicture2, Plus, Puzzle, RotateCw, ShieldCheck, Trash2 } from "lucide-react";
+import { Check, ChevronDown, Download, Ellipsis, Globe, PictureInPicture2, Plus, Puzzle, RotateCw, Settings, ShieldCheck, Trash2 } from "lucide-react";
 import { useDesktopTabs } from "@/app/components/use-desktop-tabs";
-import { sendDesktopTabsCommand } from "@/lib/desktop-browser-tabs";
+import { sendDesktopTabsCommand, type DesktopBrowserExtension } from "@/lib/desktop-browser-tabs";
 import styles from "./browser-extensions-popover.module.css";
+
+function extensionHint(action: DesktopBrowserExtension["action"], pageReady?: boolean, privateBrowsing?: boolean) {
+  if (privateBrowsing) return "Unavailable in private browsing";
+  if (!action) return "No actions available on this page";
+  if (!pageReady) return "Open a page to use this extension";
+  if (action.menusOnly) return "Show actions";
+  if (!action.shortcut) return "Open extension";
+  return "Open extension · " + action.shortcut.replace(/Period$/, ".").replace(/Comma$/, ",");
+}
 
 export default function BrowserExtensionsPopover() {
   const tabs = useDesktopTabs();
@@ -91,10 +100,12 @@ export default function BrowserExtensionsPopover() {
     setExtensionAction(null);
   }
 
-  async function runExtension(id: string, menuId?: string) {
+  async function runExtension(id: string, options?: { menuId?: string; settings?: boolean }) {
     setExtensionAction(`run:${id}`);
     setExtensionError(null);
-    const ok = await sendDesktopTabsCommand({ type: "browser-extension-action", id, ...(menuId ? { menuId } : {}) });
+    const ok = await sendDesktopTabsCommand(options?.settings
+      ? { type: "browser-extension-options", id }
+      : { type: "browser-extension-action", id, menuId: options?.menuId }).catch(() => false);
     if (!ok) setExtensionError("The extension did not respond. Reload it and try again.");
     setExtensionAction(null);
   }
@@ -207,20 +218,24 @@ export default function BrowserExtensionsPopover() {
             <div className={styles.row}>
               <button type="button" className={styles.rowAction}
                 disabled={!extension.action || !pageReady || browser?.private || extensionAction !== null}
-                aria-label={extension.action ? `Run ${extension.name}` : extension.name} title={extension.name}
-                onClick={() => void runExtension(extension.id)}>
+                aria-label={extension.action ? `Run ${extension.name}` : extension.name}
+                title={extension.action?.title || extension.name}
+                aria-expanded={extension.action?.menusOnly ? openOptions === extension.id : undefined}
+                onClick={() => extension.action?.menusOnly
+                  ? setOpenOptions(openOptions === extension.id ? null : extension.id)
+                  : void runExtension(extension.id)}>
                 <span className={styles.icon} aria-hidden="true">
                   <Puzzle size={28} />
                   {extension.iconUrl ? /* Local extension icons are supplied as data URLs by the desktop shell. */
                     // eslint-disable-next-line @next/next/no-img-element
                     <img key={extension.iconUrl} src={extension.iconUrl} alt="" width={32} height={32}
                       onError={event => { event.currentTarget.hidden = true; }} /> : null}
+                  {extension.action?.badge && !browser?.private
+                    ? <span className={styles.badge}>{extension.action.badge}</span> : null}
                 </span>
                 <span className={styles.copy}>
                   <strong>{extension.name}</strong>
-                  <small>{browser?.private ? "Unavailable in private browsing" : extension.action
-                    ? (pageReady ? "Open extension" : "Open a page to use this extension")
-                    : "No actions available on this page"}</small>
+                  <small>{extensionHint(extension.action, pageReady, browser?.private)}</small>
                 </span>
               </button>
               <button type="button" className={styles.more}
@@ -235,9 +250,14 @@ export default function BrowserExtensionsPopover() {
               <p className={styles.version}>Version {extension.version}</p>
               {extension.action?.menus.map(item => <button type="button" key={item.id} className={styles.option}
                 role={item.checked === undefined ? undefined : "checkbox"} aria-checked={item.checked}
-                disabled={browser?.private || extensionAction !== null} onClick={() => void runExtension(extension.id, item.id)}>
+                disabled={!pageReady || browser?.private || extensionAction !== null} onClick={() => void runExtension(extension.id, { menuId: item.id })}>
                 <span className={styles.check} aria-hidden="true">{item.checked ? <Check size={14} /> : null}</span>{item.title}
               </button>)}
+              {extension.hasOptions ? <button type="button" className={styles.option}
+                disabled={!pageReady || browser?.private || extensionAction !== null}
+                onClick={() => void runExtension(extension.id, { settings: true })}>
+                <Settings size={15} aria-hidden="true" />Extension settings
+              </button> : null}
               <button type="button" className={styles.option} aria-label={`Reload ${extension.name}`}
                 disabled={extensionAction !== null} onClick={() => void reloadBrowserExtension(extension.id)}>
                 <RotateCw size={15} aria-hidden="true" />{extensionAction === `reload:${extension.id}` ? "Reloading." : "Reload extension"}

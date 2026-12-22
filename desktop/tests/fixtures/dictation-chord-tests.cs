@@ -16,6 +16,20 @@ internal static class ChordTests
     { return c.Handle(new DictationChord.Key(key, up), ms, mods); }
     private static void Main()
     {
+        {
+            DictationChord c = Fresh();
+            Key(c, 0xA2, false, 0); Key(c, 0xA0, false, 20); c.Tick(200);
+            int before = cancels;
+            c.OnWheel(); c.OnWheel(); c.Tick(180000);
+            Check(starts == 1 && finishes == 0 && cancels == before, "scrolling while speaking keeps the same hold");
+            Key(c, 0xA0, true, 180010);
+            Check(finishes == 1, "long scrolled dictation still finishes on release");
+            Key(c, 0xA2, true, 180020); c.OnWheel();
+            Check(cancels == before, "scrolling while waiting for the transcript keeps the pending insertion");
+            c = Fresh(); Key(c, 0xA2, false, 0); Key(c, 0xA0, false, 20);
+            c.OnWheel(); c.Tick(200);
+            Check(starts == 0 && replay.Count == 1 && replay[0].Code == 0xA0, "ordinary Ctrl+Shift+scroll bypasses dictation");
+        }
         foreach (int ctrl in new[] { 0xA2, 0xA3 }) foreach (int shift in new[] { 0xA0, 0xA1 })
         foreach (bool shiftFirst in new[] { false, true }) foreach (bool releaseShiftFirst in new[] { false, true })
         {

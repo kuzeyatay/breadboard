@@ -23,3 +23,9 @@ export interface ChatEditFile extends ReviewFile {
   clientMessageId: string;
   canUndo?: boolean;
 }
+
+export interface LiveCodeChanges {
+  filesChanged: number;
+  additions: number | null;
+  deletions: number | null;
+}

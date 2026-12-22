@@ -6,7 +6,9 @@ export function isLocalPathInput(input: string): boolean {
   return /^["']?(?:[a-z]:[\\/]|\\\\|file:)/i.test(input.trim());
 }
 
-export async function openLocalPathInput(input: string, tabs: DesktopTabsState | null): Promise<string | null> {
+export type PathInputTabs = Pick<DesktopTabsState, "tabs" | "activeId" | "selfId" | "presentationRevision">;
+
+export async function openLocalPathInput(input: string, tabs: PathInputTabs | null): Promise<string | null> {
   if (!desktopTabsBridge()) return "Open local paths in Breadboard desktop.";
   const page = tabs?.tabs.find(tab => tab.id === (tabs.selfId === undefined ? tabs.activeId : tabs.selfId));
   if (tabs && !page) return "Select this tab and press Enter to retry.";

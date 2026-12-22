@@ -34,6 +34,7 @@ const fixtureScript = await bundleBrowserScript({ bundle: true, write: false, pl
   alias: { '@': path.join(root, 'src') }, logLevel: 'silent', stdin: { resolveDir: root, loader: 'tsx', contents: `
 import React,{useRef,useState} from 'react';import {createRoot} from 'react-dom/client';
 import {useTextSelectionController} from '@/app/components/use-text-selection-controller';
+import {DECISIONS_MODEL} from '@/lib/ai-models';
 import {SelectableAssistantMarkdown} from '@/app/components/chat-text-selection-ui';
 import {runGardenInlineQuestion,preserveInlineQuestionMessages,reconcileInlineQuestionMessages,retireCompletedInlineQuestionViewers} from '@/lib/conversations/garden-inline-question';
 import {fetchGardenChat,reserveGardenTurnCheckpoint,abortGardenTurnCheckpoint} from '@/lib/conversations/garden-turn-client';

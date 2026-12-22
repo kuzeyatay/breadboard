@@ -75,7 +75,7 @@ interface ChatAttachmentScope {
   /** Automatic reader context, retained for the model but hidden in the chat. */
   context?: 'pdf' | 'workspace' | 'document-page' | 'web';
   /** The page open when Send was pressed, displayed with the saved message. */
-  pdfPage?: { title: string; pageNumber: number };
+  pdfPage?: { title: string; pageNumber: number; documentSlug?: string; wholeDocument?: true };
   /**
    * The web or garden page open when Send was pressed, displayed like pdfPage.
    * `url` reopens it: an http(s) address for a site, or an app path such as a
@@ -247,7 +247,13 @@ export function pdfPageAttachmentMetadata(value: unknown): Pick<ChatAttachmentSc
   const page = value as Record<string, unknown>;
   if (typeof page.title !== 'string' || !page.title.trim() ||
       typeof page.pageNumber !== 'number' || !Number.isSafeInteger(page.pageNumber) || page.pageNumber < 1) return {};
-  return { pdfPage: { title: page.title.trim().slice(0, 500), pageNumber: page.pageNumber } };
+  const slug = typeof page.documentSlug === 'string' && /^[^/\\:%\0]{1,250}$/.test(page.documentSlug) &&
+    !page.documentSlug.startsWith('.') ? page.documentSlug : undefined;
+  return { pdfPage: {
+    title: page.title.trim().slice(0, 500), pageNumber: page.pageNumber,
+    ...(slug ? { documentSlug: slug } : {}),
+    ...(page.wholeDocument === true ? { wholeDocument: true as const } : {}),
+  } };
 }
 
 export function unavailableWorkspaceView(): ChatAttachment {
@@ -1248,6 +1254,7 @@ export async function attachDocumentFile(
   handwriting = false,
   ocrPages?: number[],
   sourceUrl?: string,
+  currentPage?: number,
 ): Promise<ChatAttachment> {
   if (file.size > MAX_DOCUMENT_ATTACHMENT_BYTES) {
     throw new Error(
@@ -1263,6 +1270,7 @@ export async function attachDocumentFile(
       'X-Document-Handwriting': String(handwriting),
       ...(ocrPages ? { 'X-PDF-OCR-Pages': JSON.stringify(ocrPages) } : {}),
       ...(sourceUrl ? { 'X-PDF-Source-Url': sourceUrl } : {}),
+      ...(currentPage ? { 'X-PDF-Current-Page': String(currentPage) } : {}),
       // In the desktop app, where the file lives on disk, so edits made in Spaces can be saved back to it.
       ...(localPath ? { 'X-Document-Local-Path': encodeURIComponent(localPath) } : {}),
       'Content-Type': 'application/octet-stream',
@@ -1283,6 +1291,7 @@ export async function attachStoredPdf(
   name: string,
   signal?: AbortSignal,
   ocrPages?: number[],
+  currentPage?: number,
 ): Promise<ChatAttachment> {
   const response = await fetch('/api/chat-attachments/documents', {
     method: 'POST',
@@ -1290,6 +1299,7 @@ export async function attachStoredPdf(
     headers: {
       [DOCUMENT_FILENAME_HEADER]: encodeURIComponent(name),
       'X-Document-Source-Blob': sourceBlobId,
+      ...(currentPage ? { 'X-PDF-Current-Page': String(currentPage) } : {}),
       ...(ocrPages ? { 'X-PDF-OCR-Pages': JSON.stringify(ocrPages) } : {}),
     },
   });

@@ -73,9 +73,12 @@ test("bounded specialists exist as subagents and cannot recursively delegate", (
   }
 });
 
-test("Garden and Quartz publication remain proposal-only and coding-free", () => {
-  assert.match(rawAgent("breadboard-garden"), /typed PROPOSAL/i);
+test("owner chat can save YOLO edits while published Quartz remains proposal-only", () => {
+  const garden = rawAgent("breadboard-garden");
+  assert.match(garden, /garden_propose_page_revision.*YOLO saves.*directly/i);
+  assert.match(garden, /pending.*typed proposal.*reviewOnly/i);
   assert.match(rawAgent("breadboard-quartz"), /typed PROPOSAL/i);
+  assert.doesNotMatch(rawAgent("breadboard-quartz"), /YOLO saves/i);
   assert.equal(frontmatter("breadboard-garden").permission.edit, "deny");
   assert.equal(frontmatter("breadboard-quartz").permission.edit, "deny");
 });
@@ -117,7 +120,8 @@ test("current recommendations are researched, ranked, and made practical", () =>
 test("the authenticated Terminal advertises its gated write capability", () => {
   const shared = fs.readFileSync(path.join(root, "hermes-config", "system", "assistant.md"), "utf8");
   const terminal = fs.readFileSync(path.join(root, "hermes-config", "system", "main-assistant.md"), "utf8");
-  assert.match(shared, /other valid commands, including writes, pause for native approval/i);
+  assert.match(shared, /other valid commands, including calculations and writes, require native approval of the exact command/i);
+  assert.match(shared, /YOLO supplies that approval automatically when enabled/i);
   assert.match(shared, /scoped_implementation[\s\S]*file create\/edit\/patch tools/i);
   assert.match(terminal, /It is not a\s+read-only surface/i);
   assert.match(terminal, /Never describe the\s+Terminal as read-only/i);

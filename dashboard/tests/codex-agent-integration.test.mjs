@@ -151,7 +151,8 @@ test("Codex Garden turns are durable before the launch response and finish witho
   assert.match(codexHook, /conversationId,[\s\S]*?clientMessageId,/);
   assert.match(workspace, /chatSessionId: prepared\.session\.id/);
   assert.match(workspace, /clientMessageId,/);
-  assert.match(workspace, /visibilitychange/);
+  // The open chat is reconciled when the page is shown again (shared presented-work timer).
+  assert.match(workspace, /presentedInterval\(reconcile, 2_000, \{ focus: true \}\)/);
   assert.match(turns, /UPDATE chat_messages[\s\S]*?WHERE canonical_message_id = \?/);
 });
 
@@ -166,7 +167,7 @@ test("Codex preambles land on the timeline, never in the saved chat message", ()
   // must not turn the run's last word into narration.
   assert.match(
     manager,
-    /demotePendingMessage\(run\);\s*\n\s*run\.toolCount \+= 1;\s*\n\s*emit\(run, "tool\.completed"/,
+    /demotePendingMessage\(run\);\s*\n\s*run\.toolCount \+= 1;[\s\S]{0,700}?emit\(run, "tool\.completed"/,
   );
   assert.match(manager, /function demotePendingMessage[\s\S]*?emit\(run, "reasoning\.completed"/);
   assert.match(manager, /function commitPendingMessage[\s\S]*?emit\(run, "text\.completed"/);

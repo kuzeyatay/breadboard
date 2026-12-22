@@ -69,6 +69,8 @@ import type { ChatTextAnnotation } from '@/app/components/chat-markdown';
 import type { ChatTextSelectionReference } from '@/lib/chat-text-selection';
 import ChatTimeSeparator from '@/app/components/chat-time-separator';
 import { useAssistantIntelligence } from '@/app/components/use-assistant-intelligence';
+import { DECISIONS_MODEL } from '@/lib/ai-models';
+import type { MapReply } from '@/lib/topology-assistant-bridge';
 import { isSuperAgentEnabled } from '@/app/components/use-agent-mode';
 import { isYoloModeEnabled } from '@/app/components/use-yolo-mode';
 import ActivityPanel, { ClarificationCard } from '@/app/components/hermes/activity-panel';
@@ -84,6 +86,7 @@ import { useChatDraft } from '@/app/components/hermes/use-chat-draft';
 import { forgetChatDrafts } from '@/lib/conversations/drafts';
 import AssistantRichResponse from '@/app/components/assistant-rich-response';
 import { MessageEditReview, TurnEditReviewsProvider } from '@/app/components/hermes/turn-edit-review';
+import LiveCodeChanges from '@/app/components/hermes/live-code-changes';
 import InlineProposalCards, { InlineProposalCardsProvider } from '@/app/components/hermes/inline-proposal-cards';
 import { normalizeGenerativeUiResources, type GenerativeUiResource } from '@/lib/generative-ui/contracts';
 import { uiResourcesForUserRequest } from '@/lib/generative-ui/request-policy';
@@ -104,6 +107,7 @@ import {
 } from '@/lib/chat-attachments';
 import { MAX_DOCUMENT_ATTACHMENT_BYTES } from '@/lib/document-attachments';
 import { distillAttachments } from '@/lib/document-skills/client';
+import UploadTurnPreview from "@/app/components/upload-turn-preview";
 import { useAttachmentPreparation } from '@/app/components/use-attachment-preparation';
 import { type ChatTokenUsage, normalizeChatTokenUsage } from '@/lib/chat-token-usage';
 import { chatTimeSeparatorLabels } from '@/lib/chat-time-separators';
@@ -112,7 +116,8 @@ import { useSteerOnSend } from '@/app/components/hermes/use-steer-on-send';
 import { trimVerificationForTransport, type VerificationSummary } from '@/lib/hermes/evidence';
 import { applyGardenStableTextEvent } from '@/lib/hermes/garden-stable-stream';
 import { assistantVisibleContent } from '@/lib/hermes/assistant-visible-content';
-import { delegatedAgentCompletedLabelForMessage, delegatedThinkingUpdates } from '@/lib/hermes/super-agent-activity';
+import { delegatedAgentCompletedLabelForMessage, delegatedThinkingUpdates, supersededDelegationAssistantIndices,
+  continuedReplyParts, mergeReplyParts, replyPartsReplacedByEdit } from '@/lib/hermes/super-agent-activity';
 import type {
   QuartzAssistantSelectionRequest,
   QuartzInlineAnswerStopRequest,
@@ -204,11 +209,32 @@ function withRecoveredAssistant(messages: ChatMessage[], active: boolean): ChatM
   ];
 }
 
+/** A drawn reply folded from several stored turns → the stored turn it stands for (its last part). */
+const foldedReplyTail = new WeakMap<ChatMessage, ChatMessage>();
+
+/** The stored message behind a drawn one, for edits, branches and retries. */
+function storedChatMessage(message: ChatMessage): ChatMessage {
+  return foldedReplyTail.get(message) ?? message;
+}
+
 function visibleGardenChatMessages(messages: ChatMessage[]): ChatMessage[] {
   let pendingInlineAnswers = 0;
   const visibleMessages: ChatMessage[] = [];
+  // One question, one reply: a failed try is replaced by its retry, and a
+  // delivered answer and the recovery that carries it on are drawn as one
+  // message with one Thinking (2026-12-16).
+  const superseded = supersededDelegationAssistantIndices(messages);
+  const replies = continuedReplyParts(messages, superseded);
+  const folded = new Set([...replies.values()].flatMap(parts => parts.slice(0, -1)));
 
-  for (const message of messages) {
+  for (const [index, stored] of messages.entries()) {
+    if (superseded.has(index) || folded.has(index)) continue;
+    const parts = replies.get(index);
+    let message = stored;
+    if (parts) {
+      message = mergeReplyParts(parts.map(part => messages[part]!));
+      foldedReplyTail.set(message, stored);
+    }
     if (message.role === 'user' && isClarificationAnswerMessage(message)) {
       continue;
     }
@@ -460,6 +486,10 @@ function markdownFileLabel(markdown: ActiveMarkdown): string {
 
 function wantsOpenMarkdownEdit(text: string): boolean {
   const normalized = text.toLowerCase();
+  // The single-note shortcut always saves. Let the agent prepare previews and
+  // conflict retries with reviewOnly, even when YOLO is on.
+  if (/^\s*\/plan\b/.test(normalized) || /\b(reviewonly|preview|proposal|propose|suggest|review first|show me first)\b/.test(normalized)) return false;
+  if (/\b(before (?:you )?|do not |don['’]t |without )(apply|save|edit|change|applying|saving|editing|changing)\b/.test(normalized)) return false;
   // Figure edits need the agent's Garden search and source-figure tools. The
   // single-note rewrite endpoint cannot inspect assets or neighboring notes.
   if (/\b(figures?|images?|diagrams?|illustrations?|pictures?|plots?|charts?|visuals?|screenshots?)\b/.test(normalized)) return false;
@@ -878,6 +908,7 @@ export default function GardenAssistant({
     setReasoningEffort,
     intelligenceModes,
   } = useAssistantIntelligence({
+    supportsDecisions: knowledge?.userId !== 0,
     scope: `garden_assistant:${activeClusterSlug ?? knowledgeKey ?? "none"}`,
     sessionId: activeChatId,
     createdSessionId: createdChatId,
@@ -1019,7 +1050,7 @@ export default function GardenAssistant({
   // of being dropped; each can steer the active response, and whatever is
   // still queued when the turn settles is sent as an ordinary follow-up.
   const steerOnSend = useSteerOnSend();
-  const { queueFollowUp, headerContent: queuedFollowUpsHeader, pendingSteers } = useQueuedFollowUps({
+  const { queueFollowUp, steerNext, headerContent: queuedFollowUpsHeader, pendingSteers } = useQueuedFollowUps({
     conversationKey: activeChatId === null ? null : String(activeChatId),
     runInFlight: chatIsStreaming,
     steerableRunActive: Boolean(agentActivity.activeRunId) && activeChat?.isOwn !== false,
@@ -1047,8 +1078,8 @@ export default function GardenAssistant({
     conversationId: activeChat?.conversationId, messages: visibleMessages, model, onModelChange: setModel, persist: !temporaryChat,
   });
   const [chatAttachments, setChatAttachments] = useState<ChatAttachment[]>([]);
-  const { begin: beginAttachmentPreparation, busy: extractingAttachments, error: attachmentUploadError } =
-    useAttachmentPreparation(`${activeClusterSlug}:${activeChatId ?? ""}`);
+  const attachmentPreparation = useAttachmentPreparation(`${activeClusterSlug}:${activeChatId ?? ""}`);
+  const { begin: beginAttachmentPreparation } = attachmentPreparation;
   const [attachmentStatus, setAttachmentStatus] = useState('');
   const attachmentInputRef = useRef<HTMLInputElement>(null);
   // Spaces editors (Video's "Make a shot", Design) hand Bread a ready prompt without a file.
@@ -1069,16 +1100,18 @@ export default function GardenAssistant({
       setChatOpen(true);
       if (typeof detail.instruction === 'string' && detail.instruction.length <= 10000) setInput(current => current || detail.instruction!);
       void (async () => {
+        const preparation = beginAttachmentPreparation([detail.file]);
         try {
           if (detail.file.size > MAX_DOCUMENT_ATTACHMENT_BYTES) throw new Error(`Chat attachments must be ${MAX_DOCUMENT_ATTACHMENT_BYTES / (1024 * 1024)} MB or smaller.`);
-          setAttachmentStatus(`Preparing ${detail.file.name}.`);
           const response = await fetch(`/api/gardens/${encodeURIComponent(detail.file.gardenId)}/files/${encodeURIComponent(detail.file.id)}/content?version=${detail.file.version}`);
           if (!response.ok) throw new Error('The file could not be attached. Try again from its file menu.');
           const blob = await response.blob();
-          if (clusterSlugRef.current !== detail.file.gardenId) return;
-          await addAttachmentFiles([new File([blob], detail.file.name, { type: detail.file.mimeType })]);
+          if (!preparation.isCurrent() || clusterSlugRef.current !== detail.file.gardenId) return;
+          await addAttachmentFiles([new File([blob], detail.file.name, { type: detail.file.mimeType })], preparation);
           composerTextareaRef.current?.focus();
-        } catch (cause) { setAttachmentStatus(cause instanceof Error ? cause.message : 'The file could not be attached.'); }
+        } catch (cause) {
+          preparation.finish([cause instanceof Error ? cause.message : 'The file could not be attached.']);
+        }
       })();
     };
     window.addEventListener('sb:garden-file-use', useFile);
@@ -1957,6 +1990,7 @@ export default function GardenAssistant({
     voice?: import('@/lib/speech/voice-request').VoiceRequestOptions,
   ) {
     const text = (textOverride ?? input).trim();
+    const deciding = (voice?.model ?? model) === DECISIONS_MODEL;
     const responseSelection = textSelectionOverride ?? (textOverride === undefined ? textSelection.composerSelection ?? undefined : undefined);
     const selectionContext =
       responseSelection ? {
@@ -1997,7 +2031,7 @@ export default function GardenAssistant({
     }
     if ((!text && userAttachments.length === 0) || chatIsStreaming || messageMutationPendingRef.current || !hasActiveCluster) return false;
 
-    const pendingAttachments = withGardenPdfView(pdfView, suppliedAttachments);
+    const pendingAttachments = deciding ? suppliedAttachments : withGardenPdfView(pdfView, suppliedAttachments);
     const sentPdf = pendingAttachments.some(item => item.context === 'pdf' && item.pdfPage);
 
     const history = historyOverride ?? messages;
@@ -2033,7 +2067,7 @@ export default function GardenAssistant({
       // The open page, shown like the PDF assistant's page chip. Its text
       // already reaches the model as the active page context.
       attachments: [
-        ...(!sentPdf && activeMarkdown?.title ? [{ type: 'file' as const, name: 'Current page', context: 'web' as const, webPage: {
+        ...(!deciding && !sentPdf && activeMarkdown?.title ? [{ type: 'file' as const, name: 'Current page', context: 'web' as const, webPage: {
           title: activeMarkdown.title,
           // The card reopens this Quartz page in a popup from any chat surface.
           ...(currentPageGarden && activeMarkdown.slug
@@ -2119,7 +2153,8 @@ export default function GardenAssistant({
     let checkpointSaved = Boolean(knowledge);
     if (!knowledge) {
       try {
-        const checkpoint = await reserveGardenTurnCheckpoint(session.id, clientMessageId, userMessage);
+        const checkpoint = await reserveGardenTurnCheckpoint(session.id, clientMessageId,
+          deciding ? { ...userMessage, decisionTurn: true } : userMessage);
         agentActivity.bindSession(checkpoint.conversationId ?? session.conversationId ?? null, turnSignal);
         userMessage.id = checkpoint.userMessageId;
         assistantMessage.id = checkpoint.assistantMessageId;
@@ -2156,7 +2191,7 @@ export default function GardenAssistant({
       return false;
     }
 
-    const mapTurn = map.begin(text);
+    const mapTurn = deciding ? null : map.begin(text);
     let citedPages: string[] = [];
     let agentFailed = false;
     let pendingApproval: PermissionRequest | null = null;
@@ -2169,7 +2204,7 @@ export default function GardenAssistant({
         if (!knowledge) await abortGardenTurnCheckpoint(session.id, clientMessageId);
         turnSignal.throwIfAborted();
       }
-      if (!knowledge && activeMarkdown && !selectedText && wantsOpenMarkdownEdit(text) && pendingAttachments.length === 0) {
+      if (!deciding && !knowledge && activeMarkdown && !selectedText && wantsOpenMarkdownEdit(text) && pendingAttachments.length === 0) {
         const response = await fetch('/api/markdown-edit', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2250,12 +2285,12 @@ export default function GardenAssistant({
           viewerAbort.abort();
         },
       };
-      const [evidence, preparedAttachments] = await Promise.all([mapTurn.evidence, resolveGardenPdfAttachments(pendingAttachments)]);
+      const [evidence, preparedAttachments] = await Promise.all([mapTurn?.evidence ?? Promise.resolve<MapReply>({}), resolveGardenPdfAttachments(pendingAttachments)]);
       signal.throwIfAborted();
       if (knowledge && evidence.answer && !pendingAttachments.length &&
           /^(find connections|show strongest connections|explain this connection|summarize this map)\s*[?.!]?$/i.test(text.replace(/ (?:across Gardens|to this node)$/i, ''))) {
         assistantMessage.content = evidence.answer;
-        mapTurn.update(evidence.answer);
+        mapTurn?.update(evidence.answer);
         const completed = [...nextMessages, assistantMessage];
         setMessages(completed);
         await persistChatSession(session.id, completed, sessionTitle ?? (history.length ? undefined : text.slice(0, 90)));
@@ -2284,7 +2319,7 @@ export default function GardenAssistant({
             ...(evidence.context ? [{ type: 'text', name: 'Current knowledge map', text: evidence.context }] : []),
             ...(knowledge && selectedText && !responseSelection?.wholeMessage ? [{ type: 'text', name: 'Selected passage', text: selectedText }] : [])],
           ...(knowledge ? { scope: knowledge.scope, organization: knowledge.organization, temporary: temporaryChat, pageTitle: knowledge.title } : {}),
-          activeMarkdown: activeMarkdownContext,
+          activeMarkdown: deciding ? undefined : activeMarkdownContext,
           selectedText,
           ...(responseSelection?.wholeMessage ? { textSelection: responseSelection } : { selectedTextContext: selectionContext }),
           superAgent: superAgentEnabled,
@@ -2295,7 +2330,7 @@ export default function GardenAssistant({
         signal,
       };
       let responseData: AsyncIterable<string>;
-      if (knowledge?.publicPage) {
+      if (knowledge?.publicPage && !deciding) {
         responseData = publicPageTurn(knowledge.publicPage, session.id, init, temporaryChat);
       } else {
         const response = knowledge
@@ -2317,7 +2352,7 @@ export default function GardenAssistant({
       }
 
       const updateAssistant = (workingText?: string) => {
-        mapTurn.update(workingText ? [assistantMessage.content, workingText].join('\n') : assistantMessage.content, [...citedPages, ...(assistantMessage.sources ?? [])]);
+        mapTurn?.update(workingText ? [assistantMessage.content, workingText].join('\n') : assistantMessage.content, [...citedPages, ...(assistantMessage.sources ?? [])]);
         setMessages(current => preserveInlineQuestionMessages([...nextMessages, ...steerContext.messages, { ...assistantMessage }], current));
       };
 
@@ -2510,8 +2545,8 @@ export default function GardenAssistant({
       setMessages(current => preserveInlineQuestionMessages(finalMessages, current));
       await persistChatSession(session.id, finalMessages, sessionTitle);
     } finally {
-      mapTurn.update(assistantMessage.content, [...citedPages, ...(assistantMessage.sources ?? [])]);
-      mapTurn.finish();
+      mapTurn?.update(assistantMessage.content, [...citedPages, ...(assistantMessage.sources ?? [])]);
+      mapTurn?.finish();
       if (turnObserverRef.current?.clientMessageId === clientMessageId) turnObserverRef.current = null;
       viewerAbort.abort();
       if (activityStarted) agentActivity.finish(agentFailed, turnSignal);
@@ -2579,19 +2614,17 @@ export default function GardenAssistant({
     }
   }
 
-  async function addAttachmentFiles(files: File[]) {
+  async function addAttachmentFiles(files: File[], existing?: ReturnType<typeof beginAttachmentPreparation>) {
     if (files.length === 0) return;
-    const preparation = beginAttachmentPreparation();
+    const preparation = existing ?? beginAttachmentPreparation(files);
     let errors: string[] = [];
     setAttachmentStatus('');
     try {
-      const result = await extractChatAttachments(files, {
-        onStatus: status => { if (preparation.isCurrent()) setAttachmentStatus(status); },
-      });
+      const result = await extractChatAttachments(files);
       errors = result.errors;
       if (!preparation.isCurrent()) return;
       setChatAttachments(current => [...current, ...result.attachments]);
-      setAttachmentStatus([...result.errors, ...result.warnings].join(' · '));
+      setAttachmentStatus(result.warnings.join(' · '));
       void distillAttachments(result.attachments).catch(() => undefined);
     } catch (cause) {
       errors = [cause instanceof Error ? cause.message : 'Could not attach the files.'];
@@ -2628,9 +2661,12 @@ export default function GardenAssistant({
 
   /** Swap one answer's text in place and save; nothing around it moves. */
   async function replaceAssistantContent(message: ChatMessage, content: string, verification?: VerificationSummary): Promise<boolean> {
-    const index = messages.indexOf(message);
+    const index = messages.indexOf(storedChatMessage(message));
     if (chatIsStreaming || messageMutationPendingRef.current || !activeChat || activeChat.isOwn === false || index < 0 || message.role !== 'assistant') return false;
+    // An edited reply drawn from several turns is saved whole on its last turn.
+    const replaced = new Set(replyPartsReplacedByEdit(messages, index));
     const nextMessages = messages.map((item, i) => {
+      if (replaced.has(i)) return { ...item, content: '' };
       if (i !== index) return item;
       // Evidence and humanizer review describe the old wording.
       const { verification: _verification, humanizerReview: _review, contentVersions: _versions, ...rest } = item;
@@ -2666,7 +2702,7 @@ export default function GardenAssistant({
   }
 
   function editUserMessage(message: ChatMessage, text: string) {
-    const index = messages.indexOf(message);
+    const index = messages.indexOf(storedChatMessage(message));
     if (chatIsStreaming || activeChat?.isOwn === false || index < 0 || message.role !== 'user') return;
     void sendMessage(text, messages.slice(0, index), reusablePdfTurnAttachments(message.attachments),
       message.selectedText, undefined, message.textSelection, message);
@@ -2739,7 +2775,7 @@ export default function GardenAssistant({
   const renderTranscriptRow = useCallback(
     (message: ChatMessage, index: number) => {
       const isNewest = index === visibleMessages.length - 1;
-      const storedIndex = messages.indexOf(message);
+      const storedIndex = messages.indexOf(storedChatMessage(message));
       const userIndex = message.role === 'assistant' ? previousUserMessageIndex(messages, storedIndex) : -1;
       const groupId = userIndex >= 0 ? messageBranchId(messages[userIndex], userIndex) : null;
       const group = groupId ? branchGroups[groupId] : undefined;
@@ -2907,7 +2943,7 @@ export default function GardenAssistant({
       ? { title: activeMarkdown.title, text: activeMarkdown.content.slice(0, 8_000) } : null,
     [activeMarkdown?.title, activeMarkdown?.content, activeMarkdown?.loading],
   );
-  const pageSuggestions = usePageSuggestions({ page: viewedPage, model, enabled: chatOpen && newChatPageSelected });
+  const pageSuggestions = usePageSuggestions({ page: viewedPage, model, enabled: model !== DECISIONS_MODEL && chatOpen && newChatPageSelected });
   const historySessions = chatSessions.filter(
     (session) => session.temporary !== true,
   );
@@ -3062,7 +3098,7 @@ export default function GardenAssistant({
           className="bb-chat-scroller bb-chat-scroll-tail relative flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4"
           style={showStarred ? { marginRight: 'min(320px, 60%)' } : undefined}
         >
-          <SuggestionEmptyStatePresence visible={visibleMessages.length === 0} className="flex flex-1 flex-col">
+          <SuggestionEmptyStatePresence visible={!attachmentPreparation.turn && visibleMessages.length === 0} className="flex flex-1 flex-col">
             <AssistantEmptyState
               line={knowledge?.publicPage ? 'Ask about ' + knowledge.title + ', or anything else.' : knowledge ? 'Ask about your knowledge, how ideas connect, or anything else.' : !hasActiveCluster
                 ? 'Open a garden to start asking.'
@@ -3108,6 +3144,7 @@ export default function GardenAssistant({
           </InlineProposalCardsProvider>
           </InlineArtifactCardsProvider>
           </TurnEditReviewsProvider>
+          {attachmentPreparation.turn ? <UploadTurnPreview turn={attachmentPreparation.turn} /> : null}
           {visibleMessages.length > 0 ? <ChatDisclaimer /> : null}
         </div>
         <ChatMessageRail
@@ -3191,7 +3228,15 @@ export default function GardenAssistant({
             </span>
           </div>
         ) : null}
+        <LiveCodeChanges
+          active={chatIsStreaming && activeChat?.isOwn !== false}
+          conversationId={viewingConversationId}
+          chatSessionId={knowledge ? null : activeChatId}
+          clientMessageId={messages.findLast(message => message.role === 'assistant' &&
+            message.textSelection?.mode !== 'inline' && !message.inlineSelection)?.clientMessageId}
+        />
         <AssistantComposer
+          supportsDecisions={knowledge?.userId !== 0}
           personalizedSuggestions={!knowledge?.publicPage && !temporaryChat && activeChat?.isOwn !== false}
           suggestionPageTitle={activeMarkdown?.title}
           suggestionPage={viewedPage}
@@ -3217,6 +3262,7 @@ export default function GardenAssistant({
                   ? 'connecting'
                   : 'running'
           }
+          onSteerNext={steerNext}
           onQueueSteer={(text, attachments) => {
             const selection = textSelection.composerSelection ?? (selectedTextContext?.mode === 'chat' ? {
               id: selectedTextContext.requestId, mode: 'chat' as const,
@@ -3252,8 +3298,7 @@ export default function GardenAssistant({
           intelligenceModes={intelligenceModes}
           onAddDocuments={() => attachmentInputRef.current?.click()}
           onPasteFiles={addAttachmentFiles}
-          isAddingDocuments={extractingAttachments}
-              attachmentUploadError={attachmentUploadError}
+          attachmentPreparation={attachmentPreparation}
           attachments={chatAttachments}
           onRemoveAttachment={(index) =>
             setChatAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))

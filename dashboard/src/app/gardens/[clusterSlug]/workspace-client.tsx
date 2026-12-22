@@ -1,6 +1,7 @@
 "use client";
 
-import { ArrowLeft } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
+import { DocumentUploadWarning } from "@/app/components/document-upload-warning";
 import { notifyBotsChanged } from "@/lib/bots/client-cache";
 
 import AssistantResponseEditor from "@/app/components/chat/assistant-response-editor";
@@ -14,6 +15,7 @@ import SideChatSurface from "@/app/components/side-chat-surface";
 import { gardenSourceDisplay, isPptxSource } from "@/lib/garden-source-display";
 import { isLearnSelectableSource, toggleLearnSourceSelection } from "@/lib/learn-source-selection";
 import { chatQuestionSelections } from "@/lib/chat-text-selection";
+import { closeInlineAnswer, openInlineAnswer, type InlineAnswerTree } from "@/lib/open-inline-answers";
 import { PAGE_FLAG_COLORS, type PageUnderstanding } from "@/lib/page-understanding-types";
 import { useStartupLoading } from "@/app/components/startup-readiness";
 import { runGardenInlineQuestion, preserveInlineQuestionMessages, reconcileInlineQuestionMessages } from "@/lib/conversations/garden-inline-question";
@@ -60,12 +62,15 @@ import {
 } from "@/app/components/hermes/interactive-answer-watcher";
 import InlineProposalCards, { InlineProposalCardsProvider } from "@/app/components/hermes/inline-proposal-cards";
 import TurnEditReview, { TurnEditReviewsProvider } from "@/app/components/hermes/turn-edit-review";
+import LiveCodeChanges from "@/app/components/hermes/live-code-changes";
 import { useRailResize } from "@/app/components/hermes/use-rail-resize";
 import { useUnreadChats } from "@/lib/conversations/unread-client";
+import { sameJsonValue } from "@/lib/same-json-value";
 import { recordLastOpenedChat } from "@/lib/conversations/last-opened";
 import { forkCluster } from "@/app/actions/clusters";
 import AssistantComposer from "@/app/components/assistant-composer";
-import { useAttachmentPreparation } from "@/app/components/use-attachment-preparation";
+import UploadTurnPreview from "@/app/components/upload-turn-preview";
+import { useAttachmentPreparation, type UploadTurn } from "@/app/components/use-attachment-preparation";
 import BreadboardLoader from "@/app/components/breadboard-loader";
 import DocumentContextMenu from "@/app/components/document-context-menu";
 import LinkContextMenu, { ContextMenuSurface, CONTEXT_MENU_ITEM_CLASS } from "@/app/components/link-context-menu";
@@ -131,6 +136,7 @@ import { useAssistantIntelligence } from "@/app/components/use-assistant-intelli
 import { useChatModelChanges } from "@/app/components/use-chat-model-changes";
 import { ChatModelChangeSeparators } from "@/app/components/chat-model-change-separator";
 import { IntermediateTurn, isLiveConnection } from "@/app/components/hermes/inline-progress-notes";
+import { WORKSPACE_STEER_LANE } from "./workspace-steer-lane";
 import ActivityPanel, { ClarificationCard } from "@/app/components/hermes/activity-panel";
 import { isExternalAgentRunMessage } from "@/app/components/hermes/use-agent-session";
 import { applyAutoHumanizeOutcome, useAutoHumanize, type NaturalRewriteActivity } from "@/app/components/humanizer/use-auto-humanize";
@@ -175,6 +181,9 @@ import {
   delegatedTurnTotalUsage,
   supersededDelegationAssistantIndices,
   continuedAssistantIndices,
+  continuedReplyParts,
+  mergeReplyParts,
+  replyPartsReplacedByEdit,
 } from "@/lib/hermes/super-agent-activity";
 import { indexCourseCorrections, unansweredPrompt, type CourseCorrectionBoundary } from "@/lib/steered-response";
 import { useSteerOnSend } from "@/app/components/hermes/use-steer-on-send";
@@ -198,6 +207,8 @@ import {
 } from "@/app/components/chat-text-selection-ui";
 import {
   chatTextSelectionsOverlap,
+  appendMessageReply,
+  removeMessageReply,
   wholeMessageReply,
   normalizeChatTextSelectionReference,
   type ChatTextSelectionReference,
@@ -393,6 +404,7 @@ import {
   type ChatTokenUsage,
 } from "@/lib/chat-token-usage";
 import {
+  DECISIONS_MODEL,
   formatAssistantModelName,
   groupAssistantModels,
 } from "@/lib/ai-models";
@@ -929,15 +941,16 @@ interface ChatSessionSummary {
  * definition, so it leaves `loaded` too.
  */
 function mergeChatSummaries(
-  previous: readonly ChatSession[],
+  previous: ChatSession[],
   rows: readonly ChatSessionSummary[],
   loaded: Map<number, string>,
+  activeId: number | null,
 ): ChatSession[] {
   const cached = new Map(previous.map((item) => [item.id, item]));
-  return rows.map((row) => {
+  const visible = rows.map((row) => {
     const held = cached.get(row.id);
     if (!held) loaded.delete(row.id);
-    return {
+    const next = {
       // A chat whose transcript has not been read yet keeps one shared
       // empty array, so its identity is stable between polls.
       ...(held ?? { messages: NO_MESSAGES }),
@@ -957,7 +970,16 @@ function mergeChatSummaries(
       latestAssistantVersion: row.latestAssistantVersion,
       originLabel: row.originLabel ?? held?.originLabel,
     };
+    // messages is the same reference on both sides, even during a stream.
+    return held && sameJsonValue(held, next) ? held : next;
   });
+  const draft = activeId === null ? undefined : cached.get(activeId);
+  if (draft?.temporary === true && !visible.some((session) => session.id === draft.id)) {
+    visible.unshift(draft);
+  }
+  return previous.length === visible.length && visible.every((row, i) => row === previous[i])
+    ? previous
+    : visible;
 }
 
 function latestAssistantResponse(messages: readonly Message[]): string | undefined {
@@ -1208,6 +1230,7 @@ interface DocInfo {
   sourceType: string;
   sourceFile: string;
   sourcePdf: string;
+  extractionWarning?: string;
   sourceMedia: string;
   flagColor: string;
   understanding?: PageUnderstanding | null;
@@ -2102,6 +2125,7 @@ function GardenReadingWindow({ record, value }: ReadingWindow) {
 }
 
 interface ChatTranscriptProps {
+  uploadTurn?: UploadTurn | null;
   pendingSteers?: readonly CourseCorrectionBoundary[];
   onImplementPlan?: () => void;
   onReply: (sourceMessageId: string, content: string) => void;
@@ -2195,7 +2219,6 @@ const transcriptRowKey = (row: TranscriptRow) =>
 
 const transcriptRowHeight = (row: TranscriptRow) =>
   estimateChatRowHeight(row.message, { minimum: 88 });
-
 /**
  * The rows the virtualizer is given, in the order it draws them.
  *
@@ -2211,7 +2234,17 @@ function buildTranscriptRows(
   const rows: TranscriptRow[] = [];
   const supersededDelegationAssistants =
     supersededDelegationAssistantIndices(messages);
+  // A delivered answer and the recovery that carries it on are one reply: the
+  // earlier parts draw no row, the last part's row draws all of them.
+  const replies = continuedReplyParts(messages, supersededDelegationAssistants);
+  const foldedParts = new Set([...replies.values()].flatMap(parts => parts.slice(0, -1)));
   messages.forEach((storedMessage, index) => {
+    if (foldedParts.has(index)) return;
+    const replyParts = replies.get(index);
+    if (replyParts) {
+      rows.push({ index, message: mergeReplyParts(replyParts.map(part => messages[part]!)) });
+      return;
+    }
     // Only the hand-back is internal. The turn persists the flag on both of its
     // messages, so dropping every flagged row also dropped the answer the
     // person reads after a delegation — visible while it streamed, gone on the
@@ -2245,6 +2278,7 @@ function buildTranscriptRows(
 }
 
 const ChatTranscript = memo(function ChatTranscript({
+  uploadTurn,
   pendingSteers,
   onReply,
   sharedAuthor,
@@ -2335,8 +2369,13 @@ const ChatTranscript = memo(function ChatTranscript({
         : lastIndex,
     -1,
   );
-  const newestAssistant =
-    lastAssistantIndex >= 0 ? messages[lastAssistantIndex] : undefined;
+  // The newest reply as it is drawn: a recovery that carries on a delivered
+  // answer reveals the whole reply, not just its own new text.
+  const newestAssistant = useMemo(() => {
+    if (lastAssistantIndex < 0) return undefined;
+    const parts = continuedReplyParts(messages).get(lastAssistantIndex);
+    return parts ? mergeReplyParts(parts.map(part => messages[part]!)) : messages[lastAssistantIndex];
+  }, [messages, lastAssistantIndex]);
   // The files of a turn are announced over that turn's own event stream. When
   // those events are missed (the page was reopened mid-turn, the stream was
   // interrupted), a finished visualizer stayed invisible until the chat was
@@ -2379,15 +2418,26 @@ const ChatTranscript = memo(function ChatTranscript({
     isStreaming,
     transcriptRevealKey,
   );
-  const timeSeparators = chatTimeSeparatorLabels(messages);
+  // The text reveal updates every frame, even when no new event arrived.
+  // Keep the labels current across midnight and changes to the local offset.
+  const now = new Date();
+  const localDay = now.toDateString();
+  const localOffset = now.getTimezoneOffset();
+  const timeSeparators = useMemo(
+    () => chatTimeSeparatorLabels(messages),
+    [messages, localDay, localOffset],
+  );
 
   // The worker result belongs to the hidden observer, not to the Super Agent's
   // visible assistant message — resolved there so a row's measured height and
   // its drawn height come from the same text.
-  const corrections = indexCourseCorrections(messages, pendingSteers);
-  const transcriptRows = buildTranscriptRows(messages, corrections);
+  const { corrections, transcriptRows } = useMemo(() => {
+    const corrections = indexCourseCorrections(messages, pendingSteers);
+    const transcriptRows = buildTranscriptRows(messages, corrections);
+    return { corrections, transcriptRows };
+  }, [messages, pendingSteers]);
   // Answers a task-recovery turn carries on: one reply, one action row at its end.
-  const continuedAssistants = continuedAssistantIndices(messages);
+  const continuedAssistants = useMemo(() => continuedAssistantIndices(messages), [messages]);
   const maxResearchProgress = useMaxResearchProgress(messages);
 
   useEffect(
@@ -2504,7 +2554,7 @@ const ChatTranscript = memo(function ChatTranscript({
         zero and each message is drawn at its min-content width, one word per
         line, down the middle of the pane. */}
       <div ref={transcriptReveal} className="relative w-full max-w-5xl mx-auto flex flex-col gap-6">
-        <SuggestionEmptyStatePresence visible={messages.length === 0} className="py-16">
+        <SuggestionEmptyStatePresence visible={!uploadTurn && messages.length === 0} className="py-16">
           <ChatGreetingEmptyState
             greeting={greeting}
             suggestions={greetingSuggestions}
@@ -2622,7 +2672,8 @@ const ChatTranscript = memo(function ChatTranscript({
               const responseInterrupted = Boolean(delegationInterrupted || msg.interrupted);
               // Rewriting keeps a complete answer visible, including while the
               // original's streamed reveal would otherwise still be catching up.
-              const visibleAssistantContent = continuation.fallbackContent || (responseInterrupted ? "Interrupted" :
+              const visibleAssistantContent = continuation.fallbackContent || (responseInterrupted
+                ? storedAssistantContent || "Interrupted" :
                 (naturalRewriteFor(msg) || messageRewriteReview(msg)
                   ? storedAssistantContent
                   : i === lastAssistantIndex && storedAssistantContent
@@ -3033,6 +3084,7 @@ const ChatTranscript = memo(function ChatTranscript({
                               notes={msg.progressNotes}
                               answer={storedAssistantContent}
                               corrections={corrections.byAssistantIndex.get(i)}
+                              correctionLane={WORKSPACE_STEER_LANE}
                               renderPanel={(hideNotes, notesOnly) => (
                             <ActivityPanel
                               activities={
@@ -4040,6 +4092,7 @@ const ChatTranscript = memo(function ChatTranscript({
             }}
           />
         ) : null}
+        {uploadTurn ? <UploadTurnPreview turn={uploadTurn} /> : null}
         {chatSessionId && lastVisibleAssistantIndex < 0 ? (
           <div className="bb-garden-assistant-response w-full max-w-[90%]">
             <InlineArtifactCards ownerMessageId={null} thinking={
@@ -4804,15 +4857,15 @@ export default function WorkspaceClient({
   const [importingDocSlug, setImportingDocSlug] = useState<string | null>(null);
   const [uploadLabel, setUploadLabel] = useState("");
   const [isHandwriting, setIsHandwriting] = useState(false);
-  const [parseWithVlm, setParseWithVlm] = useState(false);
+  const [parseWithVlm, setParseWithVlm] = useState(true);
   const [generateMap, setGenerateMap] = useState(true);
   const [isDragging, setIsDragging] = useState(false);
   const isUploading = uploadTasks.some((task) => task.state === "uploading");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Chat attachments (per-message, sent directly to the AI)
-  const { begin: beginAttachmentPreparation, busy: extractingAttachments, error: attachmentUploadError } =
-    useAttachmentPreparation(`${clusterSlug}:${activeChatId ?? ''}`);
+  const attachmentPreparation = useAttachmentPreparation(`${clusterSlug}:${activeChatId ?? ''}`);
+  const { begin: beginAttachmentPreparation, busy: extractingAttachments } = attachmentPreparation;
   /** Upload and document-reading progress, or null. */
   const [attachmentDistillStatus, setAttachmentDistillStatus] = useState<
     string | null
@@ -5409,18 +5462,10 @@ export default function WorkspaceClient({
       if (chatHistoryEpoch.current !== epoch || archivingChatIds.current.size > 0) return;
       setRailError(null);
       const linked = parseLinkedGardenChats(data.linkedChats);
-      if (linked) setLinkedChats(linked);
-      setChatSessions((previous) => {
-        const visible = mergeChatSummaries(previous, sessions, loadedTranscriptsRef.current);
-        const mountedTemporary = previous.find(
-          (session) =>
-            session.temporary === true &&
-            session.id === activeChatIdRef.current,
-        );
-        return mountedTemporary && !visible.some((session) => session.id === mountedTemporary.id)
-          ? [mountedTemporary, ...visible]
-          : visible;
-      });
+      if (linked) setLinkedChats((previous) => sameJsonValue(previous, linked) ? previous : linked);
+      setChatSessions((previous) =>
+        mergeChatSummaries(previous, sessions, loadedTranscriptsRef.current, activeChatIdRef.current),
+      );
       if (!pendingNewChatRef.current) {
         const selected = activeChatIdRef.current;
         if (
@@ -5676,6 +5721,13 @@ export default function WorkspaceClient({
     });
   }, [activeChatId, loadChatTranscript, loadingChats, releaseIdleTranscripts, temporaryChat]);
 
+  // The source list has relative upload times. Keep the existing poll
+  // cadence for those labels while expanded, without another timer.
+  const [, setSourceClock] = useState(0);
+  const refreshSourceClock = useEvent(() => {
+    if (sourceDocsExpanded) setSourceClock((tick) => tick + 1);
+  });
+
   /**
    * The rail's own feed: rows only, polled.
    *
@@ -5694,27 +5746,20 @@ export default function WorkspaceClient({
       if (chatHistoryEpoch.current !== epoch || archivingChatIds.current.size > 0) return;
       const rows = Array.isArray(data.sessions) ? data.sessions : [];
       const linked = parseLinkedGardenChats(data.linkedChats);
-      if (linked) setLinkedChats(linked);
-      setChatSessions((previous) => {
-        const visible = mergeChatSummaries(previous, rows, loadedTranscriptsRef.current);
-        const mountedTemporary = previous.find(
-          (session) =>
-            session.temporary === true &&
-            session.id === activeChatIdRef.current,
-        );
-        return mountedTemporary && !visible.some((session) => session.id === mountedTemporary.id)
-          ? [mountedTemporary, ...visible]
-          : visible;
-      });
+      refreshSourceClock();
+      if (linked) setLinkedChats((previous) => sameJsonValue(previous, linked) ? previous : linked);
+      setChatSessions((previous) =>
+        mergeChatSummaries(previous, rows, loadedTranscriptsRef.current, activeChatIdRef.current),
+      );
       setRailError(null);
     } catch (error) {
       if (!(error instanceof DOMException && error.name === "AbortError")) setRailError("Chats could not be loaded.");
     }
-  }, [canViewPublicChats, clusterSlug, readSummary, viewPublicChats]);
+  }, [canViewPublicChats, clusterSlug, readSummary, refreshSourceClock, viewPublicChats]);
 
   useEffect(() => {
     // The initial summary already populates the rail.
-    const poll = presentedInterval(refreshRail, 10_000);
+    const poll = presentedInterval(refreshRail, 10_000, { deferCovered: true });
     const onVisibilityChange = () => {
       if (pageWorkAllowed()) void refreshRail();
     };
@@ -5728,27 +5773,27 @@ export default function WorkspaceClient({
   // The rail's rows. Ids are strings because that is what the shared rail and
   // its search, upload and process controls all speak; this surface's chats are
   // numbered, so the number is carried as its own decimal string throughout.
-  const sidebarChats: TerminalSidebarChat[] = chatSessions
+  const sidebarChats = useMemo<TerminalSidebarChat[]>(() => chatSessions
     .filter((session) => session.temporary !== true && session.archived !== true)
     .map((session) => ({
-    id: String(session.id),
-    memoryConversationId: session.isOwn === false ? null : session.conversationId ?? undefined,
-    href: `/gardens/${encodeURIComponent(clusterSlug)}?chat=${encodeURIComponent(String(session.id))}`,
-    title: session.title,
-    // Same prefix the Terminal shows, minus the garden this rail already is.
-    titlePrefix: session.originLabel ?? WORKSPACE_ORIGIN_LABEL,
-    updatedAt: session.updated_at,
-    // The poll is ten seconds behind a turn this tab is running, so a chat
-    // streaming here speaks for itself.
-    active: session.active === true || streamingChatIds.has(session.id),
-    pinned: session.pinned === true,
-    highlight: session.highlight ?? null,
-    unread: unreadChats.has(String(session.id)),
-    }));
+      id: String(session.id),
+      memoryConversationId: session.isOwn === false ? null : session.conversationId ?? undefined,
+      href: `/gardens/${encodeURIComponent(clusterSlug)}?chat=${encodeURIComponent(String(session.id))}`,
+      title: session.title,
+      // Same prefix the Terminal shows, minus the garden this rail already is.
+      titlePrefix: session.originLabel ?? WORKSPACE_ORIGIN_LABEL,
+      updatedAt: session.updated_at,
+      // The poll is ten seconds behind a turn this tab is running, so a chat
+      // streaming here speaks for itself.
+      active: session.active === true || streamingChatIds.has(session.id),
+      pinned: session.pinned === true,
+      highlight: session.highlight ?? null,
+      unread: unreadChats.has(String(session.id)),
+    })), [chatSessions, clusterSlug, streamingChatIds, unreadChats]);
   // The garden's other assistants sit among its workspace chats, ordered the
   // way the Terminal orders its hub: pinned first, then most recent activity.
   // Both feeds use SQLite's datetime text, so the strings compare in order.
-  const gardenRailChats: TerminalSidebarChat[] = linkedChats.length === 0
+  const gardenRailChats = useMemo<TerminalSidebarChat[]>(() => linkedChats.length === 0
     ? sidebarChats
     : [
         ...sidebarChats,
@@ -5768,7 +5813,7 @@ export default function WorkspaceClient({
         a.pinned !== b.pinned
           ? (a.pinned ? -1 : 1)
           : b.updatedAt.localeCompare(a.updatedAt),
-      );
+      ), [clusterSlug, linkedChats, sidebarChats]);
   // The first turn creates the durable garden chat, but the draft already
   // represents a conversation to the person typing it. Show that selected row
   // immediately; sending replaces it with the real numbered chat.
@@ -5776,7 +5821,7 @@ export default function WorkspaceClient({
     !temporaryChat &&
     activeChatId === null &&
     (input.trim().length > 0 || draftMessages !== null);
-  const railChats: TerminalSidebarChat[] = pendingChatVisible
+  const railChats = useMemo<TerminalSidebarChat[]>(() => pendingChatVisible
     ? [
         {
           id: PENDING_CHAT_ROW_ID,
@@ -5790,7 +5835,7 @@ export default function WorkspaceClient({
         },
         ...gardenRailChats,
       ]
-    : gardenRailChats;
+    : gardenRailChats, [gardenRailChats, pendingChatVisible]);
 
   // A chat counts as read while its transcript is the one on screen.
   const viewingChatId = activeChatId === null ? null : String(activeChatId);
@@ -5811,21 +5856,19 @@ export default function WorkspaceClient({
     locallyAnnouncedChatResponses.current.clear();
   }, [clusterSlug]);
 
-  // The rows are rebuilt on every render, so the pass below is keyed on what it
-  // actually reads: which chats are working and which assistant message is
-  // their newest durable answer.
-  const latestAssistantVersionByChat = new Map(
+  // Only changes in activity or durable answers should trigger notifications.
+  const latestAssistantVersionByChat = useMemo(() => new Map(
     chatSessions.map((session) => [
       String(session.id),
       session.latestAssistantVersion ?? null,
-    ]),
-  );
-  const railActivityKey = sidebarChats
+    ] as const),
+  ), [chatSessions]);
+  const railActivityKey = useMemo(() => sidebarChats
     .map(
       (chat) =>
         `${chat.id}:${chat.active ? 1 : 0}:${latestAssistantVersionByChat.get(chat.id) ?? ""}`,
     )
-    .join(",");
+    .join(","), [sidebarChats, latestAssistantVersionByChat]);
 
   const notifyFinishedGardenChat = useCallback(async (
     chatId: string,
@@ -6205,10 +6248,10 @@ export default function WorkspaceClient({
     conversationKey: activeChatId,
     virtual: transcriptVirtual,
   });
-  const starredJumpRows = useMemo(() => buildTranscriptRows(messages), [messages]);
+  const transcriptRows = useMemo(() => buildTranscriptRows(messages), [messages]);
   useStarredMessageJump({
     target: starredMessageTarget, chatId: activeChatId, loading: chatContentLoading,
-    rows: starredJumpRows, bridge: transcriptVirtual, scrollRef: transcriptScrollRef, scrollToMessage,
+    rows: transcriptRows, bridge: transcriptVirtual, scrollRef: transcriptScrollRef, scrollToMessage,
   });
 
   // One tick per question asked. Ticks name rows, not messages, so they are read
@@ -6216,12 +6259,12 @@ export default function WorkspaceClient({
   // otherwise slide every tick after them onto the wrong message.
   const railItems = useMemo<ChatMessageRailItem[]>(
     () =>
-      buildTranscriptRows(messages).flatMap((row, rowIndex) =>
+      transcriptRows.flatMap((row, rowIndex) =>
         row.message.role === "user"
           ? [{ rowIndex, label: row.message.content }]
           : [],
       ),
-    [messages],
+    [transcriptRows],
   );
 
   // What the composer's arrow keys recall. Built off the drawn rows for the
@@ -6229,10 +6272,10 @@ export default function WorkspaceClient({
   // person actually typed, never a turn the app inserted on their behalf.
   const sentMessages = useMemo(
     () =>
-      buildTranscriptRows(messages).flatMap((row) =>
+      transcriptRows.flatMap((row) =>
         row.message.role === "user" ? [row.message.content] : [],
       ),
-    [messages],
+    [transcriptRows],
   );
 
   // ── Selected-text questions ("Ask in chat" / "Ask here") ───────────────────
@@ -6368,6 +6411,11 @@ export default function WorkspaceClient({
     }
     return byId;
   }, [deletedInlineSelectionIds, isStreaming, messages, savedInlineSelections]);
+  // Open cards form a tree: closing one closes the cards asked inside it.
+  const inlineAnswerTree = useMemo<InlineAnswerTree>(() => ({
+    sourceOf: (id) => inlineSelectionThreads.get(id)?.selection.sourceMessageId,
+    answerOf: (id) => inlineSelectionThreads.get(id)?.answerMessageId,
+  }), [inlineSelectionThreads]);
 
   const chatSelections = useMemo(() => chatQuestionSelections(messages, composerSelection), [messages, composerSelection]);
   const annotationsByMessage = useMemo(() => {
@@ -6408,37 +6456,20 @@ export default function WorkspaceClient({
       ).find((annotation) => chatTextSelectionsOverlap(annotation, selection));
       if (overlapping?.kind === "answer") {
         setSelectionMenu(null);
-        const thread = inlineSelectionThreads.get(overlapping.id);
-        setOpenInlineAnswers((current) => {
-          const parentIndex = current.findIndex(
-            (openAnswer) =>
-              inlineSelectionThreads.get(openAnswer.id)?.answerMessageId ===
-              thread?.selection.sourceMessageId,
-          );
-          return parentIndex >= 0
-            ? [
-                ...current.slice(0, parentIndex + 1),
-                { id: overlapping.id, anchor: selection.anchor },
-              ]
-            : [{ id: overlapping.id, anchor: selection.anchor }];
-        });
+        // Opening a card leaves the others open, so two questions on one
+        // answer can be read side by side.
+        setOpenInlineAnswers((current) =>
+          openInlineAnswer(current, { id: overlapping.id, anchor: selection.anchor }),
+        );
         window.getSelection()?.removeAllRanges();
         return;
       }
-      // A selection made inside the open "Ask here" answer keeps its popover
+      // A selection made inside an open "Ask here" answer leaves every card
       // on screen: the menu floats above the very answer it is about, which
       // is what lets a follow-up be asked from an answer, recursively.
-      setOpenInlineAnswers((current) => {
-        const parentIndex = current.findIndex(
-          (openAnswer) =>
-            inlineSelectionThreads.get(openAnswer.id)?.answerMessageId ===
-            selection.sourceMessageId,
-        );
-        return parentIndex >= 0 ? current.slice(0, parentIndex + 1) : [];
-      });
       setSelectionMenu(selection);
     },
-    [annotationsByMessage, chatContentLoading, inlineSelectionThreads],
+    [annotationsByMessage, chatContentLoading],
   );
 
   function applySelectionHighlight(color: ChatHighlightColor) {
@@ -6547,12 +6578,9 @@ export default function WorkspaceClient({
         ),
       );
       setSavedInlineSelections((current) => [...current, selection]);
-      setOpenInlineAnswers((current) => {
-        const parent = current.findIndex((open) =>
-          inlineSelectionThreads.get(open.id)?.answerMessageId === selection.sourceMessageId,
-        );
-        return [...current.slice(0, parent + 1), { id: selection.id, anchor: selectionMenu.anchor }];
-      });
+      setOpenInlineAnswers((current) =>
+        openInlineAnswer(current, { id: selection.id, anchor: selectionMenu.anchor }),
+      );
     } else {
       setComposerSelection(selection);
       setOpenInlineAnswers([]);
@@ -6565,7 +6593,7 @@ export default function WorkspaceClient({
   const replyToMessage = useCallback((sourceMessageId: string, content: string) => {
     const selection = wholeMessageReply(sourceMessageId, content);
     if (!selection) return;
-    setComposerSelection(selection);
+    setComposerSelection(current => appendMessageReply(current, selection));
     setSelectionMenu(null);
     setOpenInlineAnswers([]);
     window.getSelection()?.removeAllRanges();
@@ -6592,18 +6620,20 @@ export default function WorkspaceClient({
     if (!existing) setSavedInlineSelections((current) => [...current, selection]);
     setSelectionMenu(null);
     setOpenInlineAnswers((current) => {
-      const openIndex = current.findIndex((open) => open.id === selection.id);
-      if (openIndex >= 0 && !again) return current.slice(0, openIndex);
-      const parent = current.findIndex((open) =>
-        inlineSelectionThreads.get(open.id)?.answerMessageId === selection.sourceMessageId,
-      );
-      return [...current.slice(0, parent + 1), { id: selection.id, anchor,
-        newQuestion: again && existing?.question !== undefined ? Date.now() : undefined }];
+      if (!again && current.some((open) => open.id === selection.id)) {
+        return closeInlineAnswer(current, selection.id, inlineAnswerTree);
+      }
+      return openInlineAnswer(current, { id: selection.id, anchor,
+        newQuestion: again && existing?.question !== undefined ? Date.now() : undefined });
     });
     window.getSelection()?.removeAllRanges();
   }
 
-  function cancelSelectionQuestion() {
+  function cancelSelectionQuestion(replyId?: string) {
+    if (replyId) {
+      setComposerSelection(current => removeMessageReply(current, replyId));
+      return;
+    }
     const selection = composerSelection;
     setComposerSelection(null);
     if (
@@ -6633,14 +6663,6 @@ export default function WorkspaceClient({
         (candidate) => candidate.id === annotationId,
       );
       if (highlight) {
-        setOpenInlineAnswers((current) => {
-          const parentIndex = current.findIndex(
-            (openAnswer) =>
-              inlineSelectionThreads.get(openAnswer.id)?.answerMessageId ===
-              highlight.sourceMessageId,
-          );
-          return parentIndex >= 0 ? current.slice(0, parentIndex + 1) : [];
-        });
         setSelectionMenu({ ...highlight, anchor });
         window.getSelection()?.removeAllRanges();
         return;
@@ -6649,34 +6671,17 @@ export default function WorkspaceClient({
       if (!thread) return;
       setSelectionMenu(null);
       window.getSelection()?.removeAllRanges();
-      setOpenInlineAnswers((current) => {
-        const openIndex = current.findIndex(
-          (openAnswer) => openAnswer.id === annotationId,
-        );
-        if (openIndex >= 0) return current.slice(0, openIndex);
-        const parentIndex = current.findIndex(
-          (openAnswer) =>
-            inlineSelectionThreads.get(openAnswer.id)?.answerMessageId ===
-            thread.selection.sourceMessageId,
-        );
-        return parentIndex >= 0
-          ? [
-              ...current.slice(0, parentIndex + 1),
-              { id: annotationId, anchor },
-            ]
-          : [{ id: annotationId, anchor }];
-      });
+      setOpenInlineAnswers((current) =>
+        current.some((openAnswer) => openAnswer.id === annotationId)
+          ? closeInlineAnswer(current, annotationId, inlineAnswerTree)
+          : openInlineAnswer(current, { id: annotationId, anchor }),
+      );
     },
-    [chatSelections, messages, activeChatId, inlineSelectionThreads, savedChatHighlights],
+    [chatSelections, messages, activeChatId, inlineSelectionThreads, inlineAnswerTree, savedChatHighlights],
   );
 
   function deleteInlineSelection(annotationId: string) {
-    setOpenInlineAnswers((current) => {
-      const openIndex = current.findIndex(
-        (openAnswer) => openAnswer.id === annotationId,
-      );
-      return openIndex >= 0 ? current.slice(0, openIndex) : current;
-    });
+    setOpenInlineAnswers((current) => closeInlineAnswer(current, annotationId, inlineAnswerTree));
     setSelectionMenu(null);
     setComposerSelection((current) =>
       current?.id === annotationId ? null : current,
@@ -7280,7 +7285,7 @@ export default function WorkspaceClient({
     }
   }
   const steerOnSend = useSteerOnSend();
-  const { queueFollowUp, headerContent: queuedFollowUpsHeader, pendingSteers } =
+  const { queueFollowUp, steerNext, headerContent: queuedFollowUpsHeader, pendingSteers } =
     useQueuedFollowUps({
       conversationKey: activeChatId === null ? null : String(activeChatId),
       runInFlight: isStreaming || externalRunHoldsQueue || stoppingGardenChat || activeTranscriptPending,
@@ -7431,10 +7436,10 @@ export default function WorkspaceClient({
   // the active transcripts while visible; this keeps background work alive
   // across page/chat switches without repeatedly loading every chat in a large
   // garden.
-  const activeServerChatIds = chatSessions
+  const activeServerChatIds = useMemo(() => chatSessions
     .filter((session) => session.active === true || streamingChatIds.has(session.id) || session.messages.some(message =>
       hasRunningExternalAgent(message) || (message.textSelection?.mode === "inline" && message.pending)))
-    .map((session) => session.id);
+    .map((session) => session.id), [chatSessions, streamingChatIds]);
   const activeServerChatKey = activeServerChatIds.join(",");
   const [reading, setReading] = useState<ReadingWindow | null>(null);
   const windowRead = useRef<AbortController | null>(null);
@@ -7481,7 +7486,7 @@ export default function WorkspaceClient({
           viewPublicChats || !this.canDiscard?.()) return null;
       // Only durable metadata crosses the renderer boundary. Do not retain
       // chat text, selection, or the user's input in the restore record.
-      const stamp = [activeChat.updated_at, activeChat.latestAssistantVersion ?? "", starredJumpRows.length].join(":").replaceAll(" ", "T");
+      const stamp = [activeChat.updated_at, activeChat.latestAssistantVersion ?? "", transcriptRows.length].join(":").replaceAll(" ", "T");
       const bounds = scroller.getBoundingClientRect();
       const row = Array.from(scroller.querySelectorAll<HTMLElement>("[data-chat-virtual-list] > [data-index]"))
         .find(node => node.getBoundingClientRect().bottom > bounds.top);
@@ -7489,9 +7494,9 @@ export default function WorkspaceClient({
       const atEnd = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2;
       let anchor = atEnd ? "end" : row.dataset.index;
       if (chatWindowEnabled && clusterVisibility === "private" &&
-          starredJumpRows.length >= MIN_WINDOW_CHAT_ROWS && messages.length === starredJumpRows.length &&
+          transcriptRows.length >= MIN_WINDOW_CHAT_ROWS && messages.length === transcriptRows.length &&
           !Object.keys(activeChat.branchGroups ?? {}).length) {
-        const id = starredJumpRows[atEnd ? starredJumpRows.length - 1 : Number(anchor)]?.message.id;
+        const id = transcriptRows[atEnd ? transcriptRows.length - 1 : Number(anchor)]?.message.id;
         if (id && /^msg_[1-9]\d*$/.test(id)) anchor += "." + id;
       }
       return {
@@ -7534,13 +7539,13 @@ export default function WorkspaceClient({
       const scroller = transcriptScrollRef.current;
       if (!scroller || record.panel !== "chat" || !record.anchor || record.offset == null) return false;
       const saved = record.anchor.includes(".") ? windowAnchor(record.anchor) : null;
-      if (saved && starredJumpRows[saved.position === "end" ? starredJumpRows.length - 1 : saved.position]?.message.id !== saved.id) return false;
+      if (saved && transcriptRows[saved.position === "end" ? transcriptRows.length - 1 : saved.position]?.message.id !== saved.id) return false;
       const anchor = saved ? String(saved.position) : record.anchor;
       if (anchor === "end") transcriptVirtual.scrollToEnd("auto");
       else {
         if (!/^\d+$/.test(anchor)) return false;
         const index = Number(anchor);
-        if (!Number.isInteger(index) || index < 0 || index >= starredJumpRows.length) return false;
+        if (!Number.isInteger(index) || index < 0 || index >= transcriptRows.length) return false;
         if (transcriptVirtual.getRowStart(index) == null) return false;
         scrollToMessage(index);
         // The bridge's estimate omits list padding and saturates near the
@@ -7854,28 +7859,15 @@ export default function WorkspaceClient({
   }
 
   function handleMediaSourceCreated(info: {
-    jobId: string;
     sourceTitle: string;
-    sourceRelPath: string;
-    sourceSlug: string;
     mediaKind: "audio" | "video";
   }) {
-    // The transcript is now a regular source: refresh the tree and graph so it
-    // appears immediately, and surface a Garden Chat system message.
+    // Transcriptions belong to the garden, independent of the active chat.
     setSourceDocsExpanded(true);
     void fetchDocuments();
     setGraphRefreshVersion((value) => value + 1);
     const mediaLabel = info.mediaKind === "audio" ? "Audio" : "Video";
     addToast(`${mediaLabel} transcribed: ${info.sourceTitle}`, "success");
-    if (activeChatId) {
-      updateChatMessages(activeChatId, (previous) => [
-        ...previous,
-        {
-          role: "assistant",
-          content: `${mediaLabel} transcription completed. New source available: **${info.sourceTitle}** (\`${info.sourceRelPath}\`). You can now ask questions about it in this chat.`,
-        },
-      ]);
-    }
   }
 
   function openUploadModal() {
@@ -7886,7 +7878,7 @@ export default function WorkspaceClient({
     setUploadFiles([]);
     setUploadLabel("");
     setIsHandwriting(false);
-    setParseWithVlm(false);
+    setParseWithVlm(true);
     setGenerateMap(true);
     setIsDragging(false);
     setShowUpload(true);
@@ -8052,11 +8044,10 @@ export default function WorkspaceClient({
   async function attachChatFiles(files: File[]) {
     if (files.length === 0) return;
 
-    const preparation = beginAttachmentPreparation();
+    const preparation = beginAttachmentPreparation(files);
     let errors: string[] = [];
     try {
       const extracted = await extractChatAttachments(files, {
-        onStatus: status => { if (preparation.isCurrent()) setAttachmentDistillStatus(status); },
         isHandwriting: (file) =>
           isHandwriting && CHAT_HANDWRITING_FILE_RE.test(file.name),
       });
@@ -8071,7 +8062,6 @@ export default function WorkspaceClient({
       errors = [cause instanceof Error ? cause.message : "Could not attach the files."];
       if (preparation.isCurrent()) addToast(errors[0]);
     } finally {
-      if (preparation.isCurrent()) setAttachmentDistillStatus(null);
       preparation.finish(errors);
     }
   }
@@ -8091,7 +8081,7 @@ export default function WorkspaceClient({
     if (imageFiles.length === 0) return;
 
     e.preventDefault();
-    const preparation = beginAttachmentPreparation();
+    const preparation = beginAttachmentPreparation(imageFiles);
     let errors: string[] = [];
     try {
       const pastedImages = await Promise.all(
@@ -9341,9 +9331,12 @@ export default function WorkspaceClient({
   async function replaceAssistantContent(messageIndex: number, content: string, verification?: VerificationSummary): Promise<boolean> {
     if (turnBusy || !activeChat || activeChat.isOwn === false) return false;
     if (messages[messageIndex]?.role !== "assistant") return false;
-    // Evidence describes the old wording.
+    // Evidence describes the old wording. An edited reply that was drawn from
+    // several turns is saved whole on its last turn.
+    const replaced = new Set(replyPartsReplacedByEdit(messages, messageIndex));
     const nextMessages = messages.map((message, index) =>
-      index === messageIndex ? { ...message, content, verification } : message);
+      index === messageIndex ? { ...message, content, verification }
+        : replaced.has(index) ? { ...message, content: "" } : message);
     updateChatMessages(activeChat.id, nextMessages);
     return temporaryChat || await persistChatSession(activeChat.id, nextMessages);
   }
@@ -14442,7 +14435,11 @@ async function launchCareerOps(task: string) {
     // history. Anything else that reaches a launcher appends as usual.
     if (historyOverride === undefined) retryBranchRef.current = null;
     let text = (textOverride ?? input).trim();
-    const planChat = !internalAgentContinuation && !textSelection && routesToPlanChat(text, historyOverride ?? messages);
+    // Both planning and decision questions stay in chat, even if the input
+    // describes an action that would otherwise launch a specialist.
+    const decisionTurn = (turnOptions?.voice?.model ?? model) === DECISIONS_MODEL;
+    const planChat = decisionTurn ||
+      (!internalAgentContinuation && !textSelection && routesToPlanChat(text, historyOverride ?? messages));
     let workflowPlanning = false;
     try {
       if (!planChat) {
@@ -15323,9 +15320,11 @@ if (careerOpsAgent) {
       const checkpoint = await reserveGardenTurnCheckpoint(
         sessionId,
         clientMessageId,
-        textSelection
-          ? { ...userMsg, selectedText: textSelection.quote }
-          : userMsg,
+        {
+          ...userMsg,
+          ...(decisionTurn ? { decisionTurn: true } : {}),
+          ...(textSelection ? { selectedText: textSelection.quote } : {}),
+        },
         agentSignal,
       );
       userMsg.id = checkpoint.userMessageId;
@@ -15403,7 +15402,7 @@ if (careerOpsAgent) {
       );
     }
 
-    if (isGardenSaveCommand(text)) {
+    if (!decisionTurn && isGardenSaveCommand(text)) {
       try {
         const sourceMessages = history.filter((message) =>
           message.content.trim(),
@@ -15457,7 +15456,7 @@ if (careerOpsAgent) {
       return;
     }
 
-    if (isMarkdownTagCommand(text, history)) {
+    if (!decisionTurn && isMarkdownTagCommand(text, history)) {
       try {
         const result = await tagMarkdownsFromRequest(
           text,
@@ -15754,9 +15753,7 @@ if (careerOpsAgent) {
       viewerDetached = recoveredFromServer || isRecoverableAgentStreamDisconnect(error);
       if (!viewerDetached) {
         agentFailed = !aborted;
-        assistantMsg.content = aborted
-          ? assistantMsg.content || "(stopped)"
-          : error instanceof Error && error.message.trim()
+        if (!aborted) assistantMsg.content = error instanceof Error && error.message.trim()
             ? error.message
             : "Something went wrong. Please try again.";
         finalMessages = messagesWithAssistant();
@@ -15932,9 +15929,30 @@ if (careerOpsAgent) {
     (error) => error.trim().length > 0,
   );
 
-  const sourceDocuments = documents.filter(
-    (doc) => doc.type === "source-document",
-  );
+  // Group a refreshed document listing once. Typing in the composer or
+  // receiving a reply should not filter every Garden file again.
+  const {
+    sourceDocuments, mediaSourceDocuments, documentSourceDocuments, markdownDocuments,
+    learnAvailableSourceDocuments, learnEligibleSourceGroups,
+  } = useMemo(() => {
+    const sourceDocuments = documents.filter((doc) => doc.type === "source-document");
+    const markdownDocuments = documents.filter((doc) => doc.type !== "source-document");
+    const mediaSourceDocuments = sourceDocuments.filter((doc) => {
+      const kind = learnSourceKind(doc);
+      return kind === "audio" || kind === "video";
+    });
+    const documentSourceDocuments = sourceDocuments.filter((doc) => learnSourceKind(doc) === "document");
+    const learnAvailableSourceDocuments = documents.filter(isLearnSelectableSource);
+    const learnEligibleSourceGroups = LEARN_SOURCE_KINDS.map((kind) => ({
+      kind,
+      label: learnSourceKindLabel(kind),
+      sources: sourceDocuments.filter((doc) => learnSourceKind(doc) === kind),
+    })).filter((group) => group.sources.length > 0);
+    return {
+      sourceDocuments, mediaSourceDocuments, documentSourceDocuments, markdownDocuments,
+      learnAvailableSourceDocuments, learnEligibleSourceGroups,
+    };
+  }, [documents]);
   const gardenSourceAttachments = useMemo(() => documents.flatMap(
     (doc): GardenChatSourceAttachment[] => {
       if (doc.type !== "source-document") return [];
@@ -15960,14 +15978,7 @@ if (careerOpsAgent) {
   const stableEditAssistant = useEvent(replaceAssistantContent);
   const stableSwitchBranch = useEvent(switchBranch);
   const stableExternalAgentTerminal = useEvent(handleExternalAgentTerminal);
-  const mediaSourceDocuments = sourceDocuments.filter((doc) => {
-    const kind = learnSourceKind(doc);
-    return kind === "audio" || kind === "video";
-  });
-  const documentSourceDocuments = sourceDocuments.filter(
-    (doc) => learnSourceKind(doc) === "document",
-  );
-  const gardenMediaSources = mediaSourceDocuments.map((doc) => ({
+  const gardenMediaSources = useMemo(() => mediaSourceDocuments.map((doc) => ({
     slug: doc.slug,
     title: doc.title,
     description: doc.description,
@@ -15977,59 +15988,53 @@ if (careerOpsAgent) {
     href: gardenDocumentHref(clusterSlug, doc),
     wordCount: doc.wordCount,
     flagColor: doc.flagColor,
-  }));
-  const sourceDocSearchTerms = normalizeDocumentSearch(sourceDocSearch)
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  const filteredSourceDocuments =
+  })), [clusterSlug, mediaSourceDocuments]);
+  const sourceDocSearchTerms = useMemo(() =>
+    normalizeDocumentSearch(sourceDocSearch).trim().split(/\s+/).filter(Boolean),
+  [sourceDocSearch]);
+  const filteredSourceDocuments = useMemo(() =>
     sourceDocSearchTerms.length === 0
       ? documentSourceDocuments
       : documentSourceDocuments.filter((doc) => {
           const haystack = documentSearchText(doc);
           return sourceDocSearchTerms.every((term) => haystack.includes(term));
-        });
-  const linkSearchTerms = normalizedSearchText(linkSearch)
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  const filteredSavedLinks =
+        }),
+  [documentSourceDocuments, sourceDocSearchTerms]);
+  const linkSearchTerms = useMemo(() =>
+    normalizedSearchText(linkSearch).trim().split(/\s+/).filter(Boolean),
+  [linkSearch]);
+  const filteredSavedLinks = useMemo(() =>
     linkSearchTerms.length === 0
       ? savedLinks
       : savedLinks.filter((link) => {
           const haystack = normalizedSearchText(`${link.title} ${link.url}`);
           return linkSearchTerms.every((term) => haystack.includes(term));
-        });
-  const markdownDocuments = documents.filter(
-    (doc) => doc.type !== "source-document",
-  );
-  const selectedChatDocuments = sourceDocuments.filter((doc) =>
-    selectedDocumentSlugs.includes(doc.slug),
-  );
-  const learnAvailableSourceDocuments = documents.filter(isLearnSelectableSource);
-  const availableLearnSourceSlugSet = new Set(
-    learnAvailableSourceDocuments.map((doc) => doc.slug),
-  );
-  // The syllabus defines coverage and depth; it is not itself a teaching
-  // document. Keep it out of both the usable count and the checkbox selection.
-  const learnEligibleSourceDocuments = learnAvailableSourceDocuments.filter(
-    (doc) => doc.slug !== learnSyllabusSlug,
-  );
-  const learnEligibleSourceGroups = LEARN_SOURCE_KINDS.map((kind) => ({
-    kind,
-    label: learnSourceKindLabel(kind),
-    sources: sourceDocuments.filter((doc) => learnSourceKind(doc) === kind),
-  })).filter((group) => group.sources.length > 0);
-  const effectiveLearnIncludedSourceSlugs =
-    learnIncludedSourceSlugs === null
-      ? learnEligibleSourceDocuments.filter((doc) => doc.type === "source-document").map((doc) => doc.slug)
-      : learnIncludedSourceSlugs.filter(
-          (sourceSlug) =>
-            availableLearnSourceSlugSet.has(sourceSlug) &&
-            sourceSlug !== learnSyllabusSlug,
-        );
-  const effectiveLearnIncludedSourceSlugSet = new Set(
-    effectiveLearnIncludedSourceSlugs,
+        }),
+  [linkSearchTerms, savedLinks]);
+  const selectedChatDocuments = useMemo(() =>
+    sourceDocuments.filter((doc) => selectedDocumentSlugs.includes(doc.slug)),
+  [sourceDocuments, selectedDocumentSlugs]);
+  // The syllabus defines coverage and depth. Exclude it from both the
+  // count and the checkbox selection while keeping it in the picker.
+  const { learnEligibleSourceDocuments, learnSyllabusDocument } = useMemo(() => {
+    const learnEligibleSourceDocuments = learnAvailableSourceDocuments.filter(
+      (doc) => doc.slug !== learnSyllabusSlug,
+    );
+    const learnSyllabusDocument = learnAvailableSourceDocuments.find(
+      (doc) => doc.slug === learnSyllabusSlug,
+    ) ?? null;
+    return { learnEligibleSourceDocuments, learnSyllabusDocument };
+  }, [learnAvailableSourceDocuments, learnSyllabusSlug]);
+  const effectiveLearnIncludedSourceSlugs = useMemo(() => {
+    if (learnIncludedSourceSlugs === null) {
+      return learnEligibleSourceDocuments.filter((doc) => doc.type === "source-document").map((doc) => doc.slug);
+    }
+    const available = new Set(learnEligibleSourceDocuments.map((doc) => doc.slug));
+    return learnIncludedSourceSlugs.filter((slug) => available.has(slug));
+  }, [learnEligibleSourceDocuments, learnIncludedSourceSlugs]);
+  const effectiveLearnIncludedSourceSlugSet = useMemo(
+    () => new Set(effectiveLearnIncludedSourceSlugs),
+    [effectiveLearnIncludedSourceSlugs],
   );
   const persistedLearnTeachingSourceSlugSet = new Set(
     (learnState?.selectedSourceIds ?? []).filter(
@@ -16048,9 +16053,6 @@ if (careerOpsAgent) {
   const shouldAddNewLearnMaterial =
     hasExistingLearnContent &&
     (learnState?.sourceSetChanged === true || hasLocallyAddedLearnMaterial);
-
-  const learnSyllabusDocument =
-    learnAvailableSourceDocuments.find((doc) => doc.slug === learnSyllabusSlug) ?? null;
   // Only meaningful for the syllabus the last run actually read; a freshly
   // picked one has no coverage until Learn runs again.
   const learnSyllabusCoverage =
@@ -17899,10 +17901,7 @@ if (careerOpsAgent) {
                     {sourceDescription}
                   </p>
                 )}
-                <p
-                  className="text-[10px] text-gray-600 mt-0.5"
-                  title={documentUploadTimeTitle(doc.date)}
-                >
+                <p className="text-[10px] text-gray-600 mt-0.5">
                   {isPdf
                     ? "PDF source"
                     : isSource && isPptxSource(doc.sourceType, doc.sourceFile)
@@ -17910,7 +17909,13 @@ if (careerOpsAgent) {
                     : isSource
                       ? "full source content"
                       : markdownTypeLabel(doc)}{" "}
-                  &middot; {formatDocumentUploadTime(doc.date)}
+                  &middot;{" "}
+                  <span className="whitespace-nowrap">
+                    <span title={documentUploadTimeTitle(doc.date)}>{formatDocumentUploadTime(doc.date)}</span>
+                    {isSource && doc.extractionWarning && (
+                      <DocumentUploadWarning message={doc.extractionWarning} />
+                    )}
+                  </span>
                 </p>
               </div>
               <button
@@ -18121,10 +18126,8 @@ if (careerOpsAgent) {
     }
   };
 
-  const buildMarkdownTree = (
-    items: DocInfo[],
-    folderPaths: string[],
-  ): FolderTreeNode => {
+  const markdownTree = useMemo(() => {
+    if (!docsExpanded) return null;
     const root: FolderTreeNode = {
       path: "",
       name: "",
@@ -18150,8 +18153,8 @@ if (careerOpsAgent) {
       return node;
     };
 
-    for (const folderPath of folderPaths) ensureFolder(folderPath);
-    for (const doc of items) ensureFolder(doc.folder || "").files.push(doc);
+    for (const folderPath of folders) ensureFolder(folderPath);
+    for (const doc of markdownDocuments) ensureFolder(doc.folder || "").files.push(doc);
 
     const sortNode = (node: FolderTreeNode) => {
       node.childFolders.sort((a, b) => a.name.localeCompare(b.name));
@@ -18159,7 +18162,7 @@ if (careerOpsAgent) {
     };
     sortNode(root);
     return root;
-  };
+  }, [docsExpanded, folders, markdownDocuments]);
 
   const countFiles = (node: FolderTreeNode): number =>
     node.files.length +
@@ -18431,7 +18434,8 @@ if (careerOpsAgent) {
   };
 
   const renderMarkdownTreeRoot = () => {
-    const tree = buildMarkdownTree(markdownDocuments, folders);
+    const tree = markdownTree;
+    if (!tree) return null;
     const isRootDrop = dragOverFolder === "";
     return (
       <div
@@ -19243,19 +19247,19 @@ if (careerOpsAgent) {
       <header className="bb-neu-toolbar breadboard-flower-navbar neu-surface-subtle relative flex items-center justify-between px-6 py-3.5 border-b border-gray-800 shrink-0">
         <NavbarFlowerWind showFlowers={showNavbarFlowers} />
         <NavbarPath items={[GARDENS, { label: clusterName, href: `/gardens/${encodeURIComponent(clusterSlug)}` }]} backFallback={
-          <LinkContextMenu href="/new-tab" label="Home">
+          <LinkContextMenu href="/terminal" label="Home">
           <Link
-            href="/new-tab"
+            href="/terminal"
             prefetch={false}
             aria-label="Back to home"
             title="Back to home"
             onNavigate={(event) => {
               event.preventDefault();
-              window.location.assign("/new-tab");
+              window.location.assign("/terminal");
             }}
-            className="text-gray-500 hover:text-white transition-colors text-sm flex items-center gap-1.5"
+            className="browser-toolbar-button"
           >
-            <ArrowLeft aria-hidden="true" />
+            <ChevronLeft aria-hidden="true" />
           </Link>
           </LinkContextMenu>
         } />
@@ -19850,6 +19854,7 @@ if (careerOpsAgent) {
                 onRequestRevision={prompt => queueFollowUp(prompt, [])}
               >
               <ChatTranscript
+                uploadTurn={attachmentPreparation.turn}
                 pendingSteers={pendingSteers}
                 sharedAuthor={clusterVisibility === "organization" ? sharedAuthor : null}
                 modelChangesFor={modelChangesFor}
@@ -20009,14 +20014,7 @@ if (careerOpsAgent) {
                 onSelection={receiveTextSelection}
                 onOpenAnnotation={openAnnotation}
                 onClose={() =>
-                  setOpenInlineAnswers((current) => {
-                    const openIndex = current.findIndex(
-                      (candidate) => candidate.id === openAnswer.id,
-                    );
-                    return openIndex >= 0
-                      ? current.slice(0, openIndex)
-                      : current;
-                  })
+                  setOpenInlineAnswers((current) => closeInlineAnswer(current, openAnswer.id, inlineAnswerTree))
                 }
                 onDelete={() => deleteInlineSelection(thread.selection.id)}
                 onStop={
@@ -20062,6 +20060,13 @@ if (careerOpsAgent) {
               className="hidden"
             />
 
+            <LiveCodeChanges
+              active={activeChat?.isOwn !== false && (canStopGardenChat || steerableTurnActive)}
+              chatSessionId={activeChatId}
+              clientMessageId={(messages.findLast(message => message.role === "assistant" &&
+                (message.pending || hasRunningExternalAgent(message))) ?? messages.findLast(message =>
+                message.role === "assistant" && message.textSelection?.mode !== "inline"))?.clientMessageId}
+            />
             <AssistantComposer
               personalizedSuggestions={!temporaryChat}
               capabilitySessionId={activeChat?.conversationId ?? null}
@@ -20118,8 +20123,7 @@ if (careerOpsAgent) {
               intelligenceModes={intelligenceModes}
               onAddDocuments={() => chatFileInputRef.current?.click()}
               onPasteFiles={attachChatFiles}
-              isAddingDocuments={extractingAttachments}
-              attachmentUploadError={attachmentUploadError}
+              attachmentPreparation={attachmentPreparation}
               attachments={chatAttachments}
               // A checked source sits in the composer as the same card an
               // uploaded file gets. It stays through every message until its
@@ -20164,6 +20168,7 @@ if (careerOpsAgent) {
                       ? "connecting"
                       : "running"
               }
+              onSteerNext={steerNext}
               onQueueSteer={(text, attachments) => {
                 queueFollowUp(text, attachments, composerSelection ?? undefined, { steer: steerOnSend });
                 setComposerSelection(null);
@@ -20175,8 +20180,6 @@ if (careerOpsAgent) {
               }
               permissionPending={Boolean(agentActivity.pendingPermission)}
               clarificationPending={Boolean(agentActivity.pendingClarification)}
-              // Distilling a book blocks the composer for minutes, so what it
-              // is doing takes the status line while it runs.
               statusMessage={attachmentDistillStatus ?? externalAgentStatus}
               agentBrowserAgent={agentBrowserAgent}
               onSelectAgentBrowser={() => void selectAgentBrowser()}

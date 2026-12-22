@@ -7,6 +7,10 @@
 export const INITIATIVE_MODES = ["off", "practice", "on"] as const;
 export type InitiativeMode = (typeof INITIATIVE_MODES)[number];
 
+// Existing source permissions cover previews. Reading documents and personal
+// work queues is independently opt-in, including for previously saved profiles.
+export const EXTRA_SOURCES = ["mailFiles", "outlookWeb", "drive", "github", "teamMessages", "connectedTasks", "outlookCalendar"] as const;
+export type ExtraSource = (typeof EXTRA_SOURCES)[number];
 export const INITIATIVE_SOURCES = [
   "chats",
   "memory",
@@ -16,8 +20,35 @@ export const INITIATIVE_SOURCES = [
   "mail",
   "recall",
   "web",
+  "appIdeas",
+  ...EXTRA_SOURCES,
 ] as const;
 export type InitiativeSource = (typeof INITIATIVE_SOURCES)[number];
+type SourceChoice = Partial<Record<InitiativeSource, boolean>>;
+
+export function sourceEnabled(sources: SourceChoice, key: InitiativeSource): boolean {
+  if (key === "appIdeas") return sources.projects !== false && sources.appIdeas !== false;
+  if (key === "mailFiles") return sources.mail !== false && sources.mailFiles === true;
+  if (key === "outlookWeb") return sources.mail !== false && sources.web !== false && sources.outlookWeb === true;
+  if (key === "teamMessages") return sources.chats !== false && sources.teamMessages === true;
+  if (key === "connectedTasks") return sources.tasks !== false && sources.connectedTasks === true;
+  if (key === "outlookCalendar") return sources.calendar !== false && sources.outlookCalendar === true;
+  if (key === "drive" || key === "github") return sources.projects !== false && sources[key] === true;
+  return sources[key] !== false;
+}
+
+export function sourcesRestricted(before: SourceChoice, after: SourceChoice) {
+  return INITIATIVE_SOURCES.some(key => sourceEnabled(before, key) && !sourceEnabled(after, key));
+}
+
+export function sourceDefault(key: InitiativeSource) {
+  return !(EXTRA_SOURCES as readonly string[]).includes(key);
+}
+
+export function sourcePreferences(raw: unknown): SourceChoice {
+  const values = raw && typeof raw === "object" ? raw as Record<string,unknown> : {};
+  return Object.fromEntries(INITIATIVE_SOURCES.filter(key => values[key] === !sourceDefault(key)).map(key=>[key,values[key]]));
+}
 
 export interface InitiativeSettings {
   mode: InitiativeMode;
@@ -25,11 +56,13 @@ export interface InitiativeSettings {
   quietStart: string;
   quietEnd: string;
   minGapMinutes: number;
-  /** Sources the owner switched off. Anything absent is allowed. */
+  /** Only choices that differ from the default for this source are stored. */
   sources: Partial<Record<InitiativeSource, boolean>>;
   pausedUntil: number | null;
-  /** Open the day with what it holds, once quiet hours end. */
+  /** Open the day with what it holds. */
   morningBrief: boolean;
+  /** Only a confirmed start today can bring the brief into quiet hours. */
+  briefOnActivity: boolean;
   callFirst: boolean;
 }
 
@@ -42,10 +75,13 @@ export const DEFAULT_INITIATIVE_SETTINGS: InitiativeSettings = {
   sources: {},
   pausedUntil: null,
   morningBrief: true,
+  briefOnActivity: false,
   callFirst: false,
 };
 
-/** A brief is a morning thing: it is not sent later than this after quiet hours end. */
+/** Do not mistake a late-night session or the first afternoon launch for a morning. */
+export const MORNING_START_HOUR = 3;
+export const MORNING_END_HOUR = 12;
 export const BRIEF_WINDOW_MS = 4 * 60 * 60_000;
 
 export function localDay(now: Date): string {
@@ -65,43 +101,44 @@ export function inBriefWindow(now: Date, quietEnd: string): boolean {
   return since * 60_000 < BRIEF_WINDOW_MS;
 }
 
-/** With no sign of them by their usual start plus this, it goes to their phone. */
-export const BRIEF_NO_SHOW_GRACE_MS = 90 * 60_000;
+export function morningHours(now: Date): boolean {
+  return now.getHours() >= MORNING_START_HOUR && now.getHours() < MORNING_END_HOUR;
+}
 
-/**
- * Whether the morning brief is due now, by the owner's own rhythm.
- *
- * It belongs to the moment their day starts, and that is learned, not set:
- * the first time they open Breadboard today. On a day they have not shown up
- * by their usual start (plus some grace) it goes to their phone anyway. It is
- * never sent inside quiet hours, and never once the morning has passed. With
- * nothing learned yet it falls back to the hours after quiet time ends.
- */
+/** Never infer permission to wake someone from their historical average. */
+function confirmedMorning(now: Date, seen: number | null | undefined): seen is number {
+  if (seen == null || !Number.isFinite(seen) || seen > now.getTime()) return false;
+  const start = new Date(seen);
+  return morningHours(now) && morningHours(start) && localDay(start) === localDay(now);
+}
+
+/** With "when I start" selected, wait even on mornings they sleep in.
+ * The ordinary schedule still estimates a start if no activity is visible. */
 export function briefDue(input: {
   now: Date;
   quietStart: string;
   quietEnd: string;
+  briefOnActivity?: boolean;
   typicalStartMinutes: number | null;
   firstSeenTodayAt: number | null;
 }): boolean {
-  const { now } = input;
+  const { now, firstSeenTodayAt: seen } = input;
+  if (!morningHours(now)) return false;
+  const confirmed = confirmedMorning(now, seen);
+  if (input.briefOnActivity) return confirmed && now.getTime() - seen < BRIEF_WINDOW_MS;
   if (inQuietHours(now, input.quietStart, input.quietEnd)) return false;
-  const at = now.getTime();
-  if (input.firstSeenTodayAt !== null && input.firstSeenTodayAt <= at) {
-    // From when they showed up, or when quiet hours ended if they were early.
-    const quietEnd = minutesOfDay(input.quietEnd);
-    const endToday = new Date(now);
-    if (quietEnd !== null) endToday.setHours(Math.floor(quietEnd / 60), quietEnd % 60, 0, 0);
-    const from = Math.max(input.firstSeenTodayAt, quietEnd === null ? 0 : endToday.getTime());
-    return at >= from && at - from < BRIEF_WINDOW_MS;
+  const start = minutesOfDay(input.quietStart);
+  const end = minutesOfDay(input.quietEnd);
+  const overnight = start !== null && end !== null && start > end;
+  const from = new Date(now);
+  const expected = input.typicalStartMinutes ?? (overnight ? end : 8 * 60);
+  from.setHours(Math.floor(expected / 60), expected % 60, 0, 0);
+  if (confirmed) from.setTime(seen);
+  if (overnight && from.getHours() * 60 + from.getMinutes() < end) {
+    from.setHours(Math.floor(end / 60), end % 60, 0, 0);
   }
-  if (input.typicalStartMinutes !== null) {
-    const usual = new Date(now);
-    usual.setHours(Math.floor(input.typicalStartMinutes / 60), input.typicalStartMinutes % 60, 0, 0);
-    const from = usual.getTime() + BRIEF_NO_SHOW_GRACE_MS;
-    return at >= from && at - from < BRIEF_WINDOW_MS;
-  }
-  return inBriefWindow(now, input.quietEnd);
+  const elapsed = now.getTime() - from.getTime();
+  return elapsed >= 0 && elapsed < BRIEF_WINDOW_MS;
 }
 
 /** Above this share of a usage window, background work stops for now. */
@@ -155,6 +192,14 @@ export function typedByOwnerSql(alias = "m"): string {
     .join(" AND ");
 }
 
+/** Multiple people may be allowed to talk to a linked bot. Only messages
+ * in the private owner thread establish the owner's own activity. */
+export function ownerChatSql(message = "m", chat = "c"): string {
+  return `${typedByOwnerSql(message)} AND (
+    ${chat}.origin_label IS 'Primary' OR (COALESCE(${message}.client_message_id, '') NOT LIKE 'telegram-%'
+      AND COALESCE(${message}.client_message_id, '') NOT LIKE 'whatsapp-%'))`;
+}
+
 export type SkipReason =
   | "off"
   | "paused"
@@ -187,6 +232,8 @@ export function startOfLocalDay(now: Date): number {
 }
 
 export interface SendGateInput {
+  /** Supplied only by the morning brief, never by suggestions or notices. */
+  briefStart?: number | null;
   now: Date;
   settings: InitiativeSettings;
   lastSentAt: number | null;
@@ -207,7 +254,8 @@ export function sendGate(input: SendGateInput): { ok: true } | { ok: false; reas
     return { ok: false, reason: "paused" };
   }
   if (!input.telegramReady) return { ok: false, reason: "no_telegram" };
-  if (inQuietHours(now, settings.quietStart, settings.quietEnd)) {
+  if (inQuietHours(now, settings.quietStart, settings.quietEnd) &&
+      !(settings.morningBrief && settings.briefOnActivity && confirmedMorning(now, input.briefStart))) {
     return { ok: false, reason: "quiet_hours" };
   }
   if (
@@ -283,6 +331,7 @@ export function normalizeUrl(value: string): string {
 
 export interface FindingCandidate {
   discovery?: boolean;
+  unsolicited?: boolean;
   unverified?: string;
   subjectKey: string;
   category: string;
@@ -340,7 +389,10 @@ export function findingGate(
 ): { ok: true } | { ok: false; reason: FindingRejection } {
   const urls = finding.sourceUrls.map(normalizeUrl).filter(Boolean);
   if (finding.discovery && (!urls.length || (finding.scores.sourced === 1 && !finding.unverified?.trim()))) return { ok: false, reason: "no_source" };
-  if (finding.discovery && (finding.scores.specific < 2 || finding.scores.actionable === 0)) return { ok: false, reason: "weak" };
+  if ((finding.discovery || finding.unsolicited) &&
+      (finding.scores.specific < 2 || finding.scores.actionable < 2 || finding.scores.timely === 0)) {
+    return { ok: false, reason: "weak" };
+  }
   if ((urls.length === 0 && !finding.ownData) || finding.scores.sourced === 0) {
     return { ok: false, reason: "no_source" };
   }

@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useDesktopTabs } from "@/app/components/use-desktop-tabs";
+import { useDesktopTabsReady } from "@/app/components/use-desktop-tabs";
 import { useStartupLoading } from "@/app/components/startup-readiness";
 import {
   loadSavedBrowserItems,
+  restoreBrowserItems,
   saveBrowserItems,
   type SavedItemsControl,
   type SavedItemsOptions,
@@ -16,8 +17,9 @@ export function useBrowserSavedItems<T>(
   resolveControl: (owner: string) => SavedItemsControl<T> | null,
   normalize: (value: unknown) => T[],
   blocksStartup = true,
+  privateBrowsing = false,
 ) {
-  const desktopReady = useDesktopTabs() !== null;
+  const desktopReady = useDesktopTabsReady();
   const [reload, setReload] = useState(0);
   const [state, setState] = useState<{
     owner: string | null;
@@ -48,7 +50,7 @@ export function useBrowserSavedItems<T>(
   useEffect(() => {
     let active = true;
     const invalidatePendingWork = () => ++generationRef.current;
-    async function restore() {
+    async function restore(event?: Event) {
       const generation = invalidatePendingWork();
       readyRef.current = false;
       // Keep state changes asynchronous, including the initial cache read.
@@ -56,7 +58,7 @@ export function useBrowserSavedItems<T>(
       if (!active) return;
       setState((previous) => ({ ...previous, ready: false, error: null }));
       try {
-        const items = await loadSavedBrowserItems({
+        const config: SavedItemsOptions<T> = {
           key: storageKey,
           storage: {
             getItem: (key) => window.localStorage.getItem(key),
@@ -65,7 +67,10 @@ export function useBrowserSavedItems<T>(
           control: resolveControl(ownerKey),
           desktop: "breadboardDesktop" in window,
           normalize,
-        });
+        };
+        const items = privateBrowsing
+          ? await loadSavedBrowserItems(config)
+          : await restoreBrowserItems(config, event);
         if (!active || generation !== generationRef.current) return;
         readyRef.current = true;
         setState({ owner: ownerKey, items, ready: true, saving: false, error: null });
@@ -80,9 +85,9 @@ export function useBrowserSavedItems<T>(
     }
     void restore();
     const sync = (event: StorageEvent) => {
-      if (!savingRef.current && (event.key === storageKey || event.key === null)) void restore();
+      if (!savingRef.current && (event.key === storageKey || event.key === null)) void restore(event);
     };
-    const focus = () => { if (!savingRef.current) void restore(); };
+    const focus = (event: FocusEvent) => { if (!savingRef.current) void restore(event); };
     window.addEventListener("storage", sync);
     window.addEventListener("focus", focus);
     return () => {
@@ -92,7 +97,7 @@ export function useBrowserSavedItems<T>(
       window.removeEventListener("storage", sync);
       window.removeEventListener("focus", focus);
     };
-  }, [ownerKey, storageKey, resolveControl, normalize, desktopReady, reload]);
+  }, [ownerKey, storageKey, resolveControl, normalize, desktopReady, reload, privateBrowsing]);
 
   async function save(next: T[]): Promise<boolean> {
     if (!readyRef.current || savingRef.current || state.owner !== ownerKey) return false;

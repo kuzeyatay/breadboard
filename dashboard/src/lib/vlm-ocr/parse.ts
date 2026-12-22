@@ -5,7 +5,7 @@
 // the asset writer); this module only knows about images, so it can be unit
 // tested against a fake OCR call.
 
-import { runVlmOcrPage } from "./client.ts";
+import { runVlmOcrPage, type VlmOcrPageResult } from "./client.ts";
 import type { VlmOcrConfig } from "./config.ts";
 import { VlmOcrRequestError, vlmOcrErrorMessage } from "./errors.ts";
 import { embedPageFigures, type FigureSaver } from "./figures.ts";
@@ -41,6 +41,7 @@ export interface VlmOcrDocument {
   truncatedPages: number;
   /** Figures cropped out of the page images and embedded in the markdown. */
   figureCount: number;
+  skippedFigures: number;
 }
 
 /** Page headings sit at `##`, so OCR headings start at `###`. */
@@ -52,7 +53,7 @@ type OcrRunner = (args: {
   dataUrl: string;
   prompt: string;
   signal?: AbortSignal;
-}) => Promise<{ text: string; earlyStopped: boolean }>;
+}) => Promise<VlmOcrPageResult>;
 
 function isAbort(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
@@ -90,11 +91,9 @@ export async function parsePagesWithVlm({
   /** Whole-document page count for progress emitted by a bounded batch. */
   progressTotal?: number;
   runner?: OcrRunner;
-  ensureServer?: (
-    config: VlmOcrConfig,
-    onProgress?: (step: string) => void,
-  ) => Promise<void>;
+  ensureServer?: typeof ensureVlmOcrServer;
 }): Promise<VlmOcrDocument> {
+  signal?.throwIfAborted();
   const selected =
     config.maxPages > 0 ? pages.slice(0, config.maxPages) : [...pages];
   const warnings: string[] = [];
@@ -112,10 +111,11 @@ export async function parsePagesWithVlm({
       failedPages: 0,
       truncatedPages: 0,
       figureCount: 0,
+      skippedFigures: 0,
     };
   }
 
-  await ensureServer(config, onProgress);
+  await ensureServer(config, onProgress, undefined, signal);
 
   const prompt = vlmOcrPrompt(task);
   const results = new Array<VlmOcrParsedPage>(selected.length);
@@ -145,12 +145,13 @@ export async function parsePagesWithVlm({
             });
             break;
           } catch (error) {
+            signal?.throwIfAborted();
             if (isAbort(error) || !isRetryableTransportFailure(error)) throw error;
             if (attempt >= PAGE_TRANSPORT_RETRIES) throw error;
             onProgress?.(
               `Recovering the local OCR model server for ${page.label} (${attempt + 1}/${PAGE_TRANSPORT_RETRIES}).`,
             );
-            await ensureServer(config, onProgress);
+            await ensureServer(config, onProgress, undefined, signal);
           }
         }
         if (!result) {
@@ -159,7 +160,9 @@ export async function parsePagesWithVlm({
         if (result.earlyStopped) {
           truncatedPages += 1;
           failures.push(
-            `${page.label}: output stopped early because the model began repeating itself`,
+            result.tokenLimitReached
+              ? `${page.label}: output stopped early because the model reached its token limit`
+              : `${page.label}: output stopped early because the model began repeating itself`,
           );
         }
         // Figures have to be lifted out before normalization, which deletes
@@ -187,6 +190,7 @@ export async function parsePagesWithVlm({
           failed: false,
         };
       } catch (error) {
+        signal?.throwIfAborted();
         if (isAbort(error)) throw error;
         const reason = vlmOcrErrorMessage(error, "OCR failed");
         failures.push(`${page.label}: ${reason}`);
@@ -250,6 +254,7 @@ export async function parsePagesWithVlm({
     failedPages,
     truncatedPages,
     figureCount,
+    skippedFigures,
   };
 }
 
@@ -278,10 +283,7 @@ export async function parsePageBatchesWithVlm({
   onProgress?: (step: string) => void;
   saveFigure?: FigureSaver;
   runner?: OcrRunner;
-  ensureServer?: (
-    config: VlmOcrConfig,
-    onProgress?: (step: string) => void,
-  ) => Promise<void>;
+  ensureServer?: typeof ensureVlmOcrServer;
 }): Promise<VlmOcrDocument> {
   if (!Number.isSafeInteger(totalPages) || totalPages < 0) {
     throw new TypeError("The VLM batch page total is invalid.");
@@ -292,6 +294,7 @@ export async function parsePageBatchesWithVlm({
   let failedPages = 0;
   let truncatedPages = 0;
   let figureCount = 0;
+  let skippedFigures = 0;
 
   for await (const rawBatch of batches) {
     if (signal?.aborted) {
@@ -321,6 +324,7 @@ export async function parsePageBatchesWithVlm({
     failedPages += result.failedPages;
     truncatedPages += result.truncatedPages;
     figureCount += result.figureCount;
+    skippedFigures += result.skippedFigures;
   }
 
   return {
@@ -330,5 +334,6 @@ export async function parsePageBatchesWithVlm({
     failedPages,
     truncatedPages,
     figureCount,
+    skippedFigures,
   };
 }

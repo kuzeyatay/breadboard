@@ -291,6 +291,9 @@ test("the result comes first and Bread only offers more when it left something o
   assert.match(done.fallback, /I left my reply in "Fix the CI build"\.$/);
   assert.doesNotMatch(done.fallback, /Response ready|Say the word|Want the rest/);
   assert.match(done.event, /Do not paste the whole answer/);
+  const bot = noticeNote(notice({ chatTitle:"Sage", taskPrompt:"Does my plot need units?", response:"Yes." }));
+  assert.equal(bot.facts.task, "Does my plot need units?");
+  assert.match(bot.fallback, /Does my plot need units\?.*Sage.*\n\nYes\./);
 
   const long = noticeNote(notice({ response: `${"A sentence that goes on. ".repeat(40)}` }));
   assert.ok(long.fallback.length < 400);
@@ -308,7 +311,7 @@ test("the result comes first and Bread only offers more when it left something o
   assert.deepEqual(question.mustInclude, ["Fix the CI build", "Deploy to staging or production?"]);
   assert.match(question.fallback, /Deploy to staging or production\?$/);
   const approval = noticeNote(notice({kind: "chat_approval", approval: {description: "Publish the preview."}}));
-  assert.equal(approval.fallback, 'I need your approval before I continue in "Fix the CI build".\n\nPublish the preview.');
+  assert.equal(approval.fallback, 'I need your approval before I continue in "Fix the CI build".\n\nPublish the preview.\n\nOpen Breadboard on your computer to review the request.');
   const proof = noticeNote(notice({ kind: "chat_question", chatTitle: "New chat", taskPrompt: "Check the convergence proof",
     clarification: { question: "Where is the matrix R introduced?", choices: [] } }));
   assert.equal(checkOwnerMessage("Where is the matrix R introduced?", proof), "missing_fact");

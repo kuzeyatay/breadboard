@@ -14,7 +14,7 @@ export function browserChromeStyle(state: DesktopTabsState | null) {
 
 /** Keep browser home and panels alive, with one containing block per split pane. */
 export default function BrowserTabPanes({ state, children }: {
-  state: DesktopTabsState; children: (tab: DesktopTabView) => ReactNode;
+  state: DesktopTabsState; children: (tab: DesktopTabView, visible: boolean) => ReactNode;
 }) {
   const outgoing = state.tabs.find(tab => tab.id === state.presentedId);
   // Follow the native surface: ordinary selections move immediately, while a
@@ -34,7 +34,7 @@ export default function BrowserTabPanes({ state, children }: {
         onPointerDownCapture={() => { if (pane >= 0 && tab.id !== state.activeId) void sendDesktopTabsCommand({ type: "activate", id: tab.id }); }}
         style={pane >= 0 ? { ...chromeStyle, position: "absolute", display: "flex", flexDirection: "column", top: 0, bottom: 0,
           left: pane === 0 ? 0 : "calc(50% + 4px)", width: "calc(50% - 4px)", overflow: "hidden", transform: "translateZ(0)" } : chromeStyle}>
-        {children(tab)}
+        {children(tab, visible)}
       </div>
     </DesktopTabIdentityContext.Provider>;
   })}</>;

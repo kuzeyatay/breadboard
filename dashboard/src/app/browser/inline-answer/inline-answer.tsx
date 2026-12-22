@@ -7,6 +7,7 @@ import { desktopTabsBridge, sendDesktopTabsCommand } from "@/lib/desktop-browser
 import type { BrowserInlineAnswerAction, BrowserInlineAnswerViewState, BrowserInlineNestedThread } from "@/lib/browser-inline-answer";
 import { chatTextSelectionsOverlap, type ChatTextSelectionReference } from "@/lib/chat-text-selection";
 import InlineArtifactCards, { InlineArtifactCardsProvider } from "@/app/components/hermes/inline-artifact-cards";
+import { closeInlineAnswer, openInlineAnswer, type InlineAnswerTree } from "@/lib/open-inline-answers";
 
 const anchor = { left: 16, right: 16, top: 16, bottom: 16, width: 0, height: 0 };
 const ROOT = "root";
@@ -83,12 +84,13 @@ export default function BrowserInlineAnswer() {
   if (!state) return null;
   const content = state.content;
   const answerIdOf = (id: string) => id === ROOT ? content.answerMessageId : nested.get(id)?.answerMessageId;
-  // Opening a card keeps the cards it sits inside and closes the rest.
-  const openAt = (id: string, sourceMessageId: string, at: FloatingAnchorRect) => {
+  const tree: InlineAnswerTree = { sourceOf: id => nested.get(id)?.selection.sourceMessageId, answerOf: answerIdOf };
+  // Opening a card leaves the other cards open, so several questions on one
+  // answer can be read side by side.
+  const openAt = (id: string, at: FloatingAnchorRect) => {
     setMenu(null); window.getSelection()?.removeAllRanges();
-    const parent = open.findIndex(item => answerIdOf(item.id) === sourceMessageId);
     // `at` is in this view's coordinates; places are relative to the root's home.
-    setStack([...open.slice(0, parent + 1), { id, left: at.left - 24 + frameX, top: at.bottom + 10 + frameY }]);
+    setStack(openInlineAnswer(open, { id, left: at.left - 24 + frameX, top: at.bottom + 10 + frameY }));
     setPlaces(({ [id]: _dragged, ...rest }) => rest);
   };
   const passageOf = (from: ChatTextSelectionCandidate, mode: "chat" | "inline"): ChatTextSelectionReference => ({
@@ -98,15 +100,14 @@ export default function BrowserInlineAnswer() {
   const marksOn = (sourceMessageId: string) => (content.annotations?.[sourceMessageId] ?? []) as Passage[];
   const receiveSelection = (candidate: ChatTextSelectionCandidate) => {
     const answer = marksOn(candidate.sourceMessageId).find(item => item.kind === "answer" && chatTextSelectionsOverlap(item, candidate));
-    if (answer && nested.has(answer.id)) openAt(answer.id, candidate.sourceMessageId, candidate.anchor);
+    if (answer && nested.has(answer.id)) openAt(answer.id, candidate.anchor);
     else setMenu(candidate);
   };
   const openAnnotation = (id: string, at: FloatingAnchorRect) => {
     const thread = nested.get(id);
     if (thread) {
-      const index = open.findIndex(item => item.id === id);
-      if (index >= 0) setStack(open.slice(0, index));
-      else openAt(id, thread.selection.sourceMessageId, at);
+      if (open.some(item => item.id === id)) setStack(closeInlineAnswer(open, id, tree));
+      else openAt(id, at);
       return;
     }
     for (const [sourceMessageId, marks] of Object.entries(content.annotations ?? {})) {
@@ -126,9 +127,9 @@ export default function BrowserInlineAnswer() {
     : undefined;
   const cards = [{ id: ROOT, thread: undefined as BrowserInlineNestedThread | undefined }, ...open.map(item => ({ id: item.id, thread: nested.get(item.id)! }))];
   return <InlineArtifactCardsProvider conversationId={content.conversationId ?? null}>
-    {cards.map(({ id, thread }, index) => {
+    {cards.map(({ id, thread }) => {
       const shown = thread ?? content;
-      const closeFromHere = () => { if (!thread) void act("close"); else setStack(open.slice(0, index - 1)); };
+      const closeFromHere = () => { if (!thread) void act("close"); else setStack(closeInlineAnswer(open, id, tree)); };
       return <InlineSelectionAnswerPopover key={thread?.selection.id ?? state.requestId}
         question={shown.question} questionAttachments={shown.questionAttachments} answer={shown.answer} reasoning={shown.reasoning}
         progressNotes={shown.progressNotes} pending={shown.pending} usage={shown.usage} responseDurationMs={shown.responseDurationMs}
@@ -145,10 +146,9 @@ export default function BrowserInlineAnswer() {
         onReply={content.canAsk ? (selection, at, again) => {
           // One reply card per answer: Reply opens it, or closes it when open.
           const existing = replyTo(selection.sourceMessageId)?.selection;
-          const openIndex = open.findIndex(item => item.id === existing?.id);
-          if (openIndex >= 0) { if (!again) setStack(open.slice(0, openIndex)); return; }
+          if (existing && open.some(item => item.id === existing.id)) { if (!again) setStack(closeInlineAnswer(open, existing.id, tree)); return; }
           if (!existing) setDrafts(current => [...current, selection]);
-          openAt((existing ?? selection).id, selection.sourceMessageId, at);
+          openAt((existing ?? selection).id, at);
         } : undefined}
         replyCount={replyTo(shown.answerMessageId)?.question === undefined ? 0 : 1}
         artifacts={<>{shown.artifactMessageId && content.conversationId && <InlineArtifactCards conversationId={content.conversationId} ownerMessageId={shown.artifactMessageId} />}
@@ -156,7 +156,7 @@ export default function BrowserInlineAnswer() {
         onClose={closeFromHere}
         onDelete={() => {
           if (!thread) { void act("delete"); return; }
-          setStack(open.slice(0, index - 1)); setDrafts(current => current.filter(item => item.id !== thread.selection.id));
+          setStack(closeInlineAnswer(open, id, tree)); setDrafts(current => current.filter(item => item.id !== thread.selection.id));
           if (thread.question) void act("delete", { selection: thread.selection });
         }}
         onStop={shown.pending ? () => void act("stop", { selection: thread?.selection }) : undefined}
@@ -172,7 +172,7 @@ export default function BrowserInlineAnswer() {
       } : undefined}
       onAskHere={content.canAsk ? () => {
         const passage = passageOf(menu, "inline");
-        setDrafts(current => [...current, passage]); openAt(passage.id, passage.sourceMessageId, menu.anchor);
+        setDrafts(current => [...current, passage]); openAt(passage.id, menu.anchor);
       } : undefined} />}
   </InlineArtifactCardsProvider>;
 }

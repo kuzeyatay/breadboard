@@ -97,7 +97,7 @@ export function restoredTabUrl(tab: SavedTab, dashboardUrl: string): string | nu
     const origin = new URL(dashboardUrl).origin;
     const target = new URL(tab.url, origin);
     if (isAuthenticationUrl(target.href, origin)) {
-      return new URL(authReturnPath(target.searchParams.get("callbackUrl"), origin, "/new-tab"), origin).href;
+      return new URL(authReturnPath(target.searchParams.get("callbackUrl"), origin, "/terminal"), origin).href;
     }
     if (target.pathname.replace(/\/$/, "") === "/clicky") return null;
     return tab.url.startsWith("/") && target.origin === origin ? target.toString() : null;

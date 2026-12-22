@@ -2375,13 +2375,18 @@ export async function releaseSupervisorLease(
 export async function releaseSupervisorLeaseStrict(
   lease: SupervisorLease | string,
   env: NodeJS.ProcessEnv = process.env,
+  options: { timeoutMs?: number } = {},
 ): Promise<boolean> {
   const id = typeof lease === "string" ? lease : lease.id;
   if (!id) throw new TypeError("Supervisor lease id is required.");
+  if (options.timeoutMs !== undefined && (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs <= 0)) {
+    throw new TypeError("Supervisor release requires a positive timeout.");
+  }
   const result = await control<{ released?: unknown }>(
     `/v1/leases/${encodeURIComponent(id)}/release`,
     {},
     env,
+    options.timeoutMs,
   );
   if (!result || typeof result.released !== "boolean") {
     throw new Error("Supervisor did not acknowledge the exact service lease release.");

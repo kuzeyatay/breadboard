@@ -69,7 +69,19 @@ export function parseCompletionVerdict(text: string | null | undefined): Complet
 
 export type CompletionAuditCall = (system: string, user: string) => Promise<string | null | undefined>;
 
-async function defaultAuditCall(userId: number): Promise<CompletionAuditCall> {
+export function completionAuditModels(turnModel: string | undefined, settings: {
+  defaultModel: string; fallbackModel: string;
+}): string[] {
+  // An audit includes the request, answer and tool results. A local turn
+  // keeps those on the selected route even if a separate reviewer fails.
+  const localQwen = /^(?:custom\/)?qwen3\.5-4b$/i;
+  if (localQwen.test(turnModel?.trim() ?? "") || localQwen.test(settings.defaultModel.trim())) {
+    return ["custom/qwen3.5-4b"];
+  }
+  return [...new Set([settings.defaultModel, settings.fallbackModel].filter(Boolean))];
+}
+
+async function defaultAuditCall(userId: number, turnModel?: string): Promise<CompletionAuditCall> {
   const [{ createChatmockClient }, { getHermesUserSettings }] = await Promise.all([
     import("../chatmock-client.ts"), import("./runtime-store.ts"),
   ]);
@@ -79,7 +91,7 @@ async function defaultAuditCall(userId: number): Promise<CompletionAuditCall> {
   // C:\tmp\bb-harness replay_checks.mjs). The fallback model only steps in if
   // the main one fails.
   const settings = getHermesUserSettings(userId);
-  const models = [...new Set([settings.defaultModel, settings.fallbackModel].filter(Boolean))];
+  const models = completionAuditModels(turnModel, settings);
   return async (system, user) => {
     let lastError: unknown;
     for (const model of models) {
@@ -99,11 +111,11 @@ async function defaultAuditCall(userId: number): Promise<CompletionAuditCall> {
 
 export async function auditTurnCompletion(input: {
   userId: number; request: string; answer: string; tools: readonly RecoveryToolResult[];
-  earlier?: readonly string[]; call?: CompletionAuditCall;
+  earlier?: readonly string[]; call?: CompletionAuditCall; turnModel?: string;
 }): Promise<CompletionVerdict> {
   if (!input.answer.trim() || !input.request.trim()) return { status: "done" };
   try {
-    const call = input.call ?? await defaultAuditCall(input.userId);
+    const call = input.call ?? await defaultAuditCall(input.userId, input.turnModel);
     return parseCompletionVerdict(await call(COMPLETION_AUDIT_SYSTEM, completionAuditPrompt(input)));
   } catch {
     return { status: "done" };
@@ -117,7 +129,7 @@ export async function auditTurnCompletion(input: {
  */
 export async function completionStopDecision(input: {
   userId: number; request: string; answer: string; earlier: readonly string[];
-  tools: readonly RecoveryToolResult[]; skip?: boolean; call?: CompletionAuditCall;
+  tools: readonly RecoveryToolResult[]; skip?: boolean; call?: CompletionAuditCall; turnModel?: string;
 }): Promise<{ decision?: "block"; reason?: string; verdict: CompletionVerdict["status"] | "skipped" }> {
   if (input.skip || !input.answer.trim() || !input.request.trim()) return { verdict: "skipped" };
   // A long answer is the deliverable (an essay, a report, a full explanation),

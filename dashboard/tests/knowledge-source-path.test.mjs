@@ -32,11 +32,11 @@ describe("source document ingest path", () => {
 
   test("Windows knowledge writes avoid redundant post-rename flushes", () => {
     const knowledgeSource = fs.readFileSync(
-      path.join(repoRoot, "src", "lib", "knowledge.ts"),
+      path.join(repoRoot, "src", "lib", "knowledge-write-transaction.ts"),
       "utf8",
     );
     const directoryFsync = knowledgeSource.match(
-      /function fsyncKnowledgeDirectory\(directoryPath: string\): void \{([\s\S]*?)\n\}/u,
+      /export function fsyncKnowledgeDirectory\(directoryPath: string\): void \{([\s\S]*?)\n\}/u,
     )?.[1];
 
     assert.ok(directoryFsync, "expected the directory durability helper");
@@ -48,7 +48,7 @@ describe("source document ingest path", () => {
     );
 
     const fileFsync = knowledgeSource.match(
-      /function fsyncKnowledgeFile\(filePath: string\): void \{([\s\S]*?)\n\}/u,
+      /export function fsyncKnowledgeFile\(filePath: string\): void \{([\s\S]*?)\n\}/u,
     )?.[1];
     assert.ok(fileFsync, "expected the file durability helper");
     assert.match(fileFsync, /if \(process\.platform === "win32"\) return;/u);
@@ -58,7 +58,7 @@ describe("source document ingest path", () => {
       "Windows must not reopen an already flushed file after atomic rename",
     );
 
-    const sourceCopy = knowledgeSource.match(
+    const sourceCopy = fs.readFileSync(path.join(repoRoot, "src", "lib", "knowledge.ts"), "utf8").match(
       /function copyKnowledgeFile\(([\s\S]*?)\n\}/u,
     )?.[1];
     assert.ok(sourceCopy, "expected the source asset copy helper");
@@ -138,7 +138,8 @@ describe("source document ingest path", () => {
     assert.match(dashboard, /appendUniqueUploadFiles/);
     assert.match(workspace, /appendUniqueUploadFiles/);
     assert.match(dashboard, /duplicate upload skipped/);
-    assert.match(workspace, /duplicate upload skipped/);
+    // The Garden queues uploads through the shared durable store.
+    assert.match(fs.readFileSync(path.join(repoRoot, "src", "lib", "garden-upload-store.ts"), "utf8"), /duplicate upload skipped/);
     assert.match(knowledgeSource, /withoutSupersededSourceIngests/);
     assert.match(
       knowledgeSource,

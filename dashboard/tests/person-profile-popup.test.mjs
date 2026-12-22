@@ -106,7 +106,7 @@ test("naming a person opens the popup instead of navigating", () => {
 test("an old link to a person's page lands on the popup, not a dead screen", () => {
   const page = read("src/app/profile/[username]/page.tsx");
   assert.match(page, /redirect\(/);
-  assert.match(page, /\/dashboard\?person=/);
+  assert.match(page, /\/terminal\?person=/);
   // Nothing is rendered there any more.
   assert.doesNotMatch(page, /Shared gardens/);
 

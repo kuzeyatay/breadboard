@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { pageWorkAllowed, presentedInterval } from "@/lib/presented-work";
+import { sameJsonValue } from "@/lib/same-json-value";
 
 import type { NotchActivityPayload, NotchActivitySession, NotchProviderId } from "@/lib/usage-notch";
 
-const EMPTY: NotchActivityPayload = { captured_at: "", providers: {} };
+type Activity = Pick<NotchActivityPayload, "providers">;
 const STATES = new Set(["working", "waiting", "complete", "idle"]);
 
 function session(value: unknown): value is NotchActivitySession {
@@ -15,7 +16,7 @@ function session(value: unknown): value is NotchActivitySession {
     && typeof row.since === "string" && typeof row.state === "string" && STATES.has(row.state);
 }
 
-function payload(value: unknown): NotchActivityPayload | null {
+function payload(value: unknown): Activity | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as Partial<NotchActivityPayload>;
   if (typeof candidate.captured_at !== "string" || !candidate.providers || typeof candidate.providers !== "object") return null;
@@ -24,12 +25,12 @@ function payload(value: unknown): NotchActivityPayload | null {
     const rows = candidate.providers[id];
     if (Array.isArray(rows)) providers[id] = rows.filter(session);
   }
-  return { captured_at: candidate.captured_at, providers };
+  return { providers };
 }
 
 /** Activity is local and cheap, so it follows Codenotch's two-second cadence. */
 export function useAgentActivity() {
-  const [activity, setActivity] = useState<NotchActivityPayload>(EMPTY);
+  const [activity, setActivity] = useState<Activity>({ providers: {} });
   useEffect(() => {
     const controller = new AbortController();
     let pending = false;
@@ -45,7 +46,9 @@ export function useAgentActivity() {
         if (!response.ok) return;
         const next = payload(await response.json());
         if (next && !controller.signal.aborted) {
-          setActivity(next);
+          // Elapsed labels follow the usage clock. A newer capture time alone
+          // changes none of the session rows displayed in the quota rings.
+          setActivity((previous) => sameJsonValue(previous.providers, next.providers) ? previous : next);
           success = true;
         }
       } catch {

@@ -72,6 +72,28 @@ test("background requests are closed and distinguish internal from user authorit
   );
 });
 
+test("a stop before or during a module load cannot start a background task", async (t) => {
+  const sourceRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-background-stop-"));
+  t.after(() => fs.rmSync(sourceRoot, { recursive: true, force: true }));
+  const options = { request: { protocolVersion: 1, operation: "calendar-reminders" }, executionScope: unscoped, sourceRoot };
+  await assert.rejects(executeRuntimeV2BackgroundRequest({
+    ...options, signal: AbortSignal.abort(),
+  }), { name: "AbortError" });
+  const marker = path.join(sourceRoot, "reminder-sent");
+  write(
+    path.join(sourceRoot, "lib/calendar/reminders.ts"),
+    "import fs from 'node:fs'; export const runCalendarReminders = () => fs.writeFileSync(" +
+      JSON.stringify(marker) + ", 'sent');\n",
+  );
+  const controller = new AbortController();
+  const pending = executeRuntimeV2BackgroundRequest({ ...options, signal: controller.signal });
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(fs.existsSync(marker), false);
+  await executeRuntimeV2BackgroundRequest(options);
+  assert.equal(fs.readFileSync(marker, "utf8"), "sent");
+});
+
 test("gateway and dynamic schedule decisions preserve the native monotonic fence", async (t) => {
   const sourceRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-background-executor-"));
   t.after(() => fs.rmSync(sourceRoot, { recursive: true, force: true }));
@@ -194,13 +216,12 @@ test("a disposable worker can join every detached Hermes pump before exit", asyn
 });
 
 test("the real finite worker can run Hermes and scheduled-chat closures without Next route code", (t) => {
-  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-background-real-worker-"));
-  t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
-
   for (const [index, operation] of [
     "hermes-abandoned-run-recovery",
     "scheduled-chats",
   ].entries()) {
+    const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-background-real-worker-"));
+    t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
     const identity = {
       jobId: `job_background_real_${index}`,
       attempt: 1,
@@ -227,6 +248,19 @@ test("the real finite worker can run Hermes and scheduled-chat closures without 
         resultPath: `${jobRoot}/result.json`,
       }),
     );
+
+    const stopped = spawnSync(
+      process.execPath,
+      [path.join(dashboardRoot, "scripts", "runtime-v2-background-worker.mjs"), "start.json"],
+      { cwd: launchDir, windowsHide: true, encoding: "utf8", timeout: 30_000, input: '{"type":"stop","force":false}\n' },
+    );
+    assert.ifError(stopped.error);
+    assert.equal(stopped.status, 0, stopped.stderr);
+    const stoppedEvents = stopped.stdout.trim().split(/\r?\n/).map((line) => JSON.parse(line));
+    assert.deepEqual(stoppedEvents.filter((event) => event.type !== "heartbeat").map((event) => event.type),
+      ["ready", "cancellation-acknowledged"]);
+    assert.equal(fs.existsSync(path.join(dataRoot, jobRoot, "result.json")), false);
+    assert.equal(fs.existsSync(path.join(dataRoot, "database", "brain.db")), false);
 
     const worker = spawnSync(
       process.execPath,

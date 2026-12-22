@@ -349,10 +349,14 @@ export async function POST(request: Request) {
           (await listComposioConnections(session.user_id, request.signal))
             .map(connection => connection.slug),
         )];
-        const available = [
-          ...nangoActionSummariesForConnections(connections),
-          ...(await connectedAppToolSummaries(session.user_id, request.signal)),
-        ];
+        // A request for one signature still uses the caller's connected set.
+        // Prefer the same built-in action that execution would pick.
+        const requested = typeof args.action === "string" ? args.action.trim() : "";
+        const builtins = nangoActionSummariesForConnections(connections);
+        const exact = requested && builtins.find(action => action.name === requested);
+        const available = exact ? [exact] : [
+          ...builtins, ...(await connectedAppToolSummaries(session.user_id, request.signal)),
+        ].filter(action => !requested || action.name === requested);
         recordAuditEvent({
           eventType: "connected_app.tools_discovered",
           runtimeSessionId: session.id,
@@ -365,7 +369,7 @@ export async function POST(request: Request) {
           data: {
             connections,
             tools: available,
-            instructions: connectedAppUsageInstructions(connections),
+            instructions: connectedAppUsageInstructions(exact && exact.fixedConnectionSlug ? [exact.fixedConnectionSlug] : connections),
             writeApprovalRequired: !standingApproval,
           },
         });

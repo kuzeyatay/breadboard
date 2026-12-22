@@ -13,7 +13,7 @@ async function fixture() {
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   pdf.addPage().drawText("Electric fields act on charges throughout space.", { x: 20, y: 500, font });
-  pdf.addPage();
+  pdf.addPage().drawRectangle({ width: 120, height: 100 });
   return pdf.save();
 }
 
@@ -33,6 +33,59 @@ test("mixed PDFs keep text pages and automatically OCR scanned pages once", asyn
 test("page markers and scanner branding never count as extracted content", () => {
   assert.equal(hasReadablePdfText("[[Page 1]]\n[[Page 2]]\n[[Page 3]]"), false);
   assert.equal(hasReadablePdfText("Scanned with CamScanner https://camscanner.com"), false);
+});
+
+test("short text and empty pages avoid OCR while a drawing with a typed caption is still read", async () => {
+  const pdf = await PDFDocument.create();
+  pdf.addPage().drawText("Lab 4");
+  pdf.addPage();
+  const diagram = pdf.addPage();
+  diagram.drawText("Lab 4");
+  diagram.drawRectangle({ width: 100, height: 100 });
+  const result = await readPdfAttachment(await pdf.save(), {
+    transcribe: async (_url, page) => {
+      assert.equal(page, 3);
+      return "Lab 4 diagram";
+    },
+  });
+  assert.deepEqual(result.ocrPages, [3]);
+  assert.equal(result.text, "[[Page 1]]\nLab 4\n\n[[Page 2]]\n[Blank page]\n\n[[Page 3]]\nLab 4 diagram");
+});
+
+test("scanned pages overlap within a fixed limit and always return in page order", { timeout: 15_000 }, async () => {
+  const pdf = await PDFDocument.create();
+  for (let i = 0; i < 5; i++) pdf.addPage([600, 160]).drawRectangle({ width: 120, height: 100 });
+  const firstBatch = Promise.withResolvers();
+  let active = 0, peak = 0;
+  const result = await readPdfAttachment(await pdf.save(), {
+    transcribe: async (_url, page) => {
+      peak = Math.max(peak, ++active);
+      if (active === 3) firstBatch.resolve();
+      await firstBatch.promise;
+      if (page === 1) await new Promise(resolve => setTimeout(resolve, 20));
+      active--;
+      return `Scan ${page}`;
+    },
+  });
+  assert.equal(peak, 3);
+  assert.deepEqual(result.ocrPages, [1, 2, 3, 4, 5]);
+  assert.equal(result.text, result.ocrPages.map(page => `[[Page ${page}]]\nScan ${page}`).join("\n\n"));
+});
+
+test("an exact late page survives an incomplete book preview and cannot masquerade as a full reading", async () => {
+  const { pdfReadingCovers, pdfReadingPages } = await import("../src/lib/pdf-preparation.ts");
+  const doc = await PDFDocument.create();
+  for (let i=0;i<5;i++) doc.addPage();
+  const reading = await readPdfAttachment(await doc.save(), {
+    currentPage: 5, ocrPages: [], pageReadings: {
+      1: "large ".repeat(185_000), 2: "large ".repeat(185_000), 3: "Other", 5: "The last equation is q = C v."
+    }
+  });
+  assert.match(reading.warning, /text limit/);
+  assert.equal(pdfReadingPages(reading.text)[5], "The last equation is q = C v.");
+  assert.equal(pdfReadingCovers(reading.text, { wholeDocument: false, page: 5 }), true);
+  assert.equal(pdfReadingCovers(reading.text, { wholeDocument: false, viewPage: 4 }), false);
+  assert.equal(pdfReadingCovers(reading.text, { wholeDocument: true }), false);
 });
 
 test("a screenshot-backed 65-page scan needs no OCR and retains honest page coverage", async () => {

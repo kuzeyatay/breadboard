@@ -115,9 +115,17 @@ export interface HermesTopologyGraphResult {
   }>;
 }
 
+// A walk needs the endpoints and ranking fields. On a large course map
+// only a few of the scored links will ever need prose, evidence or citations.
+type WalkEdge = HermesTopologyGraphEdge | (Pick<HermesTopologyGraphEdge,
+  "id" | "source" | "target" | "type" | "relation" | "direction" | "weight" | "origin"
+> & { scored: ThoughtTopology["edges"][number] });
+
 interface PropertyGraph {
   nodes: HermesTopologyGraphNode[];
-  edges: HermesTopologyGraphEdge[];
+  byId: ReadonlyMap<string, HermesTopologyGraphNode>;
+  edges: WalkEdge[];
+  describe: (edge: WalkEdge) => HermesTopologyGraphEdge;
 }
 
 function boundedNumber(
@@ -158,31 +166,35 @@ function chatEvidence(link: ChatCocitation) {
 
 /** Chat co-citations as graph edges. A pair the map already links gains the
  * chat as evidence instead of a duplicate edge. */
-function withChatLinks(
+function addChatLinks(
   topology: ThoughtTopology,
-  nodes: readonly HermesTopologyGraphNode[],
-  edges: HermesTopologyGraphEdge[],
+  graph: PropertyGraph,
   chatLinks: readonly ChatCocitation[],
-): HermesTopologyGraphEdge[] {
-  if (!chatLinks.length) return edges;
+): void {
+  if (!chatLinks.length) return;
+  const { nodes, edges } = graph;
   const byPath = new Map(
     nodes
       .filter((node) => node.type === "page" && node.relPath)
       .map((node) => [node.relPath!.replace(/\.md$/i, "").toLocaleLowerCase(), node]),
   );
   const pairKey = (a: string, b: string) => (a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`);
-  const existing = new Map(
-    edges.filter((edge) => edge.type === "affinity").map((edge) => [pairKey(edge.source, edge.target), edge]),
-  );
-  const added: HermesTopologyGraphEdge[] = [];
+  const existing = new Map<string, number>();
+  edges.forEach((edge, index) => {
+    if (edge.type === "affinity") existing.set(pairKey(edge.source, edge.target), index);
+  });
   for (const link of chatLinks) {
     const left = byPath.get(link.left);
     const right = byPath.get(link.right);
     if (!left || !right || left.id === right.id) continue;
-    const known = existing.get(pairKey(left.id, right.id));
-    if (known) {
+    const index = existing.get(pairKey(left.id, right.id));
+    if (index !== undefined) {
+      // Enrichment is private to this viewer's query. Never write into a
+      // scored edge on the source map or another viewer's evidence.
+      const known = graph.describe(edges[index]);
       known.conversations = link.conversations;
       known.evidence = [chatEvidence(link), ...known.evidence].slice(0, 12);
+      edges[index] = known;
       continue;
     }
     const edge: HermesTopologyGraphEdge = {
@@ -201,13 +213,12 @@ function withChatLinks(
       visualWidth: 1,
       provenance: { artifact: "thought-topology", sourceRevision: topology.sourceRevision, basis: "chat-cocitation" },
     };
-    existing.set(pairKey(left.id, right.id), edge);
-    added.push(edge);
+    existing.set(pairKey(left.id, right.id), edges.length);
+    edges.push(edge);
   }
-  return [...edges, ...added];
 }
 
-function propertyGraph(topology: ThoughtTopology): PropertyGraph {
+function propertyGraph(topology: ThoughtTopology, includeHierarchy: boolean): PropertyGraph {
   const gardenNodeId = `garden:${topology.garden.slug}`;
   const rootFolderId =
     topology.folders.find((folder) => !folder.path)?.id ?? "folder:$root";
@@ -246,18 +257,23 @@ function propertyGraph(topology: ThoughtTopology): PropertyGraph {
       }),
     ),
   ];
-  const nodeIds = new Set(nodes.map((node) => node.id));
-  const structuralEdges: HermesTopologyGraphEdge[] = [];
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  // Old maps with duplicate IDs used the first parent title for hierarchy
+  // descriptions but the last node for scored links and results.
+  const parentTitle = (id: string) =>
+    (byId.size === nodes.length ? byId.get(id) : nodes.find((node) => node.id === id))?.title
+      ?? topology.garden.title;
+  const edges: WalkEdge[] = [];
 
-  for (const folder of topology.folders) {
-    if (!folder.path || !nodeIds.has(folder.id)) continue;
+  for (const folder of includeHierarchy ? topology.folders : []) {
+    if (!folder.path || !byId.has(folder.id)) continue;
     const parent =
       folder.parentId &&
       folder.parentId !== rootFolderId &&
-      nodeIds.has(folder.parentId)
+      byId.has(folder.parentId)
         ? folder.parentId
         : gardenNodeId;
-    structuralEdges.push({
+    edges.push({
       id: `hierarchy:${parent}:${folder.id}`,
       source: parent,
       target: folder.id,
@@ -266,7 +282,7 @@ function propertyGraph(topology: ThoughtTopology): PropertyGraph {
       direction: "source-to-target",
       weight: 1,
       origin: "structure",
-      explanation: `${nodes.find((node) => node.id === parent)?.title ?? topology.garden.title} contains ${folder.title}.`,
+      explanation: `${parentTitle(parent)} contains ${folder.title}.`,
       evidence: [{ kind: "authored", label: folder.path }],
       visualWidth: 1,
       provenance: {
@@ -277,13 +293,13 @@ function propertyGraph(topology: ThoughtTopology): PropertyGraph {
     });
   }
 
-  for (const page of topology.nodes) {
-    if (!nodeIds.has(page.id)) continue;
+  for (const page of includeHierarchy ? topology.nodes : []) {
+    if (!byId.has(page.id)) continue;
     const parent =
-      page.folderId !== rootFolderId && nodeIds.has(page.folderId)
+      page.folderId !== rootFolderId && byId.has(page.folderId)
         ? page.folderId
         : gardenNodeId;
-    structuralEdges.push({
+    edges.push({
       id: `hierarchy:${parent}:${page.id}`,
       source: parent,
       target: page.id,
@@ -292,7 +308,7 @@ function propertyGraph(topology: ThoughtTopology): PropertyGraph {
       direction: "source-to-target",
       weight: 1,
       origin: "structure",
-      explanation: `${nodes.find((node) => node.id === parent)?.title ?? topology.garden.title} contains ${page.title}.`,
+      explanation: `${parentTitle(parent)} contains ${page.title}.`,
       evidence: [
         { kind: "authored", label: page.relPath, sourceNodeId: page.id },
       ],
@@ -305,41 +321,40 @@ function propertyGraph(topology: ThoughtTopology): PropertyGraph {
     });
   }
 
-  const titles = new Map(nodes.map((node) => [node.id, node.title]));
-  const affinityEdges = topology.edges
-    .filter((edge) => nodeIds.has(edge.source) && nodeIds.has(edge.target))
-    .map(
-      (edge): HermesTopologyGraphEdge => ({
-        id: edge.id,
-        source: edge.source,
-        target: edge.target,
-        type: "affinity",
-        relation: edge.relationType,
-        direction: edge.direction,
-        weight: edge.score,
-        origin: edge.origin,
-        reads: relationSentence(
-          edge.relationType,
-          edge.direction,
-          titles.get(edge.source) ?? edge.source,
-          titles.get(edge.target) ?? edge.target,
-        ),
-        explanation: boundedText(edge.explanation.text, 1_200),
-        evidence: edge.evidence.slice(0, 12).map((item) => ({
-          kind: item.kind,
-          label: boundedText(item.label, 400),
-          ...(item.sourceNodeId ? { sourceNodeId: item.sourceNodeId } : {}),
-        })),
-        visualWidth: edge.visual.width,
-        provenance: {
-          artifact: "thought-topology",
-          sourceRevision: topology.sourceRevision,
-          basis: "scored-connection",
-        },
-      }),
-    );
-
-  return { nodes, edges: [...structuralEdges, ...affinityEdges] };
+  for (const edge of topology.edges) {
+    if (!byId.has(edge.source) || !byId.has(edge.target)) continue;
+    edges.push({
+      id: edge.id, source: edge.source, target: edge.target, type: "affinity",
+      relation: edge.relationType, direction: edge.direction, weight: edge.score,
+      origin: edge.origin, scored: edge,
+    });
+  }
+  const describe = (item: WalkEdge): HermesTopologyGraphEdge => {
+    if (!("scored" in item)) return item;
+    const { scored: edge, ...fields } = item;
+    return {
+      ...fields,
+      reads: relationSentence(
+        edge.relationType,
+        edge.direction,
+        byId.get(edge.source)?.title ?? edge.source,
+        byId.get(edge.target)?.title ?? edge.target,
+      ),
+      explanation: boundedText(edge.explanation.text, 1_200),
+      evidence: edge.evidence.slice(0, 12).map((evidence) => ({
+        kind: evidence.kind,
+        label: boundedText(evidence.label, 400),
+        ...(evidence.sourceNodeId ? { sourceNodeId: evidence.sourceNodeId } : {}),
+      })),
+      visualWidth: edge.visual.width,
+      provenance: {
+        artifact: "thought-topology",
+        sourceRevision: topology.sourceRevision,
+        basis: "scored-connection",
+      },
+    };
+  };
+  return { nodes, byId, edges, describe };
 }
 
 const RELATION_VERBS: Record<string, string> = {
@@ -390,7 +405,7 @@ function relationSentence(
 export function topologyLinkQuality(
   topology: ThoughtTopology,
   startNodeId?: string,
-  graphEdges: readonly HermesTopologyGraphEdge[] = [],
+  graphEdges: readonly Pick<HermesTopologyGraphEdge, "origin" | "source" | "target">[] = [],
 ): HermesTopologyLinkQuality {
   const chatEdges = graphEdges.filter((edge) => edge.origin === "conversation");
   const chatLinks = chatEdges.length;
@@ -455,7 +470,7 @@ function nodeAliases(
     aliases.push(node.slug.slice(gardenSlug.length + 1));
   }
   if (node.type === "garden") aliases.push(gardenSlug, `garden:${gardenSlug}`);
-  return [...new Set(aliases.map(comparable).filter(Boolean))];
+  return aliases.map(comparable).filter(Boolean);
 }
 
 function resolveNode(
@@ -465,11 +480,16 @@ function resolveNode(
 ): HermesTopologyGraphNode | null {
   if (typeof reference !== "string" || !reference.trim()) return null;
   const wanted = comparable(reference);
-  const exact = nodes.filter((node) =>
-    nodeAliases(node, gardenSlug).includes(wanted),
-  );
-  if (exact.length === 1) return exact[0];
-  return exact.find((node) => comparable(node.id) === wanted) ?? null;
+  if (!wanted) return null;
+  let match: HermesTopologyGraphNode | null = null;
+  let ambiguous = false;
+  for (const node of nodes) {
+    if (!nodeAliases(node, gardenSlug).includes(wanted)) continue;
+    if (comparable(node.id) === wanted) return node;
+    if (match) ambiguous = true;
+    match = node;
+  }
+  return ambiguous ? null : match;
 }
 
 function relationFilter(value: unknown): string[] {
@@ -485,8 +505,8 @@ function relationFilter(value: unknown): string[] {
 }
 
 function edgeOrder(
-  left: HermesTopologyGraphEdge,
-  right: HermesTopologyGraphEdge,
+  left: WalkEdge,
+  right: WalkEdge,
 ): number {
   if (left.type !== right.type) return left.type === "affinity" ? -1 : 1;
   return right.weight - left.weight || left.id.localeCompare(right.id);
@@ -496,8 +516,6 @@ export function queryThoughtTopologyGraph(
   topology: ThoughtTopology,
   input: HermesTopologyGraphQuery,
 ): HermesTopologyGraphResult {
-  const graph = propertyGraph(topology);
-  graph.edges = withChatLinks(topology, graph.nodes, graph.edges, input.chatLinks ?? []);
   const depth = Math.floor(boundedNumber(input.depth, 1, 0, 3));
   const limit = Math.floor(boundedNumber(input.limit, 24, 2, 50));
   const minWeight = boundedNumber(input.minWeight, 0, 0, 1);
@@ -508,6 +526,8 @@ export function queryThoughtTopologyGraph(
   // relations; directed walks and paths only use it when asked explicitly.
   const includeHierarchy =
     follow || wantsPath ? input.includeHierarchy === true : input.includeHierarchy !== false;
+  const graph = propertyGraph(topology, includeHierarchy);
+  addChatLinks(topology, graph, input.chatLinks ?? []);
   const startNode = resolveNode(graph.nodes, topology.garden.slug, input.start);
   const base = {
     format: HERMES_TOPOLOGY_GRAPH_FORMAT,
@@ -557,7 +577,6 @@ export function queryThoughtTopologyGraph(
   const requestedRelations = new Set(relationTypes);
   const semanticWildcard = requestedRelations.has("semantic-affinity");
   const eligibleEdges = graph.edges
-    .filter((edge) => includeHierarchy || edge.type !== "contains")
     .filter((edge) => edge.type === "contains" || edge.weight >= minWeight)
     .filter(
       (edge) =>
@@ -565,14 +584,18 @@ export function queryThoughtTopologyGraph(
         requestedRelations.size === 0 ||
         (edge.type === "affinity" && semanticWildcard) ||
         requestedRelations.has(edge.relation.toLocaleLowerCase()),
-    )
-    .sort(edgeOrder);
+    );
+  // Sort just the links reached by the walk, and the final neighborhood.
   // Undirected walks see each edge from both ends; a directed walk only
   // enters an edge from the end it reads away from.
-  const adjacent = new Map<string, Array<{ edge: HermesTopologyGraphEdge; next: string }>>();
-  const link = (from: string, edge: HermesTopologyGraphEdge, next: string) =>
-    adjacent.set(from, [...(adjacent.get(from) ?? []), { edge, next }]);
+  const adjacent = new Map<string, Array<{ edge: WalkEdge; next: string }>>();
+  const link = (from: string, edge: WalkEdge, next: string) => {
+    const list = adjacent.get(from);
+    if (list) list.push({ edge, next });
+    else adjacent.set(from, [{ edge, next }]);
+  };
   for (const edge of eligibleEdges) {
+    if (!wantsPath && depth <= 1 && edge.source !== startNode.id && edge.target !== startNode.id) continue;
     if (follow) {
       const ends = orientedEnds(edge);
       if (!ends) continue;
@@ -590,37 +613,41 @@ export function queryThoughtTopologyGraph(
     // A source document links to every page derived from it, so routing
     // through one makes any two pages two hops apart and explains nothing:
     // it may only be an endpoint.
-    const kindById = new Map(graph.nodes.map((node) => [node.id, node.contentKind]));
-    const stepCost = (edge: HermesTopologyGraphEdge) =>
-      edge.type === "contains" ? 2 : RELATION_VERBS[edge.relation] ? 1 : 1.5;
-    const cameFrom = new Map<string, { from: string; edge: HermesTopologyGraphEdge }>();
-    const cost = new Map([[startNode.id, 0]]);
-    const hops = new Map([[startNode.id, 0]]);
-    const done = new Set<string>();
-    // ponytail: linear-scan priority queue, fine for Gardens of ~1k nodes; use a heap past that.
-    while (target && !done.has(target.id)) {
-      let current: string | undefined;
-      for (const [id, value] of cost) {
-        if (!done.has(id) && (current === undefined || value < cost.get(current)!)) current = id;
-      }
-      if (current === undefined) break;
-      done.add(current);
-      const throughSource = current !== startNode.id && kindById.get(current) === "source";
-      if (throughSource || hops.get(current)! >= 6) continue;
-      for (const { edge, next: neighbor } of adjacent.get(current) ?? []) {
-        const nextCost = cost.get(current)! + stepCost(edge);
-        if (done.has(neighbor) || nextCost >= (cost.get(neighbor) ?? Infinity)) continue;
-        cost.set(neighbor, nextCost);
-        hops.set(neighbor, hops.get(current)! + 1);
-        cameFrom.set(neighbor, { from: current, edge });
+    // Costs in half-steps are small positive integers. At six hops the
+    // maximum cost is 24. Visit each bucket in first-discovery order, the
+    // original tie-break even for a node that later acquired a cheaper path.
+    const stepCost = (edge: WalkEdge) =>
+      edge.type === "contains" ? 4 : RELATION_VERBS[edge.relation] ? 2 : 3;
+    const cameFrom = new Map<string, { from: string; edge: WalkEdge }>();
+    const best = new Map([[startNode.id, { cost: 0, order: 0, hops: 0 }]]);
+    const pending: string[][] = [[startNode.id]];
+    search: for (let cost = 0; target && cost < pending.length; cost++) {
+      const bucket = pending[cost];
+      if (!bucket) continue;
+      bucket.sort((a, b) => best.get(a)!.order - best.get(b)!.order);
+      for (const current of bucket) {
+        const route = best.get(current)!;
+        if (route.cost !== cost) continue;
+        if (current === target.id) break search;
+        if (route.hops >= 6 || (current !== startNode.id && graph.byId.get(current)?.contentKind === "source")) continue;
+        const links = adjacent.get(current);
+        if (!links) continue;
+        links.sort((a, b) => edgeOrder(a.edge, b.edge));
+        for (const { edge, next: neighbor } of links) {
+          const nextCost = cost + stepCost(edge);
+          const prior = best.get(neighbor);
+          if (prior && nextCost >= prior.cost) continue;
+          best.set(neighbor, { cost: nextCost, order: prior?.order ?? best.size, hops: route.hops + 1 });
+          (pending[nextCost] ??= []).push(neighbor);
+          cameFrom.set(neighbor, { from: current, edge });
+        }
       }
     }
     const pathEdges: HermesTopologyGraphEdge[] = [];
     for (let at = target?.id; at && cameFrom.has(at); at = cameFrom.get(at)!.from) {
-      pathEdges.unshift(cameFrom.get(at)!.edge);
+      pathEdges.unshift(graph.describe(cameFrom.get(at)!.edge));
     }
     const found = Boolean(target && (target.id === startNode.id || pathEdges.length));
-    const byId = new Map(graph.nodes.map((node) => [node.id, node]));
     const pathNodeIds = [...new Set([startNode.id, ...pathEdges.flatMap((edge) => [edge.source, edge.target])])];
     return {
       ...base,
@@ -631,7 +658,7 @@ export function queryThoughtTopologyGraph(
         reads: pathEdges.map((edge) => edge.reads ?? edge.explanation),
       },
       startNode,
-      nodes: found ? pathNodeIds.map((id) => byId.get(id)!).filter(Boolean) : [startNode],
+      nodes: found ? pathNodeIds.map((id) => graph.byId.get(id)!).filter(Boolean) : [startNode],
       edges: pathEdges,
       traversal: { depth: pathEdges.length, limit, minWeight, relationTypes, includeHierarchy, ...(follow ? { follow } : {}), truncated: false },
       ...(!target
@@ -668,12 +695,11 @@ export function queryThoughtTopologyGraph(
       (!follow || orientedEnds(edge) !== null),
   );
   if (allSelectedEdges.length > maxEdges) truncated = true;
-  const byId = new Map(graph.nodes.map((node) => [node.id, node]));
   const nodes = [
     startNode,
     ...[...visited]
       .filter((id) => id !== startNode.id)
-      .map((id) => byId.get(id))
+      .map((id) => graph.byId.get(id))
       .filter((node): node is HermesTopologyGraphNode => Boolean(node))
       .sort(
         (left, right) =>
@@ -686,7 +712,7 @@ export function queryThoughtTopologyGraph(
     ...base,
     startNode,
     nodes,
-    edges: allSelectedEdges.slice(0, maxEdges),
+    edges: allSelectedEdges.sort(edgeOrder).slice(0, maxEdges).map(graph.describe),
     traversal: {
       depth,
       limit,

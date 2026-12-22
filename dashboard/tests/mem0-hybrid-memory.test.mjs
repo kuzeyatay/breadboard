@@ -164,6 +164,25 @@ test("with no semantic client, retrieval stays lexical and reports nothing added
   assert.equal(result, null, "a null client must mean lexical-only, not an empty result");
 });
 
+test("a supplied-source limit keeps standing preferences without retrieving personal facts", async () => {
+  const conversation = conversationFor();
+  const query = "Use only the attached report. What is my preferred bicycle model?";
+  save(1, "Use large type for diagrams.");
+  save(1, "My preferred bicycle model is the Grey Heron", { kind: "project_fact" });
+  const ordinary = memory.loadConversationMemoryBundle({conversation, query:"What is my preferred bicycle model?"}, db);
+  assert.ok(ordinary.durableMemories.some(m=>m.content.includes("Grey Heron")));
+  for (const bundle of [
+    memory.loadConversationMemoryBundle({conversation,query},db),
+    await retrieval.loadConversationMemoryBundleHybrid({conversation,query},db),
+  ]) {
+    assert.ok(bundle.durableMemories.some(m=>m.standing && m.content.includes("large type")));
+    assert.ok(bundle.durableMemories.every(m=>m.standing));
+    assert.equal(bundle.profileSummary,"");
+    assert.equal(bundle.crossConversation,null);
+    assert.equal(bundle.depersonalized,false);
+  }
+});
+
 test("semantic recall finds a memory the lexical ranker misses", async () => {
   const conversation = conversationFor();
   save(1, "I prefer tabs over spaces");

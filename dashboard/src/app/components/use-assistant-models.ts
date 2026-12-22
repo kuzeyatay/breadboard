@@ -57,8 +57,9 @@ export interface UseAssistantModelsOptions {
 // lost entirely, so both shapes count as the same truncated Google catalog.
 let subscriptionCatalogRepairAttempted = false;
 
-function modelIds(rows: readonly { id?: unknown }[]): string[] {
+function modelIds(rows: readonly { id?: unknown; chat_only?: unknown }[]): string[] {
   return rows
+    .filter((item) => !item?.chat_only)
     .map((item) => (typeof item?.id === "string" ? item.id : null))
     .filter((id): id is string => Boolean(id));
 }

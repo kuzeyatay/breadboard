@@ -66,6 +66,7 @@ test('PDF chat picks files, pastes clipboard images, and retains attachments thr
     }
     if (url.pathname === '/api/chat-attachments/documents') {
       const name=decodeURIComponent(request.headers['x-document-filename']); uploads.push(name);
+      if(name==='slow.pdf'){heldExtraction=response;return;}
       response.end(JSON.stringify({blobId:`doc_${(name==='extra.pdf'?'b':'a').repeat(32)}`,format:'pdf',text:`Reading of ${name}`,sizeBytes:4})); return;
     }
     if (url.pathname === '/api/hermes/commands') { response.end(JSON.stringify(commandCatalog())); return; }
@@ -161,18 +162,25 @@ test('PDF chat picks files, pastes clipboard images, and retains attachments thr
   assert.equal(await draft.inputValue(),'Pasted text');
 
   const fileInput=page.getByLabel('Attach files to PDF chat', {exact:true});
-  // A clicked Send holds the draft until the user-selected file is ready.
-  await fileInput.setInputFiles(imageFile('slow.png'));
+  // The actual PDF endpoint stays open while the transcript shows this turn.
+  await fileInput.setInputFiles({name:'slow.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF')});
   await waitFor(()=>Boolean(heldExtraction));
-  await assistant.getByRole('button',{name:'Queue message',exact:true}).click();
-  await assistant.getByText('Message queued — waiting for files.',{exact:true}).waitFor();
+  const preview=assistant.locator('[data-upload-turn]');
+  const tile=assistant.getByTestId('composer-document-card').filter({hasText:'slow.pdf'});
+  await tile.getByRole('status',{name:'Uploading slow.pdf'}).waitFor();
+  await assistant.getByRole('button',{name:'Send',exact:true}).click();
+  await preview.getByText('Pasted text',{exact:true}).waitFor();
+  await preview.getByText('Thinking',{exact:true}).waitFor();
+  assert.equal(await draft.inputValue(),'');
+  assert.equal(await tile.count(),0);
   assert.equal(turns.length,3);
-  heldExtraction.end(JSON.stringify({type:'image',dataUrl:png}));
+  heldExtraction.end(JSON.stringify({blobId:'doc_'+'c'.repeat(32),format:'pdf',text:'Finished reading.',sizeBytes:4}));
   heldExtraction=null;
   await waitFor(()=>turns.length===4);
   assert.equal(turns[3].text,'Pasted text');
-  assert.equal(turns[3].attachments.find(a=>a.context!=='pdf').name,'slow.png');
-  await finish('Uploaded image answer');
+  assert.equal(turns[3].attachments.find(a=>a.context!=='pdf').name,'slow.pdf');
+  assert.equal(await preview.count(),0);
+  await finish('Uploaded PDF answer');
 
   // Failed reads stay visible, and a late upload cannot land in a new chat.
   await draft.fill('Pasted text');

@@ -96,8 +96,31 @@ const bundled = await esbuild.build({
 });
 const fixture = { exports: {} };
 new Function("require", "module", "exports", bundled.outputFiles[0].text)(createRequire(import.meta.url), fixture, fixture.exports);
-const { settings, credentials, client, synthesis, recording, prepareRoute, statusRoute, transcribeRoute, mp3Route, credentialRoute } = fixture.exports;
+const { settings, synthesis, recording, prepareRoute, statusRoute, transcribeRoute, mp3Route, credentialRoute } = fixture.exports;
 const migrated = settings.getSpeechSettings(1);
+test('dictation standby only prepares local IPC for an enabled ChatGPT user who allows startup preparation', async () => {
+  const calls = [];
+  state.subscriptionBridge = async (user, path, init) => {
+    calls.push({ user, path, method: init.method, body: init.body });
+    return Response.json({ ready: true });
+  };
+  const prepare = () => prepareRoute.POST(new Request('http://localhost/api/speech/prepare', {
+    method: 'POST', body: JSON.stringify({ dictation: true }),
+  }));
+  for (const speechProvider of ['local', 'elevenlabs', 'openaiweb', 'chatgpt']) {
+    settings.updateSpeechSettings(1, { speechProvider, enabled: speechProvider !== 'chatgpt' });
+    assert.equal((await (await prepare()).json()).skipped, true);
+  }
+  settings.updateSpeechSettings(1, { enabled: true });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await (await prepare()).json(), { ready: true });
+  db.prepare('INSERT OR REPLACE INTO voice_assistant_preferences VALUES (?, ?)').run(1, JSON.stringify({
+    alwaysOnVoiceAssistant: false, readAloudNotifications: false, startVoiceOnStartup: false,
+  }));
+  assert.equal((await (await prepare()).json()).skipped, true);
+  db.exec('DELETE FROM voice_assistant_preferences');
+  assert.deepEqual(calls, [{ user: 1, path: 'prepare', method: 'POST', body: undefined }]);
+});
 test('startup prepares only selected installed local models and respects the off switch', async () => {
   settings.updateSpeechSettings(1, { profileId: 'chosen', engine: 'kokoro', transcriptionModel: 'base' });
   const calls = [];

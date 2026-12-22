@@ -96,7 +96,7 @@ test("artifact viewer URLs use the signed-in app while websites and API previews
 
 test("every app surface opens an owned background page without selecting or navigating a user tab", async t => {
   const f = fixture(t);
-  const routes = { garden: "/garden", dashboard: "/dashboard", home: "/new-tab", settings: "/settings", profile: "/settings",
+  const routes = { garden: "/garden", dashboard: "/terminal", home: "/terminal", settings: "/settings", profile: "/settings",
     calendar: "/calendar", plan: "/plan", workflows: "/workflows", processes: "/processes" };
   for (const [surface, route] of Object.entries(routes)) {
     await f.openSurface(surface);

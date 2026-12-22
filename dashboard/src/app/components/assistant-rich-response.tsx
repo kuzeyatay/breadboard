@@ -51,14 +51,26 @@ export default function AssistantRichResponse({ message, onSend, legacyChatSessi
   const selectedResource = resources.find(resource => resource.id === selection?.resource.id);
   const activeSelection = selection && selectedResource?.kind === 'product-search'
     ? { ...selection, resource: selectedResource } : null;
+  const activeProductComparison = activeSelection
+    ? { resourceId: activeSelection.resource.id, productIds: activeSelection.compareProductIds } : null;
+  const hasProducts = resources.some(resource => resource.renderer === 'product-carousel');
+  const hasRest = resources.some(resource => resource.renderer !== 'product-carousel');
 
+  // Laid out as the Workspace and the Terminal do: recommended products lead the
+  // answer, and an interactive view follows the text it illustrates (placed after
+  // its paragraph when it names one), with its buttons able to ask a follow-up.
   return <div className="assistant-rich-response min-w-0">
-    {resources.length ? <div className="space-y-3">
-      <GenerativeUiRenderer resources={resources} onAction={onAction}
+    {hasProducts ? <div className="space-y-3">
+      <GenerativeUiRenderer only="products" resources={resources} onAction={onAction}
         legacyChatSessionId={legacyChatSessionId} conversationPublicId={conversationPublicId}
-        activeProductComparison={activeSelection ? { resourceId: activeSelection.resource.id, productIds: activeSelection.compareProductIds } : null} />
+        activeProductComparison={activeProductComparison} />
       {activeSelection && <ProductDetailsPanel selection={activeSelection} onClose={() => setSelection(null)} onAction={onAction} />}
     </div> : null}
     <ReplyText>{message.content && (markdown ?? <ChatMarkdown content={message.content} compact />)}</ReplyText>
+    {hasRest ? <div className="space-y-3">
+      <GenerativeUiRenderer only="rest" resources={resources} onAction={onAction} onFollowUp={onSend}
+        legacyChatSessionId={legacyChatSessionId} conversationPublicId={conversationPublicId}
+        activeProductComparison={activeProductComparison} />
+    </div> : null}
   </div>;
 }

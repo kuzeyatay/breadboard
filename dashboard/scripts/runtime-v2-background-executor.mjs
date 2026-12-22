@@ -171,7 +171,22 @@ async function drainDetachedPumps(sourceRoot) {
   await detachedEventPump.waitForDetachedEventPumps();
 }
 
-async function runBackgroundOperation(request, sourceRoot) {
+// A disposable worker otherwise imports the agent and messaging stack and
+// opens every schema for each idle tick. Missing probes on an older source
+// release must fall through to the regular operation.
+async function emptyTick(sourceRoot, operation, signal) {
+  let probe;
+  try {
+    probe = await import(sourceUrl(sourceRoot, "lib/background-work-check.ts"));
+  } catch {
+    signal?.throwIfAborted();
+    return null;
+  }
+  signal?.throwIfAborted();
+  return probe.readIdleBackgroundResult?.(operation) ?? null;
+}
+
+async function runBackgroundOperation(request, sourceRoot, signal) {
   switch (request.operation) {
     case "skills-catalog-refresh": {
       const [{ getSkillsCatalogStore }, { synchronizeSkillsCatalog }] =
@@ -179,6 +194,7 @@ async function runBackgroundOperation(request, sourceRoot) {
           import(sourceUrl(sourceRoot, "lib/hermes/skills-catalog-store.ts")),
           import(sourceUrl(sourceRoot, "lib/hermes/skills-catalog-sync.ts")),
         ]);
+      signal?.throwIfAborted();
       const store = getSkillsCatalogStore();
       if (!store.status().stale) return { operation: request.operation, changed: false };
       await synchronizeSkillsCatalog({ store });
@@ -187,38 +203,55 @@ async function runBackgroundOperation(request, sourceRoot) {
     case "hermes-abandoned-run-recovery": {
       if (process.env.BREADBOARD_RUNTIME_V2_ACTIVE === "true") {
         const { requestRecoveryHandoff } = await import(sourceUrl(sourceRoot, "lib/hermes/task-recovery-handoff.ts"));
+        signal?.throwIfAborted();
         const result = await requestRecoveryHandoff();
         return { operation: request.operation, resumed: result.resumed, reconciled: result.reconciled };
       }
       const { resumeAbandonedRuntimeRuns } = await import(
         sourceUrl(sourceRoot, "lib/hermes/run-recovery.ts")
       );
+      signal?.throwIfAborted();
       const resumed = resumeAbandonedRuntimeRuns();
-      if (process.env.BREADBOARD_SOURCE_REPAIR_READY === "1") {
-        const { reconcileSourceRepairs } = await import(sourceUrl(sourceRoot, "lib/source-repair/service.ts"));
-        await reconcileSourceRepairs();
+      try {
+        if (process.env.BREADBOARD_SOURCE_REPAIR_READY === "1") {
+          const { reconcileSourceRepairs } = await import(sourceUrl(sourceRoot, "lib/source-repair/service.ts"));
+          signal?.throwIfAborted();
+          await reconcileSourceRepairs();
+        }
+      } finally {
+        await drainDetachedPumps(sourceRoot);
       }
-      await drainDetachedPumps(sourceRoot);
       return { operation: request.operation, resumed };
     }
     case "scheduled-chats": {
+      const idle = await emptyTick(sourceRoot, request.operation, signal);
+      if (idle) {
+        await drainDetachedPumps(sourceRoot);
+        return idle;
+      }
       const { runDueScheduledChats } = await import(
         sourceUrl(sourceRoot, "lib/schedules/scheduler.ts")
       );
+      signal?.throwIfAborted();
       const due = await runDueScheduledChats();
-      // Same tick: hand finished delegated workers back to their parent turn,
-      // which otherwise only a still-open browser tab would do.
-      const { sweepDelegatedHandBacks } = await import(
-        sourceUrl(sourceRoot, "lib/conversations/delegated-hand-back-runner.ts")
-      );
-      const handedBack = await sweepDelegatedHandBacks().catch(() => 0);
-      await drainDetachedPumps(sourceRoot);
-      return { operation: request.operation, dispatched: due.length, handedBack };
+      try {
+        // Hand finished delegated workers back even when no browser tab is open.
+        signal?.throwIfAborted();
+        const { sweepDelegatedHandBacks } = await import(
+          sourceUrl(sourceRoot, "lib/conversations/delegated-hand-back-runner.ts")
+        );
+        signal?.throwIfAborted();
+        const handedBack = await sweepDelegatedHandBacks().catch(() => 0);
+        return { operation: request.operation, dispatched: due.length, handedBack };
+      } finally {
+        await drainDetachedPumps(sourceRoot);
+      }
     }
     case "memory-autofetch": {
       const { runMemoryAutofetch } = await import(
         sourceUrl(sourceRoot, "lib/memory-tree/autofetch.ts")
       );
+      signal?.throwIfAborted();
       const results = runMemoryAutofetch();
       // Breadboard's own initiative rides this tick, not scheduled-chats: a
       // pass may research for minutes, and nothing here is on a deadline the
@@ -229,6 +262,7 @@ async function runBackgroundOperation(request, sourceRoot) {
         if (!runInWorker) {
           const { requestScheduledHandoff } = await import(sourceUrl(sourceRoot, "lib/runtime-v2/scheduled-handoff.ts"));
           try {
+            signal?.throwIfAborted();
             const result = await requestScheduledHandoff("initiative", 30 * 60_000);
             if (!Number.isSafeInteger(result?.passes) || result.passes < 0) throw new Error("Invalid initiative receipt.");
             initiative = result.passes;
@@ -240,10 +274,12 @@ async function runBackgroundOperation(request, sourceRoot) {
         }
         if (runInWorker) {
           const { runInitiativeTick } = await import(sourceUrl(sourceRoot, "lib/initiative/tick.ts"));
+          signal?.throwIfAborted();
           initiative = (await runInitiativeTick()).length;
           if (initiative > 0) await drainDetachedPumps(sourceRoot);
         }
       } catch (cause) {
+        signal?.throwIfAborted();
         process.stderr.write(
           `[initiative] tick failed: ${cause instanceof Error ? cause.message : String(cause)}\n`,
         );
@@ -259,6 +295,7 @@ async function runBackgroundOperation(request, sourceRoot) {
       const { pollEmailOnce } = await import(
         sourceUrl(sourceRoot, "lib/email/service.ts")
       );
+      signal?.throwIfAborted();
       const result = await pollEmailOnce();
       await drainDetachedPumps(sourceRoot);
       return {
@@ -270,23 +307,32 @@ async function runBackgroundOperation(request, sourceRoot) {
       };
     }
     case "review-scheduler": {
+      const idle = await emptyTick(sourceRoot, request.operation, signal);
+      if (idle) return idle;
       const { runDueReviews } = await import(
         sourceUrl(sourceRoot, "lib/review/scheduler.ts")
       );
+      signal?.throwIfAborted();
       const result = await runDueReviews();
       return { operation: request.operation, ...result };
     }
     case "caldav-sync": {
+      const idle = await emptyTick(sourceRoot, request.operation, signal);
+      if (idle) return idle;
       const { runDueCaldavSyncs } = await import(
         sourceUrl(sourceRoot, "lib/calendar/caldav-scheduler.ts")
       );
+      signal?.throwIfAborted();
       const result = await runDueCaldavSyncs();
       return { operation: request.operation, ...result };
     }
     case "calendar-reminders": {
+      const idle = await emptyTick(sourceRoot, request.operation, signal);
+      if (idle) return idle;
       const { runCalendarReminders } = await import(
         sourceUrl(sourceRoot, "lib/calendar/reminders.ts")
       );
+      signal?.throwIfAborted();
       const result = await runCalendarReminders();
       return { operation: request.operation, ...result };
     }
@@ -296,6 +342,7 @@ async function runBackgroundOperation(request, sourceRoot) {
           import(sourceUrl(sourceRoot, "lib/ifixai-maintenance/config.ts")),
           import(sourceUrl(sourceRoot, "lib/ifixai-maintenance/loop.ts")),
         ]);
+      signal?.throwIfAborted();
       const config = readIfixAiMaintenanceConfig();
       if (!config.enabled) return { operation: request.operation, skipped: true };
       await runIfixAiMaintenanceOnce({ config, trigger: "background_interval" });
@@ -313,7 +360,7 @@ function whatsAppCredentialsPresent(sourceRoot) {
   );
 }
 
-async function gatewayStartupDecision(gateway, sourceRoot) {
+async function gatewayStartupDecision(gateway, sourceRoot, signal) {
   if (gateway === "telegram") {
     const [{ telegramFeatureEnabled }, { hasBotToken }, { getTelegramStore }] =
       await Promise.all([
@@ -321,6 +368,7 @@ async function gatewayStartupDecision(gateway, sourceRoot) {
         import(sourceUrl(sourceRoot, "lib/telegram/credentials.ts")),
         import(sourceUrl(sourceRoot, "lib/telegram/instance.ts")),
       ]);
+    signal?.throwIfAborted();
     const settings = getTelegramStore().settings();
     const running =
       telegramFeatureEnabled() &&
@@ -339,6 +387,7 @@ async function gatewayStartupDecision(gateway, sourceRoot) {
       import(sourceUrl(sourceRoot, "lib/whatsapp/instance.ts")),
       whatsAppCredentialsPresent(sourceRoot),
     ]);
+  signal?.throwIfAborted();
   const settings = getWhatsAppStore().settings();
   const running =
     whatsAppFeatureEnabled() &&
@@ -352,12 +401,13 @@ async function gatewayStartupDecision(gateway, sourceRoot) {
   };
 }
 
-async function gatewayExplicitDecision(request, sourceRoot) {
+async function gatewayExplicitDecision(request, sourceRoot, signal) {
   if (request.gateway === "telegram") {
     const [{ telegramFeatureEnabled }, { getTelegramStore }] = await Promise.all([
       import(sourceUrl(sourceRoot, "lib/telegram/config.ts")),
       import(sourceUrl(sourceRoot, "lib/telegram/instance.ts")),
     ]);
+    signal?.throwIfAborted();
     if (!telegramFeatureEnabled()) fail("Telegram is disabled for this installation.");
     const store = getTelegramStore();
     store.requireOwner(request.userId);
@@ -371,6 +421,7 @@ async function gatewayExplicitDecision(request, sourceRoot) {
     import(sourceUrl(sourceRoot, "lib/whatsapp/config.ts")),
     import(sourceUrl(sourceRoot, "lib/whatsapp/instance.ts")),
   ]);
+  signal?.throwIfAborted();
   if (!whatsAppFeatureEnabled()) fail("WhatsApp is disabled for this installation.");
   const store = getWhatsAppStore();
   store.requireOwner(request.userId);
@@ -381,10 +432,10 @@ async function gatewayExplicitDecision(request, sourceRoot) {
   };
 }
 
-async function runGatewayReconciliation(request, sourceRoot) {
+async function runGatewayReconciliation(request, sourceRoot, signal) {
   const decision = request.trigger === "startup"
-    ? await gatewayStartupDecision(request.gateway, sourceRoot)
-    : await gatewayExplicitDecision(request, sourceRoot);
+    ? await gatewayStartupDecision(request.gateway, sourceRoot, signal)
+    : await gatewayExplicitDecision(request, sourceRoot, signal);
   return {
     kind: "runtime-service-reconciliation",
     serviceId: `${request.gateway}-gateway`,
@@ -396,11 +447,12 @@ async function runGatewayReconciliation(request, sourceRoot) {
   };
 }
 
-async function runScheduleReconciliation(request, sourceRoot) {
+async function runScheduleReconciliation(request, sourceRoot, signal) {
   if (request.schedule === "skills-catalog-refresh") {
     const { configuredStaleMs } = await import(
       sourceUrl(sourceRoot, "lib/hermes/skills-catalog-store.ts")
     );
+    signal?.throwIfAborted();
     const intervalMs = configuredStaleMs();
     return {
       kind: "runtime-schedule-reconciliation",
@@ -421,6 +473,7 @@ async function runScheduleReconciliation(request, sourceRoot) {
     const { readIfixAiMaintenanceConfig } = await import(
       sourceUrl(sourceRoot, "lib/ifixai-maintenance/config.ts")
     );
+    signal?.throwIfAborted();
     const config = readIfixAiMaintenanceConfig();
     return {
       kind: "runtime-schedule-reconciliation",
@@ -439,6 +492,7 @@ async function runScheduleReconciliation(request, sourceRoot) {
       import(sourceUrl(sourceRoot, "lib/email/credentials.ts")),
       import(sourceUrl(sourceRoot, "lib/email/store.ts")),
     ]);
+  signal?.throwIfAborted();
   const settings = readSettings();
   if (
     request.trigger === "explicit" &&
@@ -479,15 +533,19 @@ export async function executeRuntimeV2BackgroundRequest({
   signal,
 }) {
   const validated = validateRuntimeV2BackgroundRequest(request, executionScope);
+  // A stop can arrive while a cold dynamic import is loading. Recheck just
+  // before invoking each operation, without skipping already-started cleanup.
+  signal?.throwIfAborted();
   if (validated.operation === "source-repair") {
     const { runSourceRepairJob } = await import(sourceUrl(sourceRoot, "lib/source-repair/service.ts"));
+    signal?.throwIfAborted();
     return runSourceRepairJob(validated.repairId, validated.userId, signal);
   }
   if (validated.operation === "gateway-reconcile") {
-    return runGatewayReconciliation(validated, sourceRoot);
+    return runGatewayReconciliation(validated, sourceRoot, signal);
   }
   if (validated.operation === "schedule-reconcile") {
-    return runScheduleReconciliation(validated, sourceRoot);
+    return runScheduleReconciliation(validated, sourceRoot, signal);
   }
-  return runBackgroundOperation(validated, sourceRoot);
+  return runBackgroundOperation(validated, sourceRoot, signal);
 }

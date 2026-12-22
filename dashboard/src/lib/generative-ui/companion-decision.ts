@@ -13,6 +13,7 @@
 // finished view is classified for usefulness before anyone sees it.
 
 import { parseExpression, split, tokenize, walkAST, type ASTNode } from "@openuidev/lang-core";
+import { companionExclusion, currentQuestion as requestText, wantsFunctionGraph } from "../hermes/answer-scope.ts";
 
 export type CompanionKind = "none" | "view" | "gadget" | "photos";
 
@@ -72,10 +73,9 @@ const NOT_A_PHOTO = /\b(?:diagram|figure|chart|graph|plot|illustration|schematic
 // A chart mentioned in a selected passage or a request to debug a slider
 // does not override the follow-up and recent-view rules.
 const CODE_TASK = /\b(?:fix|debug|refactor|implement|write|improve|update)\b[^.?!\n]*\b(?:code|script|ui component|css|tsx|react|javascript|typescript|python|html)\b/i;
-const requestText = (question: string) => question.split(/\n\n\(Asked about this highlighted passage:/)[0];
 export const asksToSee = (question: string): boolean => {
   const prompt = requestText(question);
-  return !CODE_TASK.test(prompt) && ASKS_TO_SEE.test(prompt);
+  return !CODE_TASK.test(prompt) && (ASKS_TO_SEE.test(prompt) || wantsFunctionGraph(prompt)) && !companionExclusion(prompt);
 };
 export const saysConfused = (question: string): boolean => CONFUSED.test(question);
 
@@ -104,14 +104,33 @@ function standsAlone(question: string): boolean {
 }
 
 export function viewRuledOut(question: string, opening = false): string | null {
-  if (CODE_TASK.test(requestText(question))) return "code_task";
+  const exclusion = companionExclusion(question);
+  if (exclusion) return exclusion;
+  const request = requestText(question);
+  if (CODE_TASK.test(request)) return "code_task";
   if (asksToSee(question)) return null;
-  if (WRITING_TASK.test(question)) return "writing_task";
-  if (DERIVATION.test(question)) return "derivation";
+  if (WRITING_TASK.test(request)) return "writing_task";
+  if (DERIVATION.test(request)) return "derivation";
   // A short question that opens a chat follows nothing: "How does a suspension
   // bridge carry its load?" was refused as a follow-up in the app.
   if (shortFollowUp(question) && !(opening && standsAlone(question))) return "short_followup";
   return null;
+}
+
+// The main answer can itself contain the requested curve. A lesson also
+// gives the router the actual quantities, names and picture, so it need
+// only read that answer once. Keep an early look for tools to keep and
+// use, explicit interactive work, and requests that could be either.
+const EXPLAINING = /^(?:(?:so|and|wait|but|okay|ok|then|please|now|actually)[, ]+)*(?:(?:(?:can|could|would) you |please )?(?:explain|derive|teach|compare|help me understand|walk me through)|what|why|how|when|where|which|does|do|is|are|was|would|can i|could i|if|suppose|imagine|i (?:don'?t|didn'?t|still|thought)|(?:i'?m|i am) (?:lost|confused))\b/i;
+const TOOL_INTENT = /\b(?:gadget|track(?:er)?|app|calculator|checklist|journal|log|dashboard|reus\w+|remember|save|record|keep|store|create|build|make|design|give me|i (?:need|want))\b/i;
+
+export function deferCompanion(question: string, opening = false): string | null {
+  if (wantsFunctionGraph(question)) return "inline_plot_pending";
+  const ruledOut = viewRuledOut(question, opening);
+  if (ruledOut) return ruledOut;
+  const prompt = requestText(question).trim();
+  if (asksToSee(prompt) || TOOL_INTENT.test(prompt)) return null;
+  return EXPLAINING.test(prompt) || saysConfused(prompt) ? "answer_pending" : null;
 }
 
 /** Reads the router's line of JSON; a bare word from an older prompt still counts. */
@@ -196,6 +215,8 @@ export function settleDecision(
 ): CompanionDecision {
   const none = (reason: string): CompanionDecision => ({ kind: "none", reason });
   const { question } = context;
+  const exclusion = companionExclusion(question);
+  if (exclusion) return none(exclusion);
   const asked = asksToSee(question);
   // Figures ride along with any choice: they are looked up in the reader's own
   // documents when nothing else is shown. A figure under every follow-up of a

@@ -39,6 +39,42 @@ test('an entirely seen inbox restores real history without replaying banners',()
   } finally {db.close();}
 });
 
+test('one alert for desktop work, real discoveries and briefs, with live bot names even in older history', t => {
+  const db = database();
+  t.after(() => db.close());
+  listPendingChatNotifications(db, 1);
+  db.exec(`UPDATE conversations SET title='Last question?',origin_label='Primary' WHERE id=1;
+    UPDATE conversations SET title='A generated title',origin_label='Bot' WHERE id=3;
+    CREATE TABLE bot_chats(user_id,bot_id,conversation_id);
+    CREATE TABLE conversation_bots(user_id,id,name);
+    INSERT INTO bot_chats VALUES(1,'helper',3);
+    INSERT INTO conversation_bots VALUES(2,'helper','Other owner'),(1,'helper','Sage');
+    INSERT INTO conversation_messages VALUES
+      (4,1,'desktop','user','What do I bring?','complete',NULL,'2026-10-10 11:00:00'),
+      (5,1,'desktop','assistant','Your lab book.','complete',NULL,'2026-10-10 11:00:01'),
+      (6,1,'external-event-6','assistant','Phone summary','complete','{"externalMessagingKind":"notification","noticeKind":"chat_response"}','2026-10-10 11:00:02'),
+      (7,1,'external-event-7','assistant','Morning!','complete','{"externalMessagingChannel":"telegram","initiativeBrief":true}','2026-10-10 11:00:03'),
+      (8,1,'external-event-8','assistant','A discovery','complete','{"externalMessagingChannel":"telegram","initiativeFindingId":7}','2026-10-10 11:00:04'),
+      (9,3,'desktop-2','assistant','Could not finish','failed',NULL,'2026-10-10 11:00:05'),
+      (10,1,'whatsapp-phone','assistant','Reply on phone','complete',NULL,'2026-10-10 11:00:06'),
+      (11,1,'external-outbound-11','assistant','Approval copy','complete','{"noticeKind":"chat_approval"}','2026-10-10 11:00:07'),
+      (12,1,'external-event-12','assistant','Question copy','complete','{"noticeKind":"chat_question"}','2026-10-10 11:00:08'),
+      (13,3,'run-a','user','Does my plot need units?','complete',NULL,'2026-10-10 11:00:09'),
+      (14,3,'run-b','user','An unrelated question','complete',NULL,'2026-10-10 11:00:10'),
+      (15,3,'run-a','assistant','Yes.','complete',NULL,'2026-10-10 11:00:11');`);
+  const pending = listPendingChatNotifications(db, 1);
+  assert.deepEqual(pending.map(r => [r.id, r.chatTitle]), [['msg_5','Bread'], ['msg_7','Bread'], ['msg_8','Bread'], ['msg_9','Sage'], ['msg_15','Sage']]);
+  assert.equal(pending[0].taskPrompt,'What do I bring?');
+  assert.equal(pending.at(-1).taskPrompt,'Does my plot need units?');
+  const previous = pending.map(r => ({...notificationHistoryItem(r), message:'An old question?'}));
+  for (const id of [6,10,11,12]) previous.push({...previous[0],id:'chat-notification:msg_'+id,notificationId:'msg_'+id});
+  saveNotificationHistory(db,1,previous);
+  db.exec("UPDATE conversation_bots SET name='Atlas' WHERE user_id=1");
+  assert.deepEqual(listNotificationHistory(db,1).map(r=>[r.notificationId,r.message]),
+    [['msg_15','Atlas'],['msg_9','Atlas'],['msg_8','Bread'],['msg_7','Bread'],['msg_5','Bread']]);
+  assert.equal(db.prepare("SELECT count(*) FROM conversation_messages").pluck().get(),15);
+});
+
 test('reading a notification retains it; clearing cannot be undone by stale delivery or bootstrap',()=>{
   const db=database();try {
     const record=listRecentChatNotifications(db,1).find(item=>item.id==='msg_1');

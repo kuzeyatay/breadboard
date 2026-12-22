@@ -118,14 +118,14 @@ test('saved prompts fill the draft without sending, and settings edit the saved 
   await page.getByRole('button', { name: 'Save prompt', exact: true }).click();
   await expect(page.getByRole('status')).toHaveText('Prompt saved.');
   assert.equal(writes.length, 1);
-  await page.getByRole('button', { name: '← Back', exact: true }).click();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
   await promptList.getByRole('button', { name: /^Review revised notes/ }).click();
   await expect(draft).toHaveValue(prompt.content);
 
   await openPrompts();
   await page.getByRole('button', { name: 'Saved prompts settings', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Manage prompts', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '← Back', exact: true }).click();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.getByRole('textbox', { name: 'Search prompts' }).press('Enter');
   await expect(draft).toBeFocused();
   await expect(draft).toHaveValue(prompt.content);

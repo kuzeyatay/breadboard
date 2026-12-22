@@ -16,6 +16,8 @@ import {
 } from "@/lib/knowledge";
 import { publishQuartzAfterMutation } from "@/lib/quartz-publish";
 import { acquireGardenMutationLease, assertGardenMutationWritePaths } from "@/lib/garden-mutation-lease";
+import { replaceGardenDocument } from "@/lib/garden-document-write";
+import { waitForGardenWrite } from "@/lib/garden-write-wait";
 import {
   requireOwnedClusterFromSlug,
   requireReadableClusterFromSlug,
@@ -370,14 +372,15 @@ export async function PATCH(
   const gardenDir = path.resolve(context.contentPath, context.clusterSlug);
   let lease: ReturnType<typeof acquireGardenMutationLease>;
   try {
-    lease = acquireGardenMutationLease(gardenDir, "update-document", {
-      paths: [path.relative(externalRuntimePortableRealpath(gardenDir), externalRuntimePortableRealpath(context.filePath))],
-    });
+    const relative = path.relative(gardenDir, context.filePath);
+    lease = await waitForGardenWrite(() => acquireGardenMutationLease(gardenDir, "update-document", {
+      paths: [relative], singleDocument: true,
+    }), request.signal);
   } catch (error) {
     return routeErrorResponse(error);
   }
   try {
-    let content = fs.readFileSync(context.filePath, "utf-8");
+    let content = await fs.promises.readFile(context.filePath, { encoding: "utf8", signal: request.signal });
     const previousContent = content;
     const previousRevision = quartzDocumentRevision(content);
     if (body.baseRevision !== undefined && body.baseRevision !== previousRevision) {
@@ -457,7 +460,7 @@ export async function PATCH(
       content = markPageEdit(previousContent, content, "human", parseEditorProvenance(body.provenance));
     }
     if (content === previousContent) return json({ success: true, slug: context.slug, title, flagColor, tags, revision: previousRevision });
-    fs.writeFileSync(context.filePath, content, "utf-8");
+    await replaceGardenDocument(gardenDir, context.filePath, content, lease, request.signal);
     refreshClusterIndex(context.contentPath, context.clusterSlug, { migrateSources: false });
     lease.release();
     void publishQuartzAfterMutation(
@@ -466,12 +469,15 @@ export async function PATCH(
     ).catch(error => console.error("[garden] Document saved; publication failed:", error));
 
     return json({ success: true, slug: context.slug, title, flagColor, tags, revision: quartzDocumentRevision(content) });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return json({ error: "Document not found" }, { status: 404 });
+    }
+    return routeErrorResponse(error);
   } finally {
     lease.release();
   }
 }
-
-const MAX_LIVE_RENDER_CHARS = 300_000;
 
 export async function GET(
   request: Request,
@@ -482,21 +488,17 @@ export async function GET(
 
   const content = await fs.promises.readFile(context.filePath, "utf-8");
   const { body } = quartzDocumentParts(content);
-  // Whole books already have a published copy. Keep the existing fallback
-  // and run interactive rendering and link discovery in the reader process.
-  let renderSkipped = content.length > MAX_LIVE_RENDER_CHARS ? "large" : undefined;
   let reader;
-  if (new URL(request.url).searchParams.get("render") === "1" && !renderSkipped) {
+  if (new URL(request.url).searchParams.get("render") === "1") {
+    // A newly saved note may have no published copy yet, regardless of size.
+    // The reader worker handles cancellation, timeouts and long-document layout.
     try {
       reader = await (await import("@/lib/quartz-read-client")).renderQuartz("document", {
         content,
         relativePath: path.relative(externalRuntimePortableRealpath(context.contentPath), externalRuntimePortableRealpath(context.filePath)).replace(/\\/g, "/"),
         contentRoot: externalRuntimePortableRealpath(context.contentPath).replace(/\\/g, "/"),
       }, request.signal);
-    } catch (error) {
-      if ((error as { status?: number }).status !== 503) throw error;
-      renderSkipped = "busy";
-    }
+    } catch (error) { return routeErrorResponse(error); }
   }
   return json({
     success: true,
@@ -512,7 +514,6 @@ export async function GET(
     tags: frontmatterArrayValue(parseFrontmatter(content), "semanticHints"),
     body,
     reader,
-    ...(renderSkipped ? { renderSkipped } : {}),
   });
 }
 
@@ -546,19 +547,31 @@ export async function DELETE(
   if (!clusterDir) return json({ error: "Invalid path" }, { status: 400 });
 
   let lease: ReturnType<typeof acquireGardenMutationLease>;
+  let version: string | undefined;
+  const changed = () => json({ error: "This page changed. Review it before deleting." }, { status: 412 });
   try {
-    const beforeDelete = parseFrontmatter(fs.readFileSync(context.filePath, "utf-8"));
-    lease = acquireGardenMutationLease(clusterDir, "delete-document", {
+    const original = await fs.promises.readFile(context.filePath, { encoding: "utf8", signal: request.signal });
+    version = `"${quartzDocumentRevision(original)}"`;
+    const expected = request.headers.get("If-Match");
+    if (expected && expected !== version) return changed();
+    const beforeDelete = parseFrontmatter(original);
+    lease = await waitForGardenWrite(() => acquireGardenMutationLease(clusterDir, "delete-document", {
       // Source deletion can cascade into managed documents and assets.
       paths: frontmatterStringValue(beforeDelete, "knowledge_type") === "source-document"
         ? undefined
-        : [path.relative(externalRuntimePortableRealpath(clusterDir), externalRuntimePortableRealpath(context.filePath))],
-    });
+        : [path.relative(clusterDir, context.filePath)],
+    }), request.signal);
   } catch (error) {
-    return routeErrorResponse(error);
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return json({ error: "Document not found" }, { status: 404 });
+    const response = routeErrorResponse(error);
+    if (version && response.status === 409) response.headers.set("ETag", version);
+    return response;
   }
   try {
-    const data = parseFrontmatter(fs.readFileSync(context.filePath, "utf-8"));
+    if (!fs.existsSync(context.filePath)) return json({ error: "Document not found" }, { status: 404 });
+    const current = fs.readFileSync(context.filePath, "utf-8");
+    if (`"${quartzDocumentRevision(current)}"` !== version) return changed();
+    const data = parseFrontmatter(current);
     const knowledgeType = frontmatterStringValue(data, "knowledge_type");
     const isSourceDocument = knowledgeType === "source-document";
     const deletePlan = isSourceDocument
@@ -582,6 +595,7 @@ export async function DELETE(
       { filePath: string; relPath: string }
     >();
     for (const item of walkClusterMarkdown(clusterDir)) {
+      if (item.entry.replace(/\.md$/i, "") === context.slug && item.filePath !== context.filePath) continue;
       entryBySlug.set(item.entry.replace(/\.md$/i, ""), {
         filePath: item.filePath,
         relPath: item.relPath,

@@ -7,6 +7,7 @@ import { transcriptsToRelease } from "../src/lib/conversations/transcript-cache.
 import { MIN_WINDOW_CHAT_ROWS, windowAnchor } from "../src/lib/conversations/garden-chat-window.ts";
 import { cacheWeight } from "../src/lib/cache-weight.ts";
 import { releaseCanvasPixels } from "../src/app/components/canvas-resource.ts";
+import { STAGE_GESTURES } from "../src/app/components/effects/broski/broski-stage.ts";
 import { dashboardResourceCounters } from "../scripts/runtime-v2-dashboard-diagnostics.mjs";
 import * as interactions from "../src/lib/performance/interaction-trace.ts";
 import * as summary from "../src/lib/performance/summary.ts";
@@ -208,12 +209,12 @@ test("Garden restores the selected row while drafts, saves, active jobs and stal
     isGenerating: false, isSavingNote: false, isUploading: false, uploadFiles: [], isForking: false, creatingFolder: false,
     movingSlug: null, showNewNote: false, linkDialogOpen: false, mediaDialogOpen: false, savingLink: false,
     savingFlagSlug: null, linkImportTasks: [], highlightsSettled: () => true,
-    document: { querySelector: () => null, querySelectorAll: () => [] }, starredJumpRows: [1,2,3], textareaRef: ref(null),
+    document: { querySelector: () => null, querySelectorAll: () => [] }, transcriptRows: [1,2,3], textareaRef: ref(null),
     scrollToMessage: index => { assert.equal(index, 2); },
   };
   const create = overrides => adapter("gardens/[clusterSlug]/workspace-client.tsx", { ...context, ...overrides });
   const rows = Array.from({ length: 64 }, (_, i) => ({ message: { id: "msg_" + (i + 1), content: "private" } }));
-  const long = { chatWindowEnabled: true, clusterVisibility: "private", starredJumpRows: rows,
+  const long = { chatWindowEnabled: true, clusterVisibility: "private", transcriptRows: rows,
     messages: rows.map(r => r.message), MIN_WINDOW_CHAT_ROWS, windowAnchor };
   const anchored = create(long).snapshot();
   assert.equal(anchored.anchor, "2.msg_3");
@@ -343,7 +344,7 @@ test("nested PDF.js editor event details preserve undo and redo across selection
   assert.equal(redo.current, true);
 });
 
-function fixture(trace = "1") {
+function fixture(trace = "1", presentedWorkEnabled = true) {
   const window = new EventTarget();
   const document = Object.assign(new EventTarget(), {
     hidden: false, documentElement: { dataset: {} }, getSelection: () => null,
@@ -367,7 +368,7 @@ function fixture(trace = "1") {
     isAmbientTabPresented: () => state.visibleIds.includes(state.selfId),
   };
   const work = load("lib/presented-work.ts", {
-    "./desktop-browser-tabs.ts": bridge, "./resource-experiments.ts": { presentedWorkEnabled: true },
+    "./desktop-browser-tabs.ts": bridge, "./resource-experiments.ts": { presentedWorkEnabled },
   }, globals);
   let now = 0;
   const performanceClient = load("lib/performance/client.ts", {
@@ -389,6 +390,75 @@ function fixture(trace = "1") {
   }
   return { work, queue, state, lifecycle, present, hide, globals, timers, frames, listeners, window, document, advance(ms) { now += ms; } };
 }
+
+test("covered Broski skips layout and GPU work but returns with the uninterrupted pose and theme", () => {
+  function run(cover) {
+    const f = fixture("0", false);
+    let copies = 0, layouts = 0, commands = 0;
+    const gl = new Proxy({}, { get: (_, property) => (...args) => {
+      commands++;
+      if (property === "isContextLost") return false;
+      if (property === "getUniformLocation") return args[1];
+      return true;
+    } });
+    f.document.createElement = () => ({ getContext: () => gl });
+    const canvas = {
+      get clientWidth() { layouts++; return 60; },
+      clientHeight: 60,
+      getContext: () => ({ clearRect() {}, drawImage() { copies++; } }),
+    };
+    let visibility;
+    class VisibilityObserver {
+      constructor(callback) { visibility = callback; }
+      observe(target) { assert.equal(target, canvas); }
+      disconnect() { visibility = null; }
+    }
+    const engine = load("app/components/effects/broski/broski-engine.ts", {
+      "./broski-stage.ts": { STAGE_GESTURES },
+      "../../../../lib/presented-work.ts": f.work,
+    }, {
+      ...f.globals,
+      IntersectionObserver: VisibilityObserver,
+      Math: Object.assign(Object.create(Math), { random: () => 0.4 }),
+    });
+    const it = engine.newBroskiInstance(canvas, false);
+    const unregister = engine.registerBroski(it);
+    let now = 0;
+    function tick() {
+      assert.equal(f.frames.size, 1);
+      const [[id, frame]] = f.frames;
+      f.frames.delete(id);
+      frame(now += 16);
+    }
+    visibility([{ isIntersecting: true }, { isIntersecting: false }]);
+    tick();
+    assert.deepEqual([layouts, copies], [0, 0]);
+    visibility([{ isIntersecting: false }, { isIntersecting: true }]);
+    tick();
+    assert.equal(copies, 1);
+    const initial = commands;
+    if (cover) f.present(2, [2]);
+    it.dark = 1;
+    for (let n = 0; n < 180; n++) {
+      if (n === 150) it.engine.perform("giggle");
+      tick();
+    }
+    if (cover) assert.deepEqual([commands, layouts, copies], [initial, 1, 1]);
+    const previous = copies;
+    f.present(1, [2]); // incoming
+    tick();
+    f.present(2, [1, 2]); // split
+    tick();
+    f.hide(true);
+    tick();
+    assert.equal(copies, previous + 2);
+    unregister();
+    assert.equal(visibility, null);
+    assert.equal(f.frames.size, 0);
+    return [it.engine.pose, it.darkSpring.value];
+  }
+  assert.deepEqual(run(true), run(false));
+});
 
 test("a read-only restore hint runs once and is cancelled on input, auth, hide, unmount or a full restore", () => {
   for (const reason of ["input", "account", "hide", "unmount", "ready"]) {
@@ -609,6 +679,88 @@ test("failed sleep rolls back and a failed wake still resumes independent subscr
   broken.stop();
   normal.stop();
   dispose();
+});
+
+test("only opted-in polls wait while a focused or unfocused desktop window is minimized", () => {
+  for (const enabled of [false, true]) {
+    const f = fixture("0", enabled);
+    let quiet = 0, required = 0, ordinary = 0;
+    const polls = [
+      f.work.presentedInterval(() => quiet++, 5_000, { deferCovered: true, focus: true }),
+      f.work.presentedInterval(() => required++, 5_000, { deferCovered: true, keepAlive: () => true }),
+      f.work.presentedInterval(() => ordinary++, 5_000),
+    ];
+    const tick = () => { for (const timer of [...f.timers.values()]) timer.fn(); };
+    const minimize = value => {
+      f.state.windowMinimized = value;
+      f.present(2, [1, 2]);
+    };
+    f.state.windowFocused = false;
+    f.present(2, [1, 2]);
+    tick();
+    assert.deepEqual([quiet, required, ordinary], [1, 1, 1], "an unfocused visible split stays live");
+    minimize(true);
+    assert.equal(f.work.pagePresented(), true, "drawing and tab restoration keep their presentation policy");
+    for (let i = 0; i < 60; i++) tick();
+    assert.deepEqual([quiet, required, ordinary], [1, 61, 61]);
+    minimize(false);
+    f.window.dispatchEvent(new Event("focus"));
+    assert.equal(quiet, 2, "one catch-up on restore even if focus follows");
+    tick();
+    assert.equal(quiet, 3);
+    minimize(true);
+    f.present(2, [2]);
+    f.state.windowMinimized = false;
+    f.present(2, [2]);
+    tick();
+    assert.equal(quiet, 3, "a covered pane stays deferred when a different tab returns");
+    f.present(1, [2]);
+    assert.equal(quiet, 4, "the incoming pane catches up once");
+    minimize(true);
+    for (const poll of polls) poll.stop();
+    minimize(false);
+    assert.equal(quiet, 4);
+    assert.equal(f.timers.size + f.listeners.size, 0);
+  }
+});
+
+test("a native window behind a tab delays only opted-in polls and catches up once when due", () => {
+  const f = fixture("0", false);
+  let reads = 0, active = 0, ordinary = 0;
+  const quiet = f.work.presentedInterval(() => reads++, 3_000, { deferCovered: true, focus: true });
+  const critical = f.work.presentedInterval(() => active++, 3_000, { deferCovered: true, keepAlive: () => true });
+  const normal = f.work.presentedInterval(() => ordinary++, 3_000);
+  const tick = () => { for (const t of f.timers.values()) t.fn(); };
+  for (let i = 0; i < 100; i++) {
+    f.present(2, [2]);
+    f.present(1, [1]);
+  }
+  assert.equal(reads, 0);
+  f.present(2, [2]);
+  assert.equal(f.document.hidden, false);
+  for (let i = 0; i < 20; i++) tick();
+  assert.deepEqual([reads, active, ordinary], [0, 20, 20]);
+  f.present(2, [1, 2]);
+  f.window.dispatchEvent(new Event("focus"));
+  assert.equal(reads, 1);
+  tick();
+  f.present(1, [2]);
+  tick();
+  assert.equal(reads, 3, "visible split and incoming tab remain current");
+  f.present(2, [2]);
+  tick();
+  f.hide(true);
+  f.present(1, [1]);
+  assert.equal(reads, 3);
+  f.hide(false);
+  f.window.dispatchEvent(new Event("focus"));
+  assert.equal(reads, 4, "simultaneous visibility and focus catch up once");
+  f.present(2, [2]);
+  tick();
+  quiet.stop(); critical.stop(); normal.stop();
+  f.present(1, [1]);
+  assert.equal(reads, 4);
+  assert.equal(f.timers.size + f.listeners.size, 0);
 });
 
 test("covered intervals stop, keep active work, respect split and arriving panes and coalesce 100 resumes", () => {

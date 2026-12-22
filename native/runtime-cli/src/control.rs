@@ -727,7 +727,7 @@ impl BoundControlListener {
         let (fatal_sender, fatal_receiver) = mpsc::channel::<ControlError>();
         let listener = &self.listener;
         let authority = self.authority.as_str();
-        eprintln!(
+        breadboard_runtime_core::runtime_log!(
             "[runtime-control] bounded admission configured preludeDeadlineMs={} bodyDeadlineMs={} dashboardHandlers={} outerHandlers={}",
             request_prelude_deadline.as_millis(),
             REQUEST_DEADLINE.as_millis(),
@@ -741,7 +741,7 @@ impl BoundControlListener {
                 }
                 if active.load(Ordering::Acquire) >= MAX_ACTIVE_CONNECTIONS {
                     if !OUTER_SATURATION_REPORTED.swap(true, Ordering::AcqRel) {
-                        eprintln!(
+                        breadboard_runtime_core::runtime_log!(
                             "[runtime-control] outer admission saturated active={MAX_ACTIVE_CONNECTIONS}"
                         );
                     }
@@ -863,7 +863,7 @@ where
         ControlAuthorityRole::Dashboard => {
             let Some(guard) = DashboardConnectionGuard::try_acquire(active_dashboard) else {
                 if !DASHBOARD_SATURATION_REPORTED.swap(true, Ordering::AcqRel) {
-                    eprintln!(
+                    breadboard_runtime_core::runtime_log!(
                         "[runtime-control] dashboard admission saturated active={MAX_ACTIVE_DASHBOARD_CONNECTIONS}"
                     );
                 }
@@ -2932,7 +2932,7 @@ fn reserve_connection_diagnostic() -> bool {
 
 fn report_connection_io(stage: &'static str, error: &io::Error) {
     if reserve_connection_diagnostic() {
-        eprintln!(
+        breadboard_runtime_core::runtime_log!(
             "[runtime-control] connection io failure stage={stage} kind={:?}",
             error.kind()
         );
@@ -2944,21 +2944,21 @@ fn report_request_failure(stage: &'static str, error: &RequestError) {
         return;
     }
     match error {
-        RequestError::Io(error) => eprintln!(
+        RequestError::Io(error) => breadboard_runtime_core::runtime_log!(
             "[runtime-control] request failure stage={stage} class=io kind={:?}",
             error.kind()
         ),
         RequestError::Deadline => {
-            eprintln!("[runtime-control] request failure stage={stage} class=deadline")
+            breadboard_runtime_core::runtime_log!("[runtime-control] request failure stage={stage} class=deadline")
         }
         RequestError::Closed => {
-            eprintln!("[runtime-control] request failure stage={stage} class=closed")
+            breadboard_runtime_core::runtime_log!("[runtime-control] request failure stage={stage} class=closed")
         }
         RequestError::Oversized => {
-            eprintln!("[runtime-control] request failure stage={stage} class=oversized")
+            breadboard_runtime_core::runtime_log!("[runtime-control] request failure stage={stage} class=oversized")
         }
         RequestError::Malformed => {
-            eprintln!("[runtime-control] request failure stage={stage} class=malformed")
+            breadboard_runtime_core::runtime_log!("[runtime-control] request failure stage={stage} class=malformed")
         }
     }
 }

@@ -53,13 +53,14 @@ test('Terminal drag follows the pointer without rerendering the chat; its grip a
   },[height,isResizing]);
   window.resetDock=()=>{cancelGlide();setHeight(42)};
   window.interruptGlide=()=>{setHeight(600);setGlideBox(600);setGlide('opening');setGlideShift(200)};
-  return <><section ref={dockRef} data-terminal-dock className="bb-terminal-dock"
+  return <><div ref={frameRef} data-terminal-dock-frame className="bb-terminal-dock-frame" style={frameStyle}><section ref={dockRef} data-terminal-dock className="bb-terminal-dock"
     data-terminal-collapsed={!isOpen&&!glide} style={terminalStyle}>
     <Outline targetRef={dockRef}/>
     <header onPointerDown={handleResizeStart} onPointerMove={handleResizeMove}
       onPointerUp={handleResizeEnd} onPointerCancel={handleResizeEnd} onLostPointerCapture={handleResizeEnd}>Terminal</header>
+    <div id="fixed-probe" style={{position:'fixed',left:10,top:20,width:5,height:5}}/>
     {isOpen&&<div data-terminal-body><aside>Chats</aside><main>{Array.from({length:1500},(_,i)=><p key={i}>Message {i}</p>)}</main></div>}
-   </section><Handle positionRef={handlePositionRef} dockStyle={terminalStyle} resizing={isResizing}
+   </section></div><Handle positionRef={handlePositionRef} dockStyle={handleStyle} resizing={isResizing}
     open={dockFullyOpen()} onToggle={()=>toggleDock(!dockFullyOpen())} onResizeStart={handleResizeStart} onResizeMove={handleResizeMove} onResizeEnd={handleResizeEnd}/></>;
  }
  const app=createRoot(document.getElementById('root'));app.render(<Demo/>);window.unmountDock=()=>app.unmount();
@@ -86,7 +87,7 @@ test('Terminal drag follows the pointer without rerendering the chat; its grip a
   await page.addStyleTag({content:css+outlineCss+dragCss+`
    :root{--terminal-bar-radius:20px;--terminal-collapsed-height:42px;--botanical:#73aa91;--terminal-bar:#26221a;--paper-surface:rgba(20,40,30,.6)}
    body{background:linear-gradient(125deg,#d6d1a0,#66977e)}
-   [data-terminal-dock]{position:fixed;inset:auto 0 0;display:flex;flex-direction:column;overflow:hidden;border-top:1px solid;color:white}
+   [data-terminal-dock]{position:absolute;inset:auto 0 0;pointer-events:auto;display:flex;flex-direction:column;overflow:hidden;border-top:1px solid;color:white}
    header{flex-shrink:0;height:42px;background:#26221a;padding:10px;touch-action:none}
    [data-terminal-body]{display:flex;flex:1;min-height:0}aside{width:180px;background:#25342a}main{flex:1;overflow:auto}
    html[data-artifact-dock=open] [data-terminal-dock],html[data-artifact-dock=open] [data-terminal-handle-position]{right:300px!important}
@@ -102,6 +103,14 @@ test('Terminal drag follows the pointer without rerendering the chat; its grip a
   const aligned=async()=>{await settle();const g=await geometry();assert.equal(g.grip,g.edge+2);assert.deepEqual(g.view,[g.width,g.height]);return g};
   const start=async()=>{const b=await handle.boundingBox();const x=b.x+b.width/2,y=b.y+b.height/2;await page.mouse.move(x,y);await page.mouse.down();return{x,y}};
   await expect(handle).toBeVisible();await aligned();
+  // The frame is promoted for good and covers the viewport, so a fixed menu in
+  // the dock lands where the viewport puts it, and the dock never moves itself.
+  const frame=()=>page.evaluate(()=>{
+   const f=document.querySelector('[data-terminal-dock-frame]'),d=document.querySelector('[data-terminal-dock]');
+   const r=f.getBoundingClientRect(),probe=document.getElementById('fixed-probe').getBoundingClientRect();
+   return {willChange:getComputedStyle(f).willChange,rect:[r.x,r.y,r.width,r.height],dock:getComputedStyle(d).transform,probe:[probe.x,probe.y]};
+  });
+  assert.deepEqual(await frame(),{willChange:'transform',rect:[0,0,1100,800],dock:'none',probe:[10,20]});
   let p=await start();await page.mouse.move(p.x,p.y-80);let g=await aligned();
   assert.equal(g.height,122,'small drag follows the pointer without snapping');
   await expect(page.locator('[data-terminal-body]')).toBeHidden();
@@ -120,6 +129,7 @@ test('Terminal drag follows the pointer without rerendering the chat; its grip a
   assert.equal(g.height,542);assert.equal(g.saves,1);assert.equal(await dock.getAttribute('data-terminal-resizing'),null);
   assert.equal(await dock.evaluate(e=>e.style.getPropertyValue('--terminal-drag-height')),'');
   await handle.click();await expect(dock).toHaveCSS('height','736px');await aligned();
+  assert.deepEqual(await frame(),{willChange:'transform',rect:[0,0,1100,800],dock:'none',probe:[10,20]});
   await handle.click();await expect(dock).toHaveCSS('height','42px');await aligned();
   await handle.click();await expect(dock).toHaveCSS('height','736px');
   await page.evaluate(()=>window.resetDock());await expect(dock).toHaveCSS('height','42px');
@@ -134,6 +144,19 @@ test('Terminal drag follows the pointer without rerendering the chat; its grip a
   await handle.focus();await page.keyboard.press('Enter');await expect(dock).toHaveCSS('height','736px');await aligned();
   await page.evaluate(()=>window.interruptGlide());await page.waitForTimeout(450);
   p=await start();await page.mouse.move(p.x,p.y-50);g=await aligned();assert.equal(g.height,450,'drag picks up the visible edge of an interrupted glide');await page.mouse.up();await aligned();
+  // The glide moves the frame, not the dock, and a drag stops the frame at
+  // once, before React has heard about the drag. (Holding it restarts the
+  // frame's transition, so this runs on a glide nothing else measures.)
+  await page.evaluate(()=>window.interruptGlide());await page.waitForTimeout(450);
+  const gliding=await page.evaluate(()=>{
+   const f=document.querySelector('[data-terminal-dock-frame]'),d=document.querySelector('[data-terminal-dock]');
+   const state={frame:getComputedStyle(f).transform,dock:getComputedStyle(d).transform,willChange:getComputedStyle(f).willChange};
+   d.dataset.terminalResizing='true';state.held=getComputedStyle(f).transform;delete d.dataset.terminalResizing;
+   return state;
+  });
+  const offset=Number(/^matrix\(1, 0, 0, 1, 0, ([\d.]+)\)$/.exec(gliding.frame)?.[1]);
+  assert.ok(offset>150&&offset<=200,'the frame carries the glide: '+gliding.frame);
+  assert.deepEqual({...gliding,frame:undefined},{frame:undefined,dock:'none',willChange:'transform',held:'none'});
   p=await start();await page.mouse.move(p.x,p.y-30);await page.evaluate(()=>window.unmountDock());await page.mouse.up();await settle();
   assert.equal(await page.evaluate(()=>document.body.style.userSelect),'');assert.deepEqual(errors,[]);
  }finally{await browser.close()}

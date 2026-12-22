@@ -12,6 +12,7 @@ export function openRuntimeSqliteDatabase(input: {
   readonly authorityRoot: string;
   readonly candidate: string;
   readonly filename: string;
+  readonly readOnly?: boolean;
 }): Database.Database {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(input.filename)) {
     throw new TypeError("The Runtime SQLite filename is invalid.");
@@ -26,6 +27,11 @@ export function openRuntimeSqliteDatabase(input: {
     relative.startsWith(`..${path.sep}`)
   ) {
     throw new TypeError("The Runtime SQLite path is outside its authority.");
+  }
+  if (input.readOnly) {
+    return Reflect.construct(Database, [
+      candidate, { readonly: true, fileMustExist: true, timeout: 50 },
+    ]) as Database.Database;
   }
   const database = Reflect.construct(Database, [candidate]) as Database.Database;
   // Only an empty database can change this without a full rebuild. Existing

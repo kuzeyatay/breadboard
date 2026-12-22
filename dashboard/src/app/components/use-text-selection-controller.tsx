@@ -6,7 +6,7 @@ import {
   normalizeChatHighlightNote,
   type ChatHighlightColor,
 } from "@/lib/chat-highlights";
-import { chatQuestionSelections, chatTextSelectionsOverlap, normalizeChatTextSelectionReference, wholeMessageReply, type ChatTextSelectionReference } from "@/lib/chat-text-selection";
+import { appendMessageReply, chatQuestionSelections, chatTextSelectionsOverlap, normalizeChatTextSelectionReference, removeMessageReply, wholeMessageReply, type ChatTextSelectionReference } from "@/lib/chat-text-selection";
 import type { ChatTokenUsage } from "@/lib/chat-token-usage";
 import { reusableChatAttachments, type ChatAttachment, type ChatMessageAttachment } from "@/lib/chat-attachments";
 import type { VerificationSummary } from "@/lib/hermes/evidence";
@@ -14,6 +14,7 @@ import type { ChatTextAnnotation } from "./chat-markdown";
 import { ChatSelectionMenu, InlineSelectionAnswerPopover, type ChatTextSelectionCandidate, type FloatingAnchorRect } from "./chat-text-selection-ui";
 import { TextHighlightSaveStatus } from "./text-highlight-save-status";
 import { useTextHighlights } from "./use-text-highlights";
+import { closeInlineAnswer, openInlineAnswer, type InlineAnswerTree } from "@/lib/open-inline-answers";
 
 export interface SelectableChatMessage {
   id: string;
@@ -145,10 +146,10 @@ export function useTextSelectionController({ scope, conversationId, canStar, per
     return result;
   }, [chatSelections, highlights, threads]);
 
-  const retainParents = useCallback((current: OpenAnswer[], sourceId: string) => {
-    const parent = current.findIndex(open => threads.get(open.id)?.answer?.id === sourceId);
-    return parent < 0 ? [] : current.slice(0, parent + 1);
-  }, [threads]);
+  const tree = useMemo<InlineAnswerTree>(() => ({
+    sourceOf: id => threads.get(id)?.selection.sourceMessageId,
+    answerOf: id => threads.get(id)?.answer?.id,
+  }), [threads]);
 
   const openAnnotation = useCallback((id: string, anchor: FloatingAnchorRect, toggle = true) => {
     if (chatSelections.has(id)) {
@@ -165,28 +166,26 @@ export function useTextSelectionController({ scope, conversationId, canStar, per
     const highlight = highlights.find(item => item.id === id);
     const thread = threads.get(id);
     if (highlight) {
-      setOpenAnswers(current => retainParents(current, highlight.sourceMessageId));
       setMenu({ ...highlight, anchor });
     } else if (thread) {
       setMenu(null);
       const openIndex = openAnswers.findIndex(answer => answer.id === id);
       if (toggle && openIndex >= 0) {
-        setOpenAnswers(current => current.slice(0, openIndex));
+        setOpenAnswers(current => closeInlineAnswer(current, id, tree));
         window.getSelection()?.removeAllRanges();
         return;
       }
-      setOpenAnswers(current => [...retainParents(current, thread.selection.sourceMessageId), { id, anchor }]);
+      setOpenAnswers(current => openInlineAnswer(current, { id, anchor }));
     }
     window.getSelection()?.removeAllRanges();
-  }, [chatSelections, messages, onOpenChatQuestion, composerRef, highlights, onBeginQuestion, openAnswers, retainParents, threads]);
+  }, [chatSelections, messages, onOpenChatQuestion, composerRef, highlights, onBeginQuestion, openAnswers, threads, tree]);
 
   const receiveSelection = useCallback((selection: ChatTextSelectionCandidate) => {
     if (!scope) return;
     const answer = annotations.get(selection.sourceMessageId)?.find(item => item.kind === "answer" && chatTextSelectionsOverlap(item, selection));
     if (answer) { openAnnotation(answer.id, selection.anchor, false); return; }
-    setOpenAnswers(current => retainParents(current, selection.sourceMessageId));
     setMenu(selection);
-  }, [annotations, openAnnotation, retainParents, scope]);
+  }, [annotations, openAnnotation, scope]);
 
   const closeMenu = useCallback(() => setMenu(null), []);
   function clearMenu() {
@@ -230,7 +229,11 @@ export function useTextSelectionController({ scope, conversationId, canStar, per
     });
     clearMenu();
   }
-  function cancelQuestion() {
+  function cancelQuestion(replyId?: string) {
+    if (replyId) {
+      setComposerSelection(current => removeMessageReply(current, replyId));
+      return;
+    }
     if (composerSelection && !threads.get(composerSelection.id)?.question) {
       setSavedSelections(current => current.filter(item => item.id !== composerSelection.id));
     }
@@ -242,7 +245,7 @@ export function useTextSelectionController({ scope, conversationId, canStar, per
     if (mode === "inline") {
       removeOverlapping(selection);
       setSavedSelections(current => [...current, selection]);
-      setOpenAnswers(current => [...retainParents(current, selection.sourceMessageId), { id: selection.id, anchor: menu.anchor }]);
+      setOpenAnswers(current => openInlineAnswer(current, { id: selection.id, anchor: menu.anchor }));
     } else {
       cancelQuestion();
       setOpenAnswers([]);
@@ -259,7 +262,7 @@ export function useTextSelectionController({ scope, conversationId, canStar, per
     if (!selection) return;
     setMenu(null);
     setOpenAnswers([]);
-    setComposerSelection(selection);
+    setComposerSelection(current => appendMessageReply(current, selection));
     onBeginQuestion();
     window.getSelection()?.removeAllRanges();
     window.setTimeout(() => composerRef.current?.focus(), 0);
@@ -268,7 +271,7 @@ export function useTextSelectionController({ scope, conversationId, canStar, per
   function deleteAnswer(id: string) {
     setSavedSelections(current => current.filter(item => item.id !== id));
     setDeleted(current => [...new Set([...current, id])]);
-    setOpenAnswers(current => current.slice(0, current.findIndex(item => item.id === id)));
+    setOpenAnswers(current => closeInlineAnswer(current, id, tree));
     setComposerSelection(current => current?.id === id ? null : current);
   }
 
@@ -289,13 +292,12 @@ export function useTextSelectionController({ scope, conversationId, canStar, per
     if (!existing) setSavedSelections(current => [...current, selection]);
     setMenu(null);
     setOpenAnswers(current => {
-      const openIndex = current.findIndex(open => open.id === selection.id);
-      if (openIndex >= 0 && !again) return current.slice(0, openIndex);
-      return [...retainParents(current, selection.sourceMessageId),
-        { id: selection.id, anchor, newQuestion: again && existing?.question !== undefined ? Date.now() : undefined }];
+      if (!again && current.some(open => open.id === selection.id)) return closeInlineAnswer(current, selection.id, tree);
+      return openInlineAnswer(current,
+        { id: selection.id, anchor, newQuestion: again && existing?.question !== undefined ? Date.now() : undefined });
     });
     window.getSelection()?.removeAllRanges();
-  }, [replyThreadFor, retainParents, setSavedSelections]);
+  }, [replyThreadFor, setSavedSelections, tree]);
   // Which earlier question/answer pair a highlight shows; absent = the newest.
   const [attemptChoice, setAttemptChoice] = useState<Record<string, number>>({});
 
@@ -307,7 +309,7 @@ export function useTextSelectionController({ scope, conversationId, canStar, per
       onHighlightColor={highlight} onRemoveHighlight={() => { removeOverlapping(menu); clearMenu(); }}
       note={selectedHighlight?.note} onSaveNote={saveNote}
       onAskInChat={() => beginQuestion("chat")} onAskHere={() => beginQuestion("inline")} onClose={closeMenu} />}
-    {openAnswers.map((open, index) => {
+    {openAnswers.map(open => {
       const latest = threads.get(open.id);
       if (!latest) return null;
       const latestPending = concurrentInline ? latest.answer?.pending === true : busy && lastMessage?.textSelection?.id === open.id;
@@ -339,7 +341,7 @@ export function useTextSelectionController({ scope, conversationId, canStar, per
           setAttemptChoice(current => { const next = { ...current }; delete next[open.id]; return next; });
           onAsk(question, thread.selection, attachments);
         } : undefined}
-        onClose={() => setOpenAnswers(current => current.slice(0, index))} onDelete={() => deleteAnswer(open.id)} />;
+        onClose={() => setOpenAnswers(current => closeInlineAnswer(current, open.id, tree))} onDelete={() => deleteAnswer(open.id)} />;
     })}
   </>;
   return { annotations, receiveSelection, openAnnotation, replyToMessage, replyToAnswer, replyCountFor, composerSelection, cancelQuestion,

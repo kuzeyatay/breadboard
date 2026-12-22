@@ -340,7 +340,7 @@ test("the switch floats in the corner of the new chat page, not in the toolbar",
 test("the switch wears a tick while the mode is on", () => {
   assert.match(
     terminal,
-    /temporaryChat \? \(\s*<path strokeWidth=\{2\} d="M8\.6 12\.1l2\.4 2\.4 4\.6-5" \/>/,
+    /temporaryChat \? \(?\s*<path strokeWidth=\{2\} d="M8\.6 12\.1l2\.4 2\.4 4\.6-5" \/>/,
   );
 });
 
@@ -370,7 +370,7 @@ test("the blank temporary chat asks for different things, and says so without a 
   // The greeting is chosen by the hour, so the mode is something the terminal
   // hands to that engine rather than a branch in the markup. What must not
   // change is that the mode still reaches it.
-  assert.match(terminal, /useChatGreeting\(\{ scope, temporary: temporaryChat \}\)/);
+  assert.match(terminal, /useChatGreeting\(\{ scope, temporary: temporaryChat(?: \|\| privateBrowser)?[,\s}]/);
   assert.match(greetingEngine, /temporary \? "temporary" : "kept"/);
   // Cards come only from personal evidence, and a chat kept off the record
   // reads none: it shows no cards rather than generic off-the-record ones.
@@ -383,7 +383,7 @@ test("the blank temporary chat asks for different things, and says so without a 
   assert.doesNotMatch(terminal, /Answers are grounded in the notes/);
   assert.doesNotMatch(emptyState, /Answers are grounded/);
   // Off the record, the cards wear the same broken outline as the messages.
-  assert.match(emptyState, /className="bb-terminal-suggestion neu-button/);
+  assert.match(emptyState, /bb-terminal-suggestion neu-button/);
   assert.match(
     globalCss,
     /\[data-temporary-chat="true"\] \.bb-terminal-suggestion \{[^}]*border-style: dashed;/,
@@ -406,7 +406,7 @@ test("the blank temporary chat asks for different things, and says so without a 
 test("toggling temporary chat starts or restores a chat rather than relabelling one", () => {
   assert.match(
     terminal,
-    /const sessionCreateOptions = useMemo\(\s*\(\) => \(\{[\s\S]{0,160}title: "New chat",[\s\S]{0,80}temporary: temporaryChat,[\s\S]{0,100}restoreLastConversation: false/,
+    /const sessionCreateOptions = useMemo\(\s*\(\) => \(\{[\s\S]{0,160}title: "New chat",[\s\S]{0,80}temporary: temporaryChat,[\s\S]{0,400}restoreLastConversation: false/,
   );
   // On: remember where we were, then start a fresh off-record chat.
   assert.match(

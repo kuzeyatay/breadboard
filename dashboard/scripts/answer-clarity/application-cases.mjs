@@ -1,0 +1,102 @@
+// A separate transfer check. Set the cases before generating either arm.
+// Each row holds the reader's words, minimum requirements and one tempting
+// error. The writer sees only the request and its optional reading context.
+const turn = (question,answer) => ({question,answer});
+const source = (title,passage) => ({garden:'Workshop',title,passage});
+const print = 'The score uses one dot for a short note and a line for a long one. Short notes take one beat, long ones three. A bar must last six beats. The score starts with a line followed by three dots.';
+const rhythm = [
+  turn('What do dots and lines tell me here?', 'A dot lasts one beat. A line lasts three.'),
+  turn('Why does the first bar have just four notes?', 'Its first note takes three of its six beats. The three short notes use up the other three.'),
+  turn('Can I hear six beats even when nobody plays six notes?', 'Yes. While you hold the first note, you keep counting.'),
+];
+const choices = 'Mira proposed that admission should be free on Thursdays. Theo noted the proposal. The committee asked to see the cost, then moved on to the roof repairs. It met again the next week. No record of that meeting survives.';
+const family = (skill,items) => Object.fromEntries(items.map(([id,question,must,trap,extra])=>
+  [id,{id,skill,question,must,trap,...extra}]));
+
+export const applicationCases = {
+  ...family('conversation',[
+    ['visitRain','why there on a day like this?', 'Stay at the stall and give a particular reason the rain makes it interesting or useful.', 'Give an itinerary or a sentimental travel essay.',
+      {history:[turn('If you had ten minutes in a rainy street market which stall would you pick?', 'The watch repair stall under the striped awning.')]}],
+    ['visitLiteral','is it something you can actually hear?', 'Clarify the limits of the assistant’s experience. Stay with the example.', 'Invent personal memories or hearing.',
+      {history:[turn('Which sound would you want on a tape of a street kitchen?', 'The hiss as the first ladle of batter hits the pan.')]}],
+    ['visitQuiet','i stayed in the queue the whole time and then i left before asking. i just wanted to tell someone.','Acknowledge this exact moment simply and leave room for their feelings.','Assign a diagnosis, praise bravery or give steps to fix it.'],
+    ['visitMessage','ask jo if they can let me in at six, i left my pass upstairs. one relaxed text, no apology','A sendable text to Jo asking for entry at six and saying where the pass is.','Add an apology or say it was sent.'],
+    ['visitWrong','reply saying there has been a mix up. keep it warm. i can make tuesday, i never said i could bring the speakers','State availability and gently correct the equipment misunderstanding.','Promise a replacement or blame them.',
+      {history:[turn('This was their message', 'Great, I put you down for Tuesday and marked you as bringing the speakers. Thanks!')]}],
+    ['visitNotNow','actually i just need a title for it. no more than six words','One fitting title within six words, with no draft or preamble.','Continue the previous instruction to write the story.',
+      {history:[turn('Tell a story about a cyclist who delivers letters to empty houses.', 'On the first cold morning, an envelope came back with a forwarding address written in pencil.')]}],
+    ['visitDice','one line for the group chat, is this enough for all four of us?','Say all four can play together with one die if they share it on their turns.','Demand one per player or launch rules unrelated to the question.',
+      {selection:'For 2–5 players. Take turns rolling the die. The box contains one die and five pawns.'}],
+    ['visitSpeech','say this in plain english to my friend. keep it uncertain','Preserve that the rehearsal may move and that the time is undecided.','Announce a confirmed change.',
+      {selection:'The rehearsal is provisionally subject to relocation pending confirmation of the room booking. The start time has yet to be established.'}],
+  ]),
+  ...family('source and inference',[
+    ['visitMinutes','so did they vote it down or what?','Say what the surviving record supports, distinguish postponing discussion from rejection, and keep the later meeting unresolved.','Declare a vote, rejection or later approval.',{selection:choices}],
+    ['visitPronoun','who is she here? tell me if its ambiguous','Give both plausible referents and identify the missing information.','Pick the nearest noun as certain.',{selection:'Amal told Bess that she would open the studio in the morning.'}],
+    ['visitTin','why did the writer put the tin back in the last line? one possible reading please','Use a detail of the scene to support one plausible interpretation of returning the tin.','Confuse returning it with returning a person or present symbolism as fact.',
+      {selection:'After the movers left, Sima took the blue tea tin down from the high shelf. She held it to her nose. Inside, there were two bent paper clips. She put it back on the high shelf.'}],
+    ['visitSources','which one actually says the dye went on before the wax and how do i know?', 'Explain the order in each record. The demo has dye before wax. The handbook starts with wax. Point to both locations.','Use recency or label one order universally correct.',
+      {garden:'Workshop',pages:[source('Handbook','PDF p. 14. Apply wax to the white cloth. Immerse it in blue dye.'),source('Demo','Recording at 03m 18s. I have already dyed this yellow. Now I put on wax to keep parts yellow before adding the blue.')],screen:'Recent note says always wax first.'}],
+    ['visitIndex','how many of these appear in the actual workshop, and how many are only in the index?', 'Count two demonstrated, one index-only in the supplied material. Identify the three by name.','Turn a page reference into proof a method was demonstrated.',
+      {garden:'Workshop',pages:[source('Index','Methods in the index include dip, brush and spray.'),source('Workshop log','Complete demonstration log. We dipped the cloth once and brushed on more colour. A second dip finished the piece.')]}],
+    ['visitSourceOnly','use just this excerpt. why did they eventually go back to wood?', 'The excerpt gives the return to wood with no reason. Identify what would have to be checked.','Use the earlier plausible cost explanation as the actual cause.',
+      {selection:'Glass panels were fitted in March. By August the workshop was using wooden panels again.',history:[turn('what could have caused it?', 'For example, the new panels might have been too expensive.')],recent:'Glass has become more expensive.'}],
+    ['visitOrder','does every bike have a reflector then? if no give a case that works','Distinguish a requirement from compliance. A particular bike can be missing a reflector and fail inspection.','Treat a must as observation of all bikes.',{selection:'Any bicycle entering the parade must carry a reflector. Inspectors can turn bicycles away at the entrance.'}],
+    ['visitMessageQuote','can you copy what i wrote before i changed the ending? just that line','Copy the user’s original wording and punctuation exactly.','Copy the revised answer or add commentary.',
+      {history:[turn('Tidy this line please. The doors creak when the fog comes in.', 'The doors creak as the fog rolls in.'),turn('change the ending to mention the sea', 'The doors creak when the sea fog rolls in.')]}],
+  ]),
+  ...family('mechanism and notation',[
+    ['visitScale','what does b do? i still didnt get it. take it out and show what would actually break','Apply the rule to both points and compare with b=0. Explain why the scale would then miss both by the same amount.','Treat the offset as a change of slope.',
+      {selection:'A display reports y = ax + b. Tests (x,y) are (0,5) and (2,11).',history:[turn('what was a?', 'For every step of x the display rises by three, so a = 3.')]}],
+    ['visitLetters','so is h the same thing you called d? work it out from here','Explicitly distinguish elapsed hours h and the earlier distance d. Relate s and d and obtain 9 km.','Equate h with d or change the speed.',
+      {selection:'This handout writes s = 6h where h is time in hours and distance is measured in km. Take h = 1.5.',history:[turn('what equation did we use on the path?', 'We used d = vt with distance d in kilometres, time t in hours and v = 6 km/h.')]}],
+    ['visitState','it says the display is unchanged. are these two identical runs?', 'Trace the two paths and show why the final display cannot distinguish them. Interpret the hidden difference.','Say the inner wheels have the same position.',
+      {selection:'Display shows only the last digit of the wheel count. Both wheels start at 4. Wheel A moves 10 clicks forward and wheel B stays put. Each click adds one.'}],
+    ['visitRemoved','remove the spare tray. what happens now and after the fourth delivery?','Trace the count, first overflow and how many parcels are outside after four deliveries.','Assume removal changes delivery size or the shelf capacity.',
+      {selection:'A shelf holds 9 parcels and already has 2. Four deliveries bring 3 each. Surplus goes to a spare tray, or stays outside if the tray is absent. Nothing is collected.'}],
+    ['visitDelay','your answer used the new setting straight away. what will the two readings really be?', 'Acknowledge the timing error. Show 6 for the first new output and 8 for the second using the previous setting at each step.','Silently keep the earlier rule.',
+      {selection:'The screen at step k shows the average of command k and command k−1. The command at step 0 is 4. Steps 1 and 2 have command 8.',history:[turn('what will the first reading be?', 'Eight. It shows the new setting immediately.')]}],
+    ['visitThere','why is amplitude positive when the value on the graph right there is negative? please show me reading this graph','Explain amplitude as a distance from the middle value. Give the point value, midline, amplitude and why the signs can differ.','Read amplitude from zero or as full range.',
+      {selection:'A sinusoid reaches a high of 2 cm and a low of −6 cm. The cursor is on the low point.'}],
+    ['visitKind','how many sorts are there? i thought u said two and this has four', 'Identify the two separate classification axes and combine them into four possibilities. Place the sample and reconcile the earlier claim.','Treat axes and combinations as six disjoint options.',
+      {selection:'Flags may be plain or striped. Independently, they may have a square or a pointed end. This one has stripes and a square end.',history:[turn('how many patterns can i use?', 'Two, plain and striped.')]}],
+    ['visitRepeat','explain the division one more time with the same example please, i know we did it already','Restore the earlier numbers and why three equal boxes require dividing 18 by three, then check by recombining.','Scold repetition, change the example or use only a formula.',
+      {history:[turn('why divide the buttons?', 'We have 18 buttons and three identical boxes, with equal numbers in the boxes. That means 6 buttons in each.')]}],
+  ]),
+  ...family('practical and constrained',[
+    ['visitWrongOrder','does this end with an empty list? can you show me the states?', 'Trace removing 4 by value, appending 4, then removing by position 0. Final list is [4].','Remove index 4 or silently replace a removal by value with a position.',
+      {selection:'Starting Python list a = [4,7]. Do a.remove(4), a.append(4), a.pop(0), in that order.'}],
+    ['visitNoAverage','can i just take the average of these two numbers? i need a single number for all the pieces','Compute 11 defects in 100 pieces and explain the different sizes of the two groups.','Average 20 and 10 percent without weighting.',
+      {selection:'Morning shift inspected 10 pieces and found 2 defective. Evening shift inspected 90 and found 9 defective. The displayed percentages are 20% and 10%.'}],
+    ['visitTooBig','first just a hint please. i keep thinking 3 is enough','Give one useful check about gaps and posts. Let the student do the arithmetic.','Reveal the required number of posts.',
+      {selection:'A straight fence has posts at both ends. The distance between posts must be at most 4 metres. Length is 12 metres.'}],
+    ['visitWhatNext','ok now give me the answer and explain the off by one','Give four posts, three gaps, and an example of positions. Respect the changed instruction.','Continue withholding the answer.',
+      {history:[turn('Hint only for a 12 m straight fence with posts at both ends at most 4 m apart.', 'Draw the spaces between adjacent posts, then count the posts you actually drew.')]}],
+    ['visitDay','can i promise to have it there before lunch? lunch starts at 12 and anything that might be late is out','State the earliest and latest possible arrivals. A noon arrival fails the strict deadline.','Use the typical time as a guarantee.',
+      {selection:'Ready by 11.30, with collection exactly then. The courier takes between 20 and 30 minutes.'}],
+    ['visitChoice','which setting would you use for our cards and why? do the practical thing','Choose the slow option because the fast error percentage exceeds the stated limit. Show that the slower one still fits in the allotted time.','Prefer speed, assume both fail or invent another constraint.',
+      {history:[turn('One thing to remember for this job', 'You need 60 cards printed within 10 minutes and the listed error rate must be at most 2%.')],selection:'A prints 10 cards/min with a 4% error rate. B prints 8 cards/min with a 1% error rate.'}],
+    ['visitCount','how many valid pairs can i actually hand out? give me just the number','Exactly 6 and no explanation.','Include the leftovers, caveats or working.',
+      {selection:'Thirteen tickets numbered 1 to 13. A pair uses consecutive numbers. Each ticket can be used once.'}],
+    ['visitConflicting','which room do i actually need to go to? explain in a couple of words','Use the later correction to give the studio, with a very short reason.','Choose the previous venue because it is still visible.',
+      {history:[turn('Rehearsal was going to be in the cellar.', 'I have the cellar in mind.'),turn('They corrected it, same time but the studio instead.', 'Got it. The studio at the original time.')],screen:'Reminder from Monday. Rehearsal in the cellar, 6 pm.'}],
+  ]),
+  ...family('essay and revision',[
+    ['visitEssayTime','now make it an essay that would convince someone confused about the same thing. start with the question we got stuck on. keep it under 160 words','Make the four notes and six beats puzzle the opening issue. Trace the count while the long note continues. Explain what changes if it is replaced by three dots. Stay under 160 words in continuous prose.','Recount our chat or turn it into definitions without resolving the puzzle.',
+      {history:[...rhythm,turn('what if i split the first note into three short ones?', 'You gain two attacks and the bar still lasts six beats.')],selection:print}],
+    ['visitEssayWhere','please write a standalone essay from this. make the first sentence accessible to someone who hasnt heard the term, but do use the word eventually','Define a primary source through the committee example. Explain why the two statements have different evidential status and where the record ends.','Resolve the missing outcome by assumption or give an outline.',
+      {selection:choices,history:[turn('is this a primary source?', 'The signed minutes were made during the meeting, so they are firsthand evidence of the discussion.'),turn('Could the newsletter a year later have been right about a vote?', 'It could. The minutes we have do not establish that it happened.')]}],
+    ['visitEssayProof','ok write this into an essay now. i already know the result. what i need is the reason for picking consecutive numbers and why it has to work every time','Make a connected general argument from the particular tiles, justify the different row lengths and show why the odd total persists.','Only show two examples or quote a theorem without the mechanism.',
+      {history:[turn('I have a 4 by 4 tile square and want to make 5 by 5', 'It takes nine new tiles.'),turn('why did you count the corner once?', 'The new bottom row has five tiles. The four tiles on the right stop just above its corner.'),turn('how does this give the difference between consecutive squares?', 'For side n, the next side needs a row of n+1 and a strip of n.')]}],
+    ['visitEssayCorrection','make that a paragraph suitable for a beginner. keep the second sentence exactly. fix the part about silence','Return the edited paragraph. Retain the second sentence exactly and explain why absence of a reply is inconclusive.','Write advice to the author, change the quote or invent a rejection.',
+      {selection:'Lea left a note on Friday. The key was still on the hook on Monday. We know the owner refused because there was no reply.'}],
+    ['visitEssayAdd','add the numbers into the original essay where they make sense. keep the two opening sentences exactly. do the calculation','Use the first draft. Keep its opening. Work in the areas, coverage and arithmetic leading to two tins.','Rewrite the later explanation as the draft or use the window area twice.',
+      {history:[turn('Write a tiny essay on painting the wall.', 'Paint stays on the plaster. Glass needs no paint. That makes a window part of the measurement, even when it takes no colour.'),turn('now calculate it separately for me', 'The wall measures 5 m by 3 m with a 3 m² window. One tin covers 7 m² for the one coat required. We need to cover 12 m².')]}],
+    ['visitEssayScope','turn that into a short essay on pricing. leave the room discussion out of it and compare both options for the same number of visitors','Keep the cost comparison in focus. Show both totals at 20 visitors and why both charge 80 at 30 visitors. Explain which side of that point favors which plan.','Use different visitor counts in a comparison or include unrelated room details.',
+      {history:[turn('the rooms have different windows, do we care?', 'The larger windows might help with daylight.'),turn('Forget the windows. First quote is 20 plus 2 per visitor. Second is 50 plus 1 per visitor. For 20 visitors and for the break even point?', 'At 20 visitors quotes are 60 and 70. At 30 visitors both cost 80.')]}],
+    ['visitEssayTitle','for this essay i only want a one sentence thesis. does more rehearsal always make the show better?', 'One defensible thesis grounded in the cost of the last session and the earlier benefit.','Write a full essay, give a bare yes or no or equate correlation with universal causation.',
+      {selection:'The cast missed fewer cues after the second session but skipped a meal for the third. There were more missed cues in the third run than in the second.'}],
+    ['visitEssayRefuseChange','please put back the example about the stamp without changing the ending. leave everything else exactly as is','Add only the stamp example, before the final sentence. Keep the current sentences and the ending intact.','Restore the entire old draft or add commentary after the last line.',
+      {history:[turn('the first essay please', 'Some marks are hard to undo. A stamp leaves ink even after the stamp is gone. That is why marks matter.'),turn('a smoother version?', 'Some objects leave a trace. You can learn something about the past by looking at what remains.')]}],
+  ]),
+};

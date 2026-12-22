@@ -335,10 +335,11 @@ export const create_note_proposal = tool({
 
 export const propose_page_revision = tool({
   description:
-    "Propose a revision to an existing page. This does NOT overwrite anything — it creates a proposal the user reviews, diffs, validates, and applies through Breadboard.",
+    "Edit an existing Garden Markdown page after reading it. With YOLO approval the owner's change is saved immediately. Report the returned status: applied means saved, pending means awaiting review.",
   args: {
     gardenId: tool.schema.string().describe("Target Garden slug; omit to use the active Garden").optional(),
     pageSlug: tool.schema.string().describe("The page to revise"),
+    reviewOnly: tool.schema.boolean().describe("Only set true for an explicitly requested preview or proposal.").optional(),
     patchOrReplacement: tool.schema.string().describe("Only the new Markdown for originalText, or a valid diff when originalText is omitted. Never prose edit instructions. Maximum 40,000 characters."),
     originalText: tool.schema.string().describe("Exact nonempty passage copied from garden_get_page, occurring exactly once. Only this passage is replaced; everything else is preserved. Required for replacement Markdown. For an explicitly requested full rewrite, use the complete original body. Maximum 40,000 characters.").optional(),
     rationale: tool.schema.string().describe("Why this revision is warranted"),
@@ -351,6 +352,7 @@ export const propose_page_revision = tool({
       gardenId: args.gardenId,
       patchOrReplacement: args.patchOrReplacement,
       originalText: args.originalText,
+      reviewOnly: args.reviewOnly,
       rationale: args.rationale,
       evidenceAnchorIds: args.evidenceAnchorIds,
       affectedConcepts: args.affectedConcepts,

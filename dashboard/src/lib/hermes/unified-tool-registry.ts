@@ -32,7 +32,7 @@ export interface ConnectedAppTurnRegistry {
   catalog: ConnectionCandidate[];
 }
 
-/** Prompt characters spent on full connected-app action entries per turn. */
+/** Prompt characters spent on connected-app signatures per turn. */
 const CONNECTED_ACTION_DETAIL_CHARACTERS = 6_000;
 
 const EMPTY_CONNECTED_APP_REGISTRY: ConnectedAppTurnRegistry = {
@@ -183,22 +183,20 @@ export async function connectedAppRegistryForTurn(input: {
         tools.mcp_call = true;
         toolCount += actions.length;
         contextLines.push(
-          `Connected app accounts: ${connectedApps.join(", ")}. Invoke their exact actions with Breadboard's mcp_call using connection=${JSON.stringify(COMPOSIO_RUNTIME_NAME)}, tool=<action name>, and args=<the listed arguments>.`,
+          `Connected apps (${connectedApps.join(", ")}): mcp_call connection=${JSON.stringify(COMPOSIO_RUNTIME_NAME)}, tool=<action name>, args object (? optional, [] array). For details use tool="__breadboard_list_tools", args={"action":"<exact name>"} or args={} for all including unlisted apps.`,
+          ...connectedAppUsageInstructions(connectedApps, true),
         );
-        contextLines.push(
-          `A connected app with no action listed below has its own tools: call connection=${JSON.stringify(COMPOSIO_RUNTIME_NAME)}, tool="__breadboard_list_tools", args={} to get their exact names and arguments.`,
-        );
-        contextLines.push(...connectedAppUsageInstructions(connectedApps));
-        // Full entries until the budget is spent, then names only: discovery
-        // returns every action's description and arguments, so a long catalogue
-        // costs one lookup instead of thousands of tokens on every turn.
+        // Keep argument names and types even for actions near the end. Detailed
+        // descriptions and full schemas stay available through scoped discovery.
         let detailBudget = CONNECTED_ACTION_DETAIL_CHARACTERS;
         const nameOnly: string[] = [];
         for (const action of actions) {
-          const target =
-            action.fixedConnectionSlug ??
-            `any connected app (set args.connection to one of: ${connectedApps.join(", ")})`;
-          const line = `${action.name} [${action.risk}; ${target}] — ${action.description} Arguments: ${action.argumentDescription}`;
+          const schema = action.inputSchema;
+          const signature = schema?.properties ? Object.entries(schema.properties).map(([name, property]) => {
+            const type = property.type === "array" ? "[]" : property.type && property.type !== "string" ? `:${property.type}` : "";
+            return `${name}${schema.required?.includes(name) ? "" : "?"}${type}`;
+          }).join(" ") : action.argumentDescription;
+          const line = `${action.name} [${action.risk}; ${action.fixedConnectionSlug ?? "any app"}] (${signature})`;
           if (line.length <= detailBudget) {
             detailBudget -= line.length;
             contextLines.push(line);
@@ -209,7 +207,7 @@ export async function connectedAppRegistryForTurn(input: {
         }
         if (nameOnly.length) {
           contextLines.push(
-            `Also callable, by exact name: ${nameOnly.join(", ")}. Before calling one of these, get its description and arguments with connection=${JSON.stringify(COMPOSIO_RUNTIME_NAME)}, tool="__breadboard_list_tools", args={}.`,
+            `Discover arguments before calling: ${nameOnly.join(", ")}.`,
           );
         }
       }

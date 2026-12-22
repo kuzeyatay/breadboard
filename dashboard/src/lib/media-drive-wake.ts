@@ -65,7 +65,7 @@ export function wakeGardenMediaDrive(clusterId: number, userId: number): void {
   if (lastLookup.size > 64) lastLookup.delete(lastLookup.keys().next().value!);
   try {
     const mediaPath = getVideoTranscriptionStore()
-      .listJobsForCluster(clusterId, { limit: 20 })
+      .listJobSummariesForCluster(clusterId, { limit: 20 })
       .find((job) => job.mediaOriginPath && job.userId === userId)?.mediaOriginPath;
     if (mediaPath) keepMediaDriveAwake(mediaPath);
   } catch {

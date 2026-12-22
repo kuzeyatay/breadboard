@@ -25,7 +25,9 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional
 
-from agent.auxiliary_client import call_llm, _is_connection_error, aux_interrupt_protection
+from agent.auxiliary_client import (
+    _breadboard_local_qwen, _is_connection_error, aux_interrupt_protection, call_llm,
+)
 from agent.context_engine import ContextEngine, sanitize_memory_context
 from agent.error_classifier import FailoverReason, classify_api_error
 from agent.model_metadata import (
@@ -1793,6 +1795,11 @@ class ContextCompressor(ContextEngine):
             _effective_cap = min(self.threshold_tokens_cap, self.context_length)
             if _effective_cap < self.threshold_tokens:
                 self.threshold_tokens = _effective_cap
+        # The generic 64,000 minimum leaves only 1,536 tokens for the next
+        # tool result and answer in the local 65,536-token slot. Keep 25%
+        # free even if the gateway was still loading during the first probe.
+        if _breadboard_local_qwen({"provider": self.provider, "model": self.model}):
+            self.threshold_tokens = min(self.threshold_tokens, int(min(self.context_length, 65536) * 0.75))
 
     @staticmethod
     def _effective_threshold_percent(

@@ -16,7 +16,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import net from "node:net";
 import { createHash } from "node:crypto";
-import { ServiceLifecycle, waitForServiceReady, type ServiceStartup } from "../service-lifecycle.ts";
+import { canReuseService, ServiceLifecycle, waitForServiceReady, type ServiceStartup } from "../service-lifecycle.ts";
 import { googleMapsKeyValue, GOOGLE_MAPS_ENV } from "./credentials.ts";
 import { resolveGodsEyeRoot, viteEntry } from "./runtime.ts";
 
@@ -182,8 +182,11 @@ export async function ensureService(): Promise<GodsEyeService> {
   const key = googleMapsKeyValue();
   return lifecycle.ensure(fingerprint(key), async startup => {
     const existing = runtimeGlobal.__breadboardGodsEyeService;
-    if (existing && existing.keyFingerprint === fingerprint(key)) return currentService() as GodsEyeService;
     if (existing) {
+      const usable = existing.keyFingerprint === fingerprint(key) &&
+        await canReuseService(existing.child, startup.signal, existing.baseUrl);
+      startup.signal.throwIfAborted();
+      if (usable && runtimeGlobal.__breadboardGodsEyeService === existing) return currentService() as GodsEyeService;
       runtimeGlobal.__breadboardGodsEyeService = null;
       await lifecycle.retire([existing.child]);
       startup.signal.throwIfAborted();

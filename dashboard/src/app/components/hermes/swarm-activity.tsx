@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { SwarmSnapshot } from "@/lib/swarm/types.ts";
+import { sameJsonValue } from "@/lib/same-json-value";
 
 function evidenceUrl(reference: string, conversationId: string): string | null {
   const artifact = /^artifact:(art_[a-zA-Z0-9_-]+):(\d+)$/u.exec(reference);
@@ -28,7 +29,10 @@ export function SwarmActivity({ conversationId, onActiveChange }: { conversation
         const response = await fetch(`/api/swarm?conversationId=${encodeURIComponent(conversationId)}`, { signal: controller.signal });
         if (!response.ok) throw new Error("Team progress could not be loaded.");
         const data = await response.json() as { team: SwarmSnapshot | null };
-        if (!stopped) { setTeam(data.team); setError(""); }
+        if (!stopped) {
+          setTeam(previous => sameJsonValue(previous, data.team) ? previous : data.team);
+          setError("");
+        }
       } catch (failure) { if (!stopped && !controller.signal.aborted) setError(failure instanceof Error ? failure.message : "Progress is unavailable."); }
       if (!stopped) timer = setTimeout(refresh, document.visibilityState === "visible" ? 3_000 : 15_000);
     };

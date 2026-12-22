@@ -25,7 +25,8 @@ app.whenReady().then(async () => {
     import React from 'react'; import {createRoot} from 'react-dom/client';
     import Page from './src/app/dictation/page';
     window.streams=[]; const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    navigator.mediaDevices.getUserMedia=async constraints=>{const stream=await original(constraints);window.streams.push(stream);return stream;};
+    const permission = new Promise(resolve => window.allowMic = resolve);
+    navigator.mediaDevices.getUserMedia=async constraints=>{await permission;const stream=await original(constraints);window.streams.push(stream);return stream;};
     createRoot(document.getElementById('root')).render(<Page/>);
   ` }, tsconfig: path.join(dashboard, 'tsconfig.json'), bundle: true, write: false, platform: 'browser', format: 'iife',
     define: { 'process.env.NODE_ENV': '"test"' } });
@@ -81,7 +82,7 @@ app.whenReady().then(async () => {
   controller.receive({ type: 'start', id: 1, anchor });
   await until(() => pendingSettings, 'provider selection pending');
   await until(() => window.webContents.executeJavaScript('document.querySelector("[data-dictation-loading=true]") !== null'), 'connecting wave');
-  const visualDirectory = path.resolve(__dirname, '../../../qa/system-dictation');
+  const visualDirectory = process.env.BREADBOARD_DICTATION_QA_DIR || path.resolve(__dirname, '../../../qa/system-dictation');
   fs.mkdirSync(visualDirectory, { recursive: true });
   const sampleWave = async time => window.webContents.executeJavaScript(`(async()=>{
     for (const a of document.getAnimations()) { a.pause(); a.currentTime=${time}; }
@@ -111,10 +112,12 @@ app.whenReady().then(async () => {
   await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] });
   window.webContents.debugger.detach();
   await window.webContents.executeJavaScript('document.getAnimations().forEach(a=>a.play())');
+  await window.webContents.executeJavaScript('window.allowMic()');
+  await until(() => window.webContents.executeJavaScript('document.querySelector("main").getAttribute("aria-label").includes("Listening")'), 'recording');
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector("[data-dictation-loading=true]")'), null, 'the microphone meter runs even while the provider is pending');
+  assert.equal(await window.webContents.executeJavaScript('window.streams[0].active'), true);
   holdSettings = false;
   pendingSettings.end(JSON.stringify({ settings: { enabled: true, speechProvider: 'local' } }));
-  await until(() => window.webContents.executeJavaScript('document.querySelector("main").getAttribute("aria-label").includes("Listening")'), 'recording');
-  assert.equal(await window.webContents.executeJavaScript('document.querySelector("[data-dictation-loading=true]")'), null, 'readiness replaces the loading wave');
   assert.equal(await window.webContents.executeJavaScript('getComputedStyle(document.querySelector(".dictation-level-bar")).animationName'), 'none', 'live microphone meter is no longer animated by the loading state');
   const pill = await window.webContents.executeJavaScript(`(()=>{const e=document.querySelector('.dictation-live-control');const r=e.getBoundingClientRect(),s=getComputedStyle(e);return {width:r.width,height:r.height,background:s.backgroundColor,transform:s.transform,bars:e.querySelectorAll('.dictation-level-bar').length};})()`);
   assert.deepEqual(pill, { width: 96, height: 32, background: 'rgb(17, 18, 17)', transform: 'none', bars: 5 });
@@ -289,8 +292,28 @@ app.whenReady().then(async () => {
   await until(() => replyRequests.length === 3, 'failed reply request');
   assert.equal(window.isVisible(), true);
   pendingReply.end(JSON.stringify({ type: 'error', message: 'Model unavailable' }) + '\n');
+  await until(() => window.webContents.executeJavaScript('document.querySelector("[role=alert]")?.textContent.includes("Model unavailable")'), 'visible error');
+  assert.equal(window.isVisible(), true, 'the user sees the reason dictation failed');
+  assert.equal(window.isFocusable(), false, 'a failure cannot steal editor focus');
   await until(() => !window.isVisible(), 'failed reply hides progress');
   await until(() => window.webContents.executeJavaScript('document.querySelector("[data-dictation-loading=true]") === null'), 'failed reply stops the wave');
-  rogue.destroy(); controller.stop(); server.close();
+  rogue.destroy();
+  // Model the failure of a shared Chromium process. The private page must
+  // return by itself and announce readiness before the replacement can type.
+  const retired = controller.helper;
+  window.webContents.forcefullyCrashRenderer();
+  await until(() => window.isDestroyed(), 'crashed window released');
+  await until(() => controller.helper && controller.helper !== retired, 'automatic keyboard recovery');
+  const recovered = controller.window;
+  assert.notEqual(recovered, window);
+  assert.equal(await recovered.webContents.executeJavaScript('window.streams.length'), 0, 'recovery does not capture audio');
+  await recovered.webContents.executeJavaScript('window.allowMic()');
+  controller.receive({ type: 'start', id: 10, anchor });
+  await until(() => recovered.webContents.executeJavaScript('document.querySelector("main").dataset.recording === "true"'), 'recording after crash');
+  await sleep(450);
+  controller.receive({ type: 'stop', id: 10 });
+  await until(() => commands.some(c => c.type === 'insert' && c.id === 10), 'transcript after recovery');
+  controller.receive({ type: 'inserted', id: 10 });
+  controller.stop(); server.close();
   fs.writeFileSync(path.join(directory, 'passed.json'), JSON.stringify({ passed: true })); app.exit(0);
 }).catch(error => { console.error(error); app.exit(1); });

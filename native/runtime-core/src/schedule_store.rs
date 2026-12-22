@@ -240,6 +240,8 @@ impl JobStore {
         Ok(snapshot)
     }
 
+    /// The controller can poll again from the same epoch or reject a new
+    /// request as temporarily unavailable without superseding the old one.
     pub fn begin_runtime_schedule_reconciliation(
         &self,
         schedule_id: &str,
@@ -261,7 +263,7 @@ impl JobStore {
             .transpose()?;
         let now = sqlite_u64(now_ms, "schedule reconcile time")?;
         let mut connection = self.connection.lock().expect("job store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = crate::store::begin_poll_write(&mut connection)?;
         let (kind, epoch): (String, i64) = transaction
             .query_row(
                 "SELECT schedule_kind, decision_epoch FROM runtime_schedules WHERE schedule_id=?1",
@@ -337,7 +339,7 @@ impl JobStore {
         };
         let now = sqlite_u64(now_ms, "service intent time")?;
         let mut connection = self.connection.lock().expect("job store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = crate::store::begin_poll_write(&mut connection)?;
         let current = query_schedule(&transaction, service_id)?
             .ok_or_else(|| StoreError::InvalidInput("unknown runtime service intent".into()))?;
         if current.kind != RuntimeScheduleKind::Service {
@@ -396,26 +398,25 @@ impl JobStore {
     ) -> Result<(), StoreError> {
         validate_identifier("scheduleId", schedule_id)?;
         validate_identifier("jobId", job_id)?;
-        let changed = self
-            .connection
-            .lock()
-            .expect("job store mutex poisoned")
-            .execute(
-                "UPDATE runtime_schedules
-                    SET reconcile_job_id=?3, updated_at=?4
-                  WHERE schedule_id=?1 AND decision_epoch=?2
-                    AND reconcile_trigger IS NOT NULL
-                    AND (reconcile_job_id IS NULL OR reconcile_job_id=?3)",
-                params![
-                    schedule_id,
-                    sqlite_u64(decision_epoch, "schedule decision epoch")?,
-                    job_id,
-                    sqlite_u64(now_ms, "schedule reconcile bind time")?,
-                ],
-            )?;
+        let mut connection = self.connection.lock().expect("job store mutex poisoned");
+        let transaction = crate::store::begin_poll_write(&mut connection)?;
+        let changed = transaction.execute(
+            "UPDATE runtime_schedules
+                SET reconcile_job_id=?3, updated_at=?4
+              WHERE schedule_id=?1 AND decision_epoch=?2
+                AND reconcile_trigger IS NOT NULL
+                AND (reconcile_job_id IS NULL OR reconcile_job_id=?3)",
+            params![
+                schedule_id,
+                sqlite_u64(decision_epoch, "schedule decision epoch")?,
+                job_id,
+                sqlite_u64(now_ms, "schedule reconcile bind time")?,
+            ],
+        )?;
         if changed != 1 {
             return Err(StoreError::CorruptState(schedule_id.into()));
         }
+        transaction.commit()?;
         Ok(())
     }
 
@@ -455,7 +456,7 @@ impl JobStore {
             _ => None,
         };
         let mut connection = self.connection.lock().expect("job store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = crate::store::begin_poll_write(&mut connection)?;
         let kind: Option<String> = transaction
             .query_row(
                 "SELECT schedule_kind FROM runtime_schedules
@@ -514,24 +515,23 @@ impl JobStore {
     ) -> Result<bool, StoreError> {
         validate_identifier("scheduleId", schedule_id)?;
         validate_identifier("jobId", job_id)?;
-        let changed = self
-            .connection
-            .lock()
-            .expect("job store mutex poisoned")
-            .execute(
-                "UPDATE runtime_schedules
-                    SET reconcile_trigger=NULL, reconcile_requested_state=NULL,
-                        reconcile_owner_user_id=NULL, reconcile_job_id=NULL,
-                        updated_at=?4
-                  WHERE schedule_id=?1 AND decision_epoch=?2
-                    AND reconcile_job_id=?3",
-                params![
-                    schedule_id,
-                    sqlite_u64(decision_epoch, "schedule decision epoch")?,
-                    job_id,
-                    sqlite_u64(now_ms, "schedule reconciliation failure time")?,
-                ],
-            )?;
+        let mut connection = self.connection.lock().expect("job store mutex poisoned");
+        let transaction = crate::store::begin_poll_write(&mut connection)?;
+        let changed = transaction.execute(
+            "UPDATE runtime_schedules
+                SET reconcile_trigger=NULL, reconcile_requested_state=NULL,
+                    reconcile_owner_user_id=NULL, reconcile_job_id=NULL,
+                    updated_at=?4
+              WHERE schedule_id=?1 AND decision_epoch=?2
+                AND reconcile_job_id=?3",
+            params![
+                schedule_id,
+                sqlite_u64(decision_epoch, "schedule decision epoch")?,
+                job_id,
+                sqlite_u64(now_ms, "schedule reconciliation failure time")?,
+            ],
+        )?;
+        transaction.commit()?;
         Ok(changed == 1)
     }
 
@@ -541,7 +541,11 @@ impl JobStore {
     ) -> Result<Option<RuntimeScheduleOccurrence>, StoreError> {
         let now = sqlite_u64(now_ms, "schedule clock")?;
         let mut connection = self.connection.lock().expect("job store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = match crate::store::begin_poll_write(&mut connection) {
+            Ok(transaction) => transaction,
+            Err(error) if crate::store::writer_busy(&error) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
         let due: Option<(String, Option<i64>, Option<i64>, i64)> = transaction
             .query_row(
                 "SELECT schedule_id, pending_due_at, next_fire_at, interval_ms
@@ -591,25 +595,24 @@ impl JobStore {
         now_ms: u64,
     ) -> Result<(), StoreError> {
         validate_identifier("jobId", job_id)?;
-        let changed = self
-            .connection
-            .lock()
-            .expect("job store mutex poisoned")
-            .execute(
-                "UPDATE runtime_schedules
-                    SET inflight_job_id=?3, updated_at=?4
-                  WHERE schedule_id=?1 AND pending_due_at=?2
-                    AND (inflight_job_id IS NULL OR inflight_job_id=?3)",
-                params![
-                    occurrence.schedule_id,
-                    sqlite_u64(occurrence.due_at_ms, "schedule due time")?,
-                    job_id,
-                    sqlite_u64(now_ms, "schedule bind time")?,
-                ],
-            )?;
+        let mut connection = self.connection.lock().expect("job store mutex poisoned");
+        let transaction = crate::store::begin_poll_write(&mut connection)?;
+        let changed = transaction.execute(
+            "UPDATE runtime_schedules
+                SET inflight_job_id=?3, updated_at=?4
+              WHERE schedule_id=?1 AND pending_due_at=?2
+                AND (inflight_job_id IS NULL OR inflight_job_id=?3)",
+            params![
+                occurrence.schedule_id,
+                sqlite_u64(occurrence.due_at_ms, "schedule due time")?,
+                job_id,
+                sqlite_u64(now_ms, "schedule bind time")?,
+            ],
+        )?;
         if changed != 1 {
             return Err(StoreError::CorruptState(occurrence.schedule_id.clone()));
         }
+        transaction.commit()?;
         Ok(())
     }
 
@@ -619,20 +622,19 @@ impl JobStore {
         job_id: &str,
         now_ms: u64,
     ) -> Result<bool, StoreError> {
-        let changed = self
-            .connection
-            .lock()
-            .expect("job store mutex poisoned")
-            .execute(
-                "UPDATE runtime_schedules
-                    SET pending_due_at=NULL, inflight_job_id=NULL, updated_at=?3
-                  WHERE schedule_id=?1 AND inflight_job_id=?2",
-                params![
-                    schedule_id,
-                    job_id,
-                    sqlite_u64(now_ms, "schedule completion time")?,
-                ],
-            )?;
+        let mut connection = self.connection.lock().expect("job store mutex poisoned");
+        let transaction = crate::store::begin_poll_write(&mut connection)?;
+        let changed = transaction.execute(
+            "UPDATE runtime_schedules
+                SET pending_due_at=NULL, inflight_job_id=NULL, updated_at=?3
+              WHERE schedule_id=?1 AND inflight_job_id=?2",
+            params![
+                schedule_id,
+                job_id,
+                sqlite_u64(now_ms, "schedule completion time")?,
+            ],
+        )?;
+        transaction.commit()?;
         Ok(changed == 1)
     }
 
@@ -855,6 +857,155 @@ mod tests {
         assert_eq!(
             store.claim_due_runtime_schedule(1_001).unwrap().unwrap(),
             occurrence
+        );
+    }
+
+    #[test]
+    fn busy_scheduler_preserves_decisions_bindings_and_pending_occurrences() {
+        let (directory, store) = store();
+        let id = "email-poll";
+        let running = RuntimeScheduleDesiredState::Running;
+        store
+            .register_runtime_schedule(&RuntimeScheduleRegistration::dynamic(id), 100)
+            .unwrap();
+        store
+            .register_runtime_schedule(&RuntimeScheduleRegistration::service("recall"), 100)
+            .unwrap();
+        let begin = || {
+            store.begin_runtime_schedule_reconciliation(
+                id,
+                RuntimeReconcileTrigger::Explicit,
+                Some(running),
+                Some(7),
+                101,
+            )
+        };
+        let epoch = begin().unwrap();
+        let bind = || store.bind_runtime_schedule_reconciliation_job(id, epoch, "job1", 102);
+        let apply = || {
+            store.apply_runtime_schedule_reconciliation(
+                id,
+                epoch,
+                running,
+                Some(7),
+                Some(0),
+                Some(100),
+                103,
+            )
+        };
+        let snapshot = || store.runtime_schedule_snapshot(id).unwrap().unwrap();
+        let mut writer =
+            rusqlite::Connection::open(directory.path().join("runtime.sqlite")).unwrap();
+        let before = snapshot();
+        let lock = writer
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        assert!(begin().unwrap_err().is_database_busy());
+        assert!(bind().unwrap_err().is_database_busy());
+        assert!(store
+            .apply_runtime_service_intent(
+                "recall",
+                RuntimeScheduleDesiredState::Stopped,
+                7,
+                None,
+                102,
+            )
+            .unwrap_err()
+            .is_database_busy());
+        assert_eq!(snapshot(), before);
+        lock.rollback().unwrap();
+        bind().unwrap();
+        let bound = snapshot();
+        let lock = writer
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        assert!(store
+            .fail_runtime_schedule_reconciliation(id, epoch, "job1", 103)
+            .unwrap_err()
+            .is_database_busy());
+        assert!(apply().unwrap_err().is_database_busy());
+        assert_eq!(snapshot(), bound);
+        lock.rollback().unwrap();
+        assert!(apply().unwrap());
+        let occurrence = store.claim_due_runtime_schedule(104).unwrap().unwrap();
+        let bind_work = || store.bind_runtime_schedule_occurrence_job(&occurrence, "job2", 106);
+        let lock = writer
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        assert!(bind_work().unwrap_err().is_database_busy());
+        lock.rollback().unwrap();
+        assert_eq!(
+            store.claim_due_runtime_schedule(105).unwrap(),
+            Some(occurrence.clone())
+        );
+        bind_work().unwrap();
+        let lock = writer
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        let complete = || store.complete_runtime_schedule_occurrence(id, "job2", 107);
+        assert!(complete().unwrap_err().is_database_busy());
+        assert_eq!(snapshot().inflight_job_id.as_deref(), Some("job2"));
+        lock.rollback().unwrap();
+        assert!(complete().unwrap());
+        assert!(!complete().unwrap());
+        assert!(store.claim_due_runtime_schedule(108).unwrap().is_none());
+    }
+
+    #[test]
+    fn failed_reconciliation_can_only_drop_its_own_binding_and_preserves_applied_settings() {
+        let (_directory, store) = store();
+        let id = "email-poll";
+        store
+            .register_runtime_schedule(&RuntimeScheduleRegistration::dynamic(id), 100)
+            .unwrap();
+        let begin = |now| {
+            store
+                .begin_runtime_schedule_reconciliation(
+                    id,
+                    RuntimeReconcileTrigger::Startup,
+                    None,
+                    None,
+                    now,
+                )
+                .unwrap()
+        };
+        let first = begin(101);
+        store
+            .apply_runtime_schedule_reconciliation(
+                id,
+                first,
+                RuntimeScheduleDesiredState::Running,
+                Some(7),
+                Some(80),
+                Some(100),
+                102,
+            )
+            .unwrap();
+        let mut expected = store.runtime_schedule_snapshot(id).unwrap().unwrap();
+        let second = begin(103);
+        store
+            .bind_runtime_schedule_reconciliation_job(id, second, "old", 104)
+            .unwrap();
+        let third = begin(105);
+        store
+            .bind_runtime_schedule_reconciliation_job(id, third, "new", 106)
+            .unwrap();
+        assert!(!store
+            .fail_runtime_schedule_reconciliation(id, second, "old", 107)
+            .unwrap());
+        assert!(!store
+            .fail_runtime_schedule_reconciliation(id, third, "old", 108)
+            .unwrap());
+        assert!(store
+            .fail_runtime_schedule_reconciliation(id, third, "new", 109)
+            .unwrap());
+        assert!(!store
+            .fail_runtime_schedule_reconciliation(id, third, "new", 110)
+            .unwrap());
+        expected.decision_epoch = third;
+        assert_eq!(
+            store.runtime_schedule_snapshot(id).unwrap().unwrap(),
+            expected
         );
     }
 

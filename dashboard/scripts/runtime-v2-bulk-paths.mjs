@@ -19,12 +19,13 @@ const VENV_SERVICES = new Set([
 ]);
 const TOP_LEVEL = new Set(["hyperframes-cli", "hyperframes-browser", "openscience-cli", "openwork-runtime"]);
 const TOOLCHAINS = new Set(["bolt-slides", "wardrobe", "openmontage", "comfyui", "google-images", "audio-analyzer", "career-ops-browsers", "openmaic", "openmaic-tools", "cache",
-  "vlm-ocr-models", "voicebox", "claude-code", "codex", "resource2skill-frames"]);
+  "vlm-ocr-models", "voicebox", "claude-code", "codex", "resource2skill-frames", "swarmholler"]);
 const STATEFUL_TOOLCHAINS = new Set(["career-ops", "money-printer"]);
 const CACHE_PAYLOADS = new Set([
   "runtime-v2/toolchains/cache", "runtime-v2/services/acestep/uv-cache", "runtime-v2/services/acestep/cache",
 ]);
 const PAYLOAD_FILES = {
+  "runtime-v2/toolchains/swarmholler": ["swarmholler.db", "zlib3.db"],
   "runtime-v2/toolchains/bolt-slides": ["node_modules/vite/bin/vite.js"],
   "runtime-v2/toolchains/wardrobe": ["node_modules/vite/bin/vite.js"],
   "runtime-v2/toolchains/openmontage": ["AGENT_GUIDE.md", "tools/tool_registry.py"],

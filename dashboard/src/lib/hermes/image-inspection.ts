@@ -75,7 +75,7 @@ export async function renderInspectionPdfPages(bytes: Buffer, pageNumbers: numbe
     for (const pageNumber of needed) {
       const page = result.pages.find(candidate => candidate.pageNumber === pageNumber);
       if (!page?.data?.length) throw new Error("The requested PDF page could not be rendered.");
-      const rendered = { pdfPage: pageNumber, ...await renderInspectionImage(Buffer.from(page.data), { crop }) };
+      const rendered = { pdfPage: pageNumber, ...await prepareImage(Buffer.from(page.data), { crop }, true) };
       pages.set(pageNumber, rendered);
       retainPdfPage(key(pageNumber), rendered, totalPages);
     }
@@ -85,14 +85,24 @@ export async function renderInspectionPdfPages(bytes: Buffer, pageNumbers: numbe
 
 /** Shared pixel preparation for an owned attachment or authorized Garden figure. */
 export async function renderInspectionImage(bytes: Buffer, args: Record<string, unknown>) {
+  return prepareImage(bytes, args, false);
+}
+
+async function prepareImage(bytes: Buffer, args: Record<string, unknown>, renderedPage: boolean) {
   if (bytes.length > 20 * 1024 * 1024) throw new Error("Image exceeds the inspection size limit.");
   const crop = inspectionCrop(args.crop);
-  // Normalize EXIF orientation before interpreting crop coordinates.
-  const normalized = await sharp(bytes, { limitInputPixels: 40_000_000 }).rotate().toBuffer();
-  const metadata = await sharp(normalized).metadata();
+  let pipeline = sharp(bytes, { limitInputPixels: 40_000_000 });
+  // PDFParse already rasterized the page. A plain 8-bit RGB(A) PNG needs
+  // no rotation or intermediate PNG encode/decode before cropping. Keep
+  // the existing EXIF normalization for attachments and other formats.
+  let metadata = renderedPage ? await pipeline.metadata() : undefined;
+  if (metadata?.format !== "png" || metadata.depth !== "uchar" || metadata.space !== "srgb"
+      || metadata.hasProfile || (metadata.orientation && metadata.orientation !== 1)) {
+    pipeline = sharp(await pipeline.rotate().toBuffer());
+    metadata = await pipeline.metadata();
+  }
   const width = metadata.width!;
   const height = metadata.height!;
-  let pipeline = sharp(normalized);
   if (crop) {
     const { x, y, width: w, height: h } = crop;
     const left = Math.min(width - 1, Math.floor((x as number) * width));

@@ -220,8 +220,8 @@ test("link imports immediately open dedicated status and keep a live sidebar row
   assert.match(source, /activeLinkImportTasks\.map/);
   assert.match(source, /onClick=\{\(\) => setSelectedLinkImportId\(task\.id\)\}/);
   assert.match(source, /Link import status/);
-  assert.match(source, /The page is being fetched, converted to Markdown/);
-  assert.match(source, /Continue in background/);
+  assert.match(source, /\{selectedLinkImportTask\.stage\}/);
+  assert.match(source, /onClick=\{\(\) => setSelectedLinkImportId\(null\)\}/);
 
   const statusDialog = source.slice(source.indexOf("{selectedLinkImportTask ? ("));
   assert.doesNotMatch(statusDialog, /aria-label="Link name"/);
@@ -230,7 +230,7 @@ test("link imports immediately open dedicated status and keep a live sidebar row
 
 test("Learn groups selectable sources as documents, links, videos, and audio", () => {
   assert.match(source, /Sources \{learnTeachingSourceSlugs\.length\}/);
-  assert.match(source, /Select documents, links, video transcripts, and/);
+  assert.match(source, /Select sources, Markdown files, or whole folders\./);
   assert.match(source, /const LEARN_SOURCE_KINDS: LearnSourceKind\[\] = \[/);
   for (const kind of ["document", "link", "video", "audio"]) {
     assert.match(source, new RegExp(`"${kind}"`));

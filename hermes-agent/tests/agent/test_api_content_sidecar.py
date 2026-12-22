@@ -521,6 +521,41 @@ def _user_messages(req: dict) -> list:
 
 
 class TestWireInvariant:
+    @pytest.mark.parametrize("history", [
+        [{"role": "user", "content": "Model changed", "display_kind": "model_switch"}],
+        [{"role": "user", "content": "repeat that"},
+         {"role": "assistant", "content": "first answer"},
+         {"role": "assistant", "content": "additional detail"},
+         {"role": "user", "content": "context for my next question"}],
+        [{"role": "user", "content": "repeat that"},
+         {"role": "assistant", "content": "earlier"},
+         {"role": "tool", "tool_call_id": "orphan", "content": "stale result"}],
+    ])
+    def test_turn_context_survives_history_repair(self, wire_env, history):
+        """A repair before the request can move or merge the current user row.
+        The previous question may even be identical. Only the current turn gets
+        volatile context, including the second request after a tool call.
+        """
+        from agent.turn_context import TURN_CONTEXT_MARKER
+
+        make_agent, handler, db, sid = wire_env
+        agent = make_agent()
+        agent.ephemeral_system_prompt = f"Style\n{TURN_CONTEXT_MARKER}\nSelected passage"
+        handler.response_queue.extend([
+            _tc_resp("read_file", '{"file_path": "/nonexistent-path"}'),
+            _text_resp("done"),
+        ])
+        agent.run_conversation("repeat that", conversation_history=history, task_id="repair")
+        requests = _chat_requests(handler)
+        assert len(requests) == 2
+        for req in requests:
+            users = _user_messages(req)
+            assert "repeat that" in users[-1]["content"]
+            assert users[-1]["content"].count("PLUGIN-CTX") == 1
+            assert users[-1]["content"].count("Selected passage") == 1
+            assert all("Selected passage" not in m["content"] for m in users[:-1])
+        assert "Selected passage" not in json.dumps(db.get_messages(sid))
+
     def test_injection_sent_stamped_and_stable_within_turn(self, wire_env):
         """The current turn's user message goes out with the injected context,
         the sidecar equals the sent bytes exactly, the field never reaches the

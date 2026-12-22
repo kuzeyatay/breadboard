@@ -9,8 +9,9 @@ import { voiceReplyWithOpener } from "../speech/voice-opener-context.ts";
 import { botTurnPersona, turnRespondent } from "../bots/team.ts";
 import { hermesPromptText } from "../agent-runtime/hermes-prompt.ts";
 import { agentPreferencesContext } from "../agent-preferences/store.ts";
-import { askHereThread, selectionSourceAnswer } from "./ask-here-thread.ts";
+import { askHereThread, selectionSourceAnswer, withSelectionPair } from "./ask-here-thread.ts";
 import { inlineQuestionTrail } from "./inline-questions.ts";
+import { inlineReplyContext } from "./inline-replies.ts";
 import {
   chatMessageAttachments,
   type ChatAttachment,
@@ -88,7 +89,6 @@ import { withDelegatedResearchSources } from "./delegated-research-sources.ts";
 import { deliverCompletedResearch } from "./deliver-completed-research.ts";
 import { deliverCompletedHyperframes } from "./deliver-completed-hyperframes.ts";
 import { carriedExternalAgentsForContinuation } from "./delegated-agent-provenance.ts";
-import type { ExternalAgentCall } from "../hermes/evidence.ts";
 import {
   generateAndApplyConversationTitle,
   shouldGenerateConversationTitleForTurn,
@@ -103,6 +103,7 @@ import { scheduleMemoryProfileSynthesisForConversation } from "./memory-profile.
 import { loadConversationMemoryBundle } from "./memory.ts";
 import { personalTurnPrompt } from "../personal-context/resolve.ts";
 import { answerFeedbackContext } from "../hermes/answer-signals.ts";
+import { interruptedReplyContext } from "./interrupted-reply.ts";
 import { earlierChatContext } from "./history-recall.ts";
 import { recentActivityContext } from "./recent-activity.ts";
 import {
@@ -233,6 +234,7 @@ import {
 import { researchPipelineRule } from "../research/directive.ts";
 import { clearResearchState } from "../research/store.ts";
 import {
+  chatSelectionText,
   chatTextSelectionQuestionPrompt,
   type ChatTextSelectionReference,
 } from "../chat-text-selection.ts";
@@ -503,6 +505,9 @@ export async function startConversationTurn(
     );
   }
   const context = normalizeSurfaceContext(input.surfaceContext);
+  // The user turn carries the complete stack. Do not privilege its first
+  // answer as a separate page selection in the system prompt.
+  if (input.textSelection?.additionalReplies?.length) context.selectedText = undefined;
   const approvalPolicy = turnApprovalPolicy({
     surface: input.surface,
     superAgent: input.superAgent,
@@ -802,8 +807,11 @@ export async function startConversationTurn(
     .filter((message) => message.role === "user" && !presentConversationMessage(message).metadata.chatCoordination)
     .slice(-8)
     .map((message) => message.content);
+  const studyMessages = input.textSelection?.mode === "inline" && !input.branchHistory
+    ? withSelectionPair(currentConversationMessages, input.conversation.id, reservation.userMessage.order_index, input.textSelection.sourceMessageId)
+    : currentConversationMessages;
   const inlineBranch = input.textSelection?.mode === "inline"
-    ? inlineQuestionTrail(currentConversationMessages, input.conversation.id, reservation.userMessage.order_index, input.textSelection.sourceMessageId)
+    ? inlineQuestionTrail(studyMessages, input.conversation.id, reservation.userMessage.order_index, input.textSelection.sourceMessageId)
     : undefined;
   let resolvedResources = resolveVerifiedFilesystemReferences(
     goalObjective ?? input.text,
@@ -1605,18 +1613,22 @@ export async function startConversationTurn(
     temporary: input.conversation.temporary, personalize: input.personalize,
     internal: Boolean(input.internalAgentContinuation || input.chatCoordination),
     suppliedSubject: Boolean(input.attachments?.length || input.textSelection || context.pageTitle),
+    hasConversation: priorRequests.length > 0,
   };
   const personalizeGardens = input.personalize !== false && !personalQuery.temporary &&
     !personalQuery.internal && input.surface !== "quartz_ai";
-  const earlierChats = earlierChatContext({ ...personalQuery, fast: input.voice === true }).catch(() => "");
+  const selectedQuote = chatSelectionText(input.textSelection);
+  const earlierChats = earlierChatContext({ ...personalQuery, selectedQuote, fast: input.voice === true }).catch(() => "");
   const personalEvidence = personalTurnPrompt({
     ...personalQuery, query: input.text, focus: context.pageTitle || input.textSelection?.sourceTitle,
   });
   const activity = recentActivityContext({ ...personalQuery, allowedTools: decision.allowedTools });
+  const resume = personalQuery.internal || input.goalContinuation || input.branchHistory !== undefined || input.textSelection || input.attachments?.length
+    ? "" : interruptedReplyContext(input.text, input.conversation, reservation.userMessage.order_index);
   const gardenGrounding: TerminalGardenGrounding =
     // Every surface: Quartz too. Grounding reads only the Gardens this viewer
     // may open (listAuthorizedGardens), so a reader never sees another's notes.
-    input.surface === "dashboard_terminal" || input.surface === "garden_chat" || input.surface === "quartz_ai"
+    !resume && (input.surface === "dashboard_terminal" || input.surface === "garden_chat" || input.surface === "quartz_ai")
       ? await retrieveTerminalGardenGrounding({
           userId: input.conversation.user_id,
           request: resolved.userText || input.text,
@@ -1632,7 +1644,7 @@ export async function startConversationTurn(
           personalize: personalizeGardens,
           bridge: personalizeGardens && !input.voice,
           priorRequests: inlineBranch?.recall ?? priorRequests,
-          selection: input.textSelection?.quote,
+          selection: selectedQuote,
         })
       : { attempted: false, sources: [], context: "" };
   if (gardenGrounding.attempted) {
@@ -1666,6 +1678,7 @@ export async function startConversationTurn(
   voicePhase("garden");
   const documents = await prepareDocumentContext({
     userId: input.conversation.user_id,
+    question: resolved.userText || input.text,
     conversationId: input.conversation.public_id,
     attachments: input.attachments,
   });
@@ -1775,7 +1788,7 @@ export async function startConversationTurn(
   });
   voicePhase("grounding");
   const selectionSourceMessage = input.textSelection
-    ? currentConversationMessages.find(
+    ? studyMessages.find(
         (message) =>
           message.role === "assistant" &&
           (input.textSelection!.sourceMessageId === `msg_${message.id}` ||
@@ -1788,8 +1801,23 @@ export async function startConversationTurn(
   const selectionThread = input.textSelection?.mode === "inline"
     ? askHereThread(input.conversation.id, input.textSelection.sourceMessageId)
     : [];
+  const studyHistory = {
+    messages: studyMessages, conversationId: input.conversation.id,
+    before: reservation.userMessage.order_index, selection: input.textSelection,
+  };
+  const replyContext = inlineReplyContext(currentConversationMessages, input.text, studyHistory,
+    !!tools.memory_query && personalizeGardens && !input.voice && !input.branchHistory &&
+    !input.goalContinuation && !input.conversation.buzz_room_id);
   const baseSystem = composeHermesSystemPrompt({
     commandBypass: preflight.commandBypass,
+    gardenEditApproval: preflight.gardenEditApproval,
+    // Let the wire reader leave out stale research only on a fresh,
+    // self-contained request. A follow-up may depend on the earlier result.
+    standaloneRequest: !personalQuery.internal && !input.goalContinuation && !goalMode &&
+      !input.voice && !input.textSelection && !input.attachments?.length && !input.branchHistory &&
+      !input.retry && !input.confirmedPermissionIds?.length && !input.conversation.buzz_room_id &&
+      !resume && !workflowContinuation && !planTurn?.active && !resolvedResources.length &&
+      personalQuery.query === input.text,
     userId: input.conversation.user_id,
     surface: input.surface,
     decision,
@@ -1797,6 +1825,10 @@ export async function startConversationTurn(
     researchPlan: input.textSelection ? null : webGroundingVerdict.required ? researchPlan : researchPipeline,
     userText: resolved.userText || input.text,
     priorRequests: inlineBranch?.questions ?? priorRequests,
+    studyHistory: personalQuery.internal || input.goalContinuation ? undefined : studyHistory,
+    pagePassage: !personalQuery.internal && !input.goalContinuation && !input.textSelection && context.selectedText
+      ? { quote: context.selectedText } : undefined,
+    inlinePlots: !context.deliveryChannel,
     // Compatibility evidence input; original document text travels in turn context.
     suppliedEvidence: suppliedEvidenceText(documents.inlineAttachments),
     conversationPublicId: input.conversation.public_id,
@@ -1816,6 +1848,7 @@ export async function startConversationTurn(
       connectedApps.systemContext,
     ].filter(Boolean).join("\n\n"),
     additional: [
+      resume,
       input.internalAgentContinuation || input.chatCoordination ? "" :
         answerFeedbackContext(input.conversation, currentConversationMessages, input.textSelection?.sourceMessageId),
       await personalEvidence,
@@ -1847,7 +1880,7 @@ export async function startConversationTurn(
       composeMemoryContext(
         memory,
         {
-          recentMessages: currentConversationMessages,
+          recentMessages: replyContext.messages,
           includeConversationState: input.branchHistory === undefined,
           deduplicateRuntimeHistory: true,
           includeProfile: false,
@@ -2190,6 +2223,7 @@ export async function startConversationTurn(
     instruction: resolved.userText || input.text,
     dispatch: {
       teamApproval: preflight.commandBypass,
+      gardenEditApproval: preflight.gardenEditApproval,
       personalize: personalizeGardens,
       ...(input.chatCoordination ? { approvalModeFixed: true } : {}),
       // Read by the capability decision layer: a turn nobody can answer gets no card.
@@ -2207,6 +2241,8 @@ export async function startConversationTurn(
       variant: engine.variant,
       tools,
       system: systemWithProducts,
+      ...(replyContext.references.length ? { inlineReplies: replyContext.references } : {}),
+      ...(replyContext.thread ? { thread: replyContext.thread } : {}),
       ...(productSearch ? { productSearch } : {}),
       ...(!planTurn?.active && !input.swarmWorker && !input.swarmCoordinator && !input.chatCoordination && !goalMode && !input.concurrentInline && !input.branchHistory &&
         (input.surface === "dashboard_terminal" || input.surface === "garden_chat")

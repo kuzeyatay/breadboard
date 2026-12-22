@@ -11,9 +11,13 @@ test('persistent voice and dictation pages spend no sessions across nine idle ho
       import Runtime from './src/app/components/voice-assistant-runtime';
       import Dictation from './src/app/dictation/page';
       window.voiceConnections = 0;
+      window.codecChecks = [];
+      window.RTCRtpSender.getCapabilities = kind => { window.codecChecks.push(kind); return null; };
+      window.microphoneRequests = 0;
+      navigator.mediaDevices.getUserMedia = async () => { window.microphoneRequests++; throw Error('Unexpected idle microphone request'); };
       window.RTCPeerConnection = class { constructor() { window.voiceConnections++; throw Error('Unexpected idle voice connection'); } };
       window.breadboardDictation = { ready: async () => { window.dictationReady = true; return true; },
-        onCommand: () => () => {}, report: () => {}, screenContext: async () => ({}) };
+        onCommand: callback => { window.command = callback; return () => {}; }, report: () => {}, screenContext: async () => ({}) };
       createRoot(document.getElementById('root')).render(<><Runtime/><Dictation/></>);
     ` },
     bundle: true, write: false, platform: 'browser', format: 'iife',
@@ -38,19 +42,31 @@ test('persistent voice and dictation pages spend no sessions across nine idle ho
   const page = await browser.newPage();
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   await page.clock.install({ time: new Date('2026-11-04T20:00:00Z') });
-  const prepared = page.waitForResponse(response => response.url().endsWith('/api/speech/prepare'));
+  let renewals = 0;
+  const isRenewal = response => response.url().endsWith('/api/speech/prepare') && response.request().postDataJSON()?.dictation === true;
+  page.on('response', response => { if (isRenewal(response)) renewals++; });
+  const prepared = page.waitForResponse(isRenewal);
   await page.goto(`http://127.0.0.1:${server.address().port}`);
   await page.waitForFunction(() => window.dictationReady);
   await prepared;
   // Allow the initial settings read and any speculative startup to settle.
   await page.clock.runFor(2_000);
   assert.equal(await page.evaluate(() => window.voiceConnections), 0);
+  await page.evaluate(() => window.command({ type: 'sleep' }));
+  await page.clock.fastForward(5 * 60_000);
+  assert.equal(renewals, 1, 'a sleeping shortcut leaves the local worker to expire');
+  const resumed = page.waitForResponse(isRenewal);
+  await page.evaluate(() => window.command({ type: 'wake' }));
+  await resumed;
   for (let hour = 0; hour < 9; hour++) {
     await page.clock.fastForward(60 * 60_000);
     await page.evaluate(() => { window.dispatchEvent(new Event('online')); window.dispatchEvent(new Event('focus')); });
     await page.clock.runFor(1_000);
   }
   assert.equal(await page.evaluate(() => window.voiceConnections), 0, 'startup, timers and reconnect events cannot allocate metered voice sessions');
+  assert.equal(await page.evaluate(() => window.microphoneRequests), 0, 'standby never opens the microphone');
+  assert.deepEqual(await page.evaluate(() => window.codecChecks), ['audio'], 'prepare codecs once per renderer, even across wake and lease renewal');
+  assert.ok(renewals > 2, 'the local preparation lease renews without a cloud session');
   assert.deepEqual(requests.filter(request => /subscription|completions|responses/.test(request.url)), []);
   assert.deepEqual(errors, []);
 });

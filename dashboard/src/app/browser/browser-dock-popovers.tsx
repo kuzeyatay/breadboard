@@ -84,7 +84,8 @@ export function DockPopover({ panel, open, onOpenChange, trigger, children, side
   return (
     <DockGlass.Provider value={glass ? popup : null}>
     <Popover.Root open={open} onOpenChange={onOpenChange}>
-      <Popover.Trigger asChild data-dock-popup-trigger onPointerDown={() => setPointerOpened(true)} onKeyDown={() => setPointerOpened(false)}>
+      {/* Batch the input mode with Radix's click. Keyboard clicks have zero detail. */}
+      <Popover.Trigger asChild data-dock-popup-trigger onClick={(event) => setPointerOpened(event.detail !== 0)}>
         {trigger}
       </Popover.Trigger>
       <Popover.Portal>

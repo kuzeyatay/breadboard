@@ -76,7 +76,7 @@ test("the consequence is stated apart from the chat's own title", () => {
   // says what is lost — the failure mode of a single-string confirm.
   for (const text of [terminal, gardenChat, workspace]) {
     assert.match(text, /subject: `“\$\{[a-zA-Z]+\.title\}”`/);
-    assert.match(text, /body:\s*\n?\s*"?Anything it is still running is stopped/);
+    assert.match(text, /body:\s*\n?\s*"?(?:Anything it is still running is stopped|Stops its active tasks)/);
   }
 });
 

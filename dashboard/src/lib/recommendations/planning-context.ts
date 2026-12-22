@@ -77,9 +77,18 @@ export function bookingMentionsEventDate(mail: RecommendationEvidence, event: Re
 
 type ScheduledEvent = RecommendationEvidence & { calendar: NonNullable<RecommendationEvidence['calendar']> };
 
+/** A timed placeholder for a cutoff can span hours. A person needn't be
+ * occupied for that interval. Keep the date as evidence of a possible due
+ * date, and distinguish an appointment to work on it. */
+export function deadlineMarker(title: string): boolean {
+  return /\b(?:deadline|cut[- ]?off|due date|due by|registration (?:closes|ends|window)|last day to (?:register|apply|submit)|submission closes)\b/i.test(title) &&
+    !/\b(?:meeting|appointment|workshop|call|session|review|work on|prep(?:are|aration)?)\b/i.test(title);
+}
+
 function scheduledCommitment(item: RecommendationEvidence): item is ScheduledEvent {
   const event = item.calendar;
   if (event?.kind !== 'event' || event.status === 'recently-ended' || event.blocksTime === false || event.start >= event.end) return false;
+  if (deadlineMarker(item.title)) return false;
   // A date-only entry can be a birthday, holiday or deadline. Treat it as
   // occupying time only when the provider or the entry itself establishes that.
   return !event.allDay || event.blocksTime === true || travelEvent(item) ||

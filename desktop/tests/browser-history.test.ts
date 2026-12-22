@@ -95,7 +95,12 @@ test("personal history isolates shared URLs and ignores a late title after an ac
     assert.equal(stored()["1"].title,"Imported title");
     assert.equal(stored()["2"].title,"Account two");
     assert.ok(!("visitsByUser" in history.snapshot().items[0]!));
+    assert.equal(history.personalEntries()[0]?.title, "Account two");
+    history.visit("https://example.com/account-two", "Private to two");
+    owner = "1";
+    assert.deepEqual(history.personalEntries().map(entry => entry.title), ["Imported title"]);
     owner = null;
+    assert.deepEqual(history.personalEntries(), []);
     assert.equal(history.command({type:"import-personal"}),false);
     history.command({type:"clear"});
     assert.deepEqual(JSON.parse(fs.readFileSync(file,"utf8")).entries,[]);
@@ -131,6 +136,28 @@ test("restart migration preserves signed-out visits and visits owned by another 
 
 interface StoredFixture { visitsByUser: Record<string, unknown> }
 
+test("Terminal autocomplete gets the same 500 recent visits without cloning the full library", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-recent-history-"));
+  try {
+    const entries = Array.from({ length: 9217 }, (_, index) => ({
+      url: "https://example.test/" + index, title: "Test " + index, visitedAt: 10000 - index,
+      visitsByUser: { private: { title: "not for IPC", days: [] } },
+    }));
+    fs.writeFileSync(path.join(dir, BROWSER_HISTORY_FILE), JSON.stringify({ version: 1, entries }));
+    const store = new BrowserHistory(dir);
+    const recent = store.snapshot("suggestions");
+    const full = store.snapshot();
+    assert.equal(full.items.length, entries.length);
+    assert.deepEqual(recent.items, full.items.slice(0, 500));
+    assert.equal(recent.error, null);
+    assert.ok(!("visitsByUser" in recent.items[0]!));
+    assert.equal(store.command({ type: "remove", url: entries[0]!.url }), true);
+    assert.deepEqual(store.snapshot("suggestions").items, full.items.slice(1, 501));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("history preload forwards commands and cleans up change subscriptions", async () => {
   const events = new EventEmitter();
   const calls: unknown[][] = [];
@@ -145,6 +172,10 @@ test("history preload forwards commands and cleans up change subscriptions", asy
   events.emit(IPC_CHANNELS.browserHistoryChanged);
   assert.equal(changed, 1);
   await api.getBrowserHistory();
+  await api.getBrowserHistory("suggestions");
   await api.browserHistoryCommand({ type: "remove", url: "https://chatgpt.com/" });
-  assert.deepEqual(calls, [[IPC_CHANNELS.getBrowserHistory], [IPC_CHANNELS.browserHistoryCommand, { type: "remove", url: "https://chatgpt.com/" }]]);
+  assert.deepEqual(calls, [
+    [IPC_CHANNELS.getBrowserHistory], [IPC_CHANNELS.getBrowserHistory, "suggestions"],
+    [IPC_CHANNELS.browserHistoryCommand, { type: "remove", url: "https://chatgpt.com/" }],
+  ]);
 });

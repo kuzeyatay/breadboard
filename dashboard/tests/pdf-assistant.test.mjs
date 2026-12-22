@@ -200,7 +200,8 @@ test("the assistant's explicit screenshot decision is preserved, with no keyword
   assert.match(messages[0].content, /Skip it when/);
   const evidence = JSON.parse(messages[1].content);
   assert.equal(evidence.currentPage, 2);
-  assert.equal(evidence.currentPageText.length, 16_000);
+  assert.equal(evidence.currentPageText.length, 3_003);
+  assert.equal(evidence.currentPageText.slice(1_500, 1_503), "\n…\n");
   assert.equal(
     evidence.recentConversation[0].content,
     "Look at the second plot.",

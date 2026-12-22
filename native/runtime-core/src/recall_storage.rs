@@ -83,7 +83,7 @@ impl RecallStorage {
                 }
                 Ok(Work::Compact(result)) => {
                     if let Err(error) = result {
-                        eprintln!("[recall] history compaction deferred: {error}");
+                        runtime_log!("[recall] history compaction deferred: {error}");
                     }
                     self.cursor = 0;
                 }
@@ -93,14 +93,14 @@ impl RecallStorage {
                 }
                 Ok(Work::Recover(result)) => {
                     if let Err(error) = result {
-                        eprintln!("[recall] history check deferred: {error}");
+                        runtime_log!("[recall] history check deferred: {error}");
                     }
                     self.checking = false;
                     self.issue = Some(Issue::HistoryNeedsRepair);
                 }
                 Err(_) => {
                     self.checking = false;
-                    eprintln!("[recall] storage worker stopped unexpectedly");
+                    runtime_log!("[recall] storage worker stopped unexpectedly");
                 }
             }
         }
@@ -110,7 +110,7 @@ impl RecallStorage {
         self.next_probe_ms = now_ms.saturating_add(PROBE_MS);
         if let Err(error) = self.probe(paths, now_ms, ready, offline) {
             if self.issue != Some(Issue::StorageUnavailable) {
-                eprintln!("[recall] storage is unavailable: {error}");
+                runtime_log!("[recall] storage is unavailable: {error}");
             }
             self.issue = Some(Issue::StorageUnavailable);
         }

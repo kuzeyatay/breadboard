@@ -4,8 +4,10 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { session, type DownloadItem, type Session } from "electron";
-import { BROWSER_SOURCE_MAX_BYTES, BROWSER_SOURCE_TIMEOUT_MS, browserSourceFilename } from "./browser-source-download";
+import { BROWSER_SOURCE_TIMEOUT_MS, browserSourceFilename } from "./browser-source-download";
 import { isInlinePdfResponse } from "./pdf-viewer-redirect";
+
+const VIEWER_PDF_MAX_BYTES = 64 * 1024 * 1024;
 
 export interface BrowserPdfOpen {
   dashboardUrl: string;
@@ -39,10 +41,10 @@ async function storeDownload(item: DownloadItem, open: BrowserPdfOpen, name: str
       item.setSavePath(file);
       item.once("done", (_event, state) => {
         signal.removeEventListener("abort", cancel);
-        if (state === "completed" && item.getReceivedBytes() <= BROWSER_SOURCE_MAX_BYTES) resolve();
+        if (state === "completed" && item.getReceivedBytes() <= VIEWER_PDF_MAX_BYTES) resolve();
         else reject(new Error(`PDF transfer ${state}.`));
       });
-      item.on("updated", () => { if (item.getReceivedBytes() > BROWSER_SOURCE_MAX_BYTES) cancel(); });
+      item.on("updated", () => { if (item.getReceivedBytes() > VIEWER_PDF_MAX_BYTES) cancel(); });
       signal.addEventListener("abort", cancel, { once: true });
       if (signal.aborted) cancel();
     });
@@ -81,7 +83,7 @@ export function installBrowserPdfHandoff(
       }
       const headers = { ...details.responseHeaders };
       const length = Object.keys(headers).find(key => key.toLowerCase() === "content-length");
-      if (length && Number(headers[length]) > BROWSER_SOURCE_MAX_BYTES) { callback({}); return; }
+      if (length && Number(headers[length]) > VIEWER_PDF_MAX_BYTES) { callback({}); return; }
       const open = begin(details.webContentsId, details.url);
       if (!open) { callback({}); return; }
       const disposition = Object.keys(headers).find(key => key.toLowerCase() === "content-disposition");

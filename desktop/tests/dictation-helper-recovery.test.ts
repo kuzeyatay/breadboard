@@ -5,6 +5,58 @@ import { PassThrough } from "node:stream";
 import test from "node:test";
 import { SystemDictation } from "../src/main/system-dictation";
 
+test("a long hold keeps recording past two minutes, then finalizes once at the safety stop", t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1 });
+  const renderer: string[] = [], native: string[] = [];
+  const service = Object.assign(Object.create(SystemDictation.prototype), {
+    options: { log() {} },
+    focusedEditor() {}, updateAnchor() {}, show() {},
+    send(notice: { type: string }) { renderer.push(notice.type); },
+    write(notice: { type: string }) { native.push(notice.type); },
+  });
+  service.receive({ type: "start", id: 8 });
+  t.mock.timers.tick(2 * 60_000 + 1);
+  assert.deepEqual(renderer, ["start"]);
+  t.mock.timers.tick(8 * 60_000);
+  assert.deepEqual(renderer, ["start", "stop"]);
+  assert.deepEqual(native, ["finish"]);
+  service.receive({ type: "stop", id: 8 });
+  t.mock.timers.tick(10 * 60_000);
+  assert.deepEqual(renderer, ["start", "stop"], "a full backup can play through, including the last words");
+  service.receive({ type: "inserted", id: 8 });
+  t.mock.timers.tick(20 * 60_000);
+  assert.deepEqual(renderer, ["start", "stop", "status"]);
+});
+
+test("renderer recovery ignores stale exits, waits for unlock, and never restarts after shutdown", t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 100_000 });
+  let attempts = 0, destroyed = 0;
+  const current = { isDestroyed: () => false, destroy: () => { destroyed++; }, hide() {} };
+  const service = Object.assign(Object.create(SystemDictation.prototype), {
+    options: { log() {} }, window: current, rendererRetryAttempt: 0, readyAt: 1,
+    start: async () => { attempts++; },
+  });
+  service.recover({}, "stale");
+  assert.equal(destroyed, 0);
+  service.recover(current, "crash");
+  service.recover(current, "closed");
+  assert.equal(destroyed, 1);
+  t.mock.timers.tick(1_000);
+  assert.equal(attempts, 1);
+  service.locked = true;
+  service.scheduleRecovery();
+  t.mock.timers.tick(60_000);
+  assert.equal(attempts, 1);
+  service.locked = false;
+  service.wake();
+  assert.equal(attempts, 2);
+  service.scheduleRecovery();
+  service.stopped = true;
+  service.closeWindow();
+  t.mock.timers.tick(60_000);
+  assert.equal(attempts, 2);
+});
+
 test("dictation recovers a broken control pipe after the old helper exits and cancels retry on teardown", {
   skip: process.platform !== "win32",
 }, t => {

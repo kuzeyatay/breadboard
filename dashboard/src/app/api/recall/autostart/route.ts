@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { recallErrorResponse } from "@/lib/recall/route-helpers.ts";
 import { autoStartRecallCapture } from "@/lib/recall/service.ts";
-import { scheduleVideoMaintenance } from "@/lib/recall/video-maintenance.ts";
+import { scheduleRecallMaintenance } from "@/lib/recall/video-maintenance.ts";
 import { requireUserId } from "@/lib/server-auth";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +18,7 @@ export async function POST() {
   try {
     const userId = await requireUserId();
     const result = await autoStartRecallCapture(userId);
-    scheduleVideoMaintenance(userId);
+    scheduleRecallMaintenance(userId);
     return NextResponse.json({ result });
   } catch (error) {
     return recallErrorResponse(error);

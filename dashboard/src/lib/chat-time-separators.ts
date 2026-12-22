@@ -69,20 +69,34 @@ function sameLocalDay(left: number, right: number): boolean {
   );
 }
 
-function localDayDifference(timestamp: number, now: number): number {
-  const date = new Date(timestamp);
+function localDayStart(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+// The per-transcript formatter lives for one pass. Share the expensive Intl
+// objects across rows, without retaining an old locale or zone between calls.
+function separatorFormatter(now: number, locale?: string) {
   const current = new Date(now);
-  const dateStart = new Date(
-    date.getFullYear(),
-    date.getMonth(),
-    date.getDate(),
-  ).getTime();
-  const currentStart = new Date(
-    current.getFullYear(),
-    current.getMonth(),
-    current.getDate(),
-  ).getTime();
-  return Math.round((currentStart - dateStart) / (24 * 60 * 60 * 1_000));
+  const currentStart = localDayStart(current);
+  const clock = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
+  let weekday: Intl.DateTimeFormat | undefined;
+  let monthDay: Intl.DateTimeFormat | undefined;
+  let withYear: Intl.DateTimeFormat | undefined;
+  return (timestamp: number): string => {
+    const date = new Date(timestamp);
+    const time = clock.format(date);
+    const dayDifference = Math.round((currentStart - localDayStart(date)) / (24 * 60 * 60 * 1_000));
+    if (dayDifference === 0) return `Today ${time}`;
+    if (dayDifference === 1) return `Yesterday ${time}`;
+    if (dayDifference > 1 && dayDifference < 7) {
+      weekday ??= new Intl.DateTimeFormat(locale, { weekday: "long" });
+      return `${weekday.format(date)} ${time}`;
+    }
+    const calendar = date.getFullYear() === current.getFullYear()
+      ? (monthDay ??= new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }))
+      : (withYear ??= new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", year: "numeric" }));
+    return `${calendar.format(date)} ${time}`;
+  };
 }
 
 export function formatChatTimeSeparator(
@@ -90,31 +104,7 @@ export function formatChatTimeSeparator(
   now = Date.now(),
   locale?: string,
 ): string {
-  const date = new Date(timestamp);
-  const current = new Date(now);
-  const time = new Intl.DateTimeFormat(locale, {
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(date);
-  const dayDifference = localDayDifference(timestamp, now);
-
-  if (dayDifference === 0) return `Today ${time}`;
-  if (dayDifference === 1) return `Yesterday ${time}`;
-  if (dayDifference > 1 && dayDifference < 7) {
-    const weekday = new Intl.DateTimeFormat(locale, {
-      weekday: "long",
-    }).format(date);
-    return `${weekday} ${time}`;
-  }
-
-  const calendarDate = new Intl.DateTimeFormat(locale, {
-    month: "short",
-    day: "numeric",
-    ...(date.getFullYear() !== current.getFullYear()
-      ? { year: "numeric" }
-      : {}),
-  }).format(date);
-  return `${calendarDate} ${time}`;
+  return separatorFormatter(now, locale)(timestamp);
 }
 
 /**
@@ -129,6 +119,7 @@ export function chatTimeSeparatorLabels(
   locale?: string,
 ): Array<string | null> {
   let lastSeparatorAt: number | null = null;
+  let format: ReturnType<typeof separatorFormatter> | undefined;
 
   return messages.map((message) => {
     const timestamp = parseChatTimestamp(message.createdAt);
@@ -142,6 +133,7 @@ export function chatTimeSeparatorLabels(
     if (!shouldShow) return null;
 
     lastSeparatorAt = timestamp;
-    return formatChatTimeSeparator(timestamp, now, locale);
+    format ??= separatorFormatter(now, locale);
+    return format(timestamp);
   });
 }

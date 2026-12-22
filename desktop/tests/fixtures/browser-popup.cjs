@@ -145,7 +145,14 @@ app.whenReady().then(async () => {
   await until(() => opener.isDestroyed(), "popup outlives its opener");
   assert.equal(linked.isDestroyed(), false);
   await linked.executeJavaScript("setTimeout(() => window.close(), 0); true;");
-  await until(() => window.isDestroyed() && linked.isDestroyed(), "last popup closes its window");
+  // The final script-opened page may close itself, but may never quit
+  // Breadboard. The trusted tab stays available until its owner closes it.
+  await until(() => linked.isDestroyed(), "last popup disposes its untrusted page");
+  assert.equal(window.isDestroyed(), false);
+  assert.equal(lastChrome.isDestroyed(), false);
+  assert.equal(manager.stateFor(lastChrome).activeId, lastId);
+  assert.equal(await manager.handleCommand(lastChrome, { type: "close", id: lastId }), true);
+  await until(() => window.isDestroyed(), "explicit close of last tab closes the window");
   await until(() => lastChrome.isDestroyed(), "last popup also disposes its trusted shell");
   await new Promise(resolve => server.close(resolve));
   await new Promise(resolve => providerServer.close(resolve));

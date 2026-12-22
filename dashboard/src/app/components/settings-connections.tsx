@@ -8,6 +8,7 @@
 import BambuConnectionEntry from "./settings-bambu";
 import BlenderConnectionEntry from "./settings-blender";
 import GoogleFlowConnectionEntry from "./settings-google-flow";
+import { ConnectionSuggestionSettings } from "./settings-connected-suggestions";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RECOMMENDATION_REFRESH_EVENT } from '@/lib/recommendations/types';
 import { invalidateCommandResponseCache } from "@/lib/hermes/command-client-cache";
@@ -18,16 +19,6 @@ import { openAuthorizationUrl } from "@/lib/auth-window";
 const SPOTIFY_CONNECTION_URL = "/api/hermes/connections/spotify";
 // The catalog holds well over a thousand apps; the rest are reached by search.
 const MAX_VISIBLE_APPS = 120;
-
-type ComposioResponse = {
-  configured: boolean;
-  provider: "Composio";
-  connected: boolean;
-  enabled: boolean;
-  toolCount: number;
-  message: string | null;
-  connectedIntegrations?: { slug: string }[];
-};
 
 type AppIntegration = {
   integrationId: string;
@@ -323,9 +314,10 @@ export default function SettingsConnections() {
       </div>
       <div className="px-1">
         <p className="text-xs leading-5 text-[var(--ink-muted)]">
-          Connect apps so agents can use them when you ask. Credentials stay out of chat.
+          Connect apps so Bread can use them when you ask. Credentials stay out of chat.
         </p>
       </div>
+      {!query.trim() && <ConnectionSuggestionSettings />}
       {connectionsMessage ? (
         <p role="status" className="mx-1 text-xs text-[var(--botanical)]">
           {connectionsMessage}

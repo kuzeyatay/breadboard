@@ -16,17 +16,18 @@ for (const surface of ['components/hermes/agent-runtime-panel.tsx', 'gardens/[cl
     const tree = ts.createSourceFile(surface, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const declarations = new Map();
     function visit(node) {
-      if (ts.isVariableDeclaration(node) && ['chatSelections', 'annotationsByMessage', 'openAnnotation'].includes(node.name.getText(tree)))
+      if (ts.isVariableDeclaration(node) && ['chatSelections', 'annotationsByMessage', 'inlineAnswerTree', 'openAnnotation'].includes(node.name.getText(tree)))
         declarations.set(node.name.getText(tree), `const ${node.getText(tree)};`);
       if (ts.isFunctionDeclaration(node) && node.name?.text === 'beginSelectionQuestion') declarations.set(node.name.text, node.getText(tree));
       ts.forEachChild(node, visit);
     }
     visit(tree);
-    assert.equal(declarations.size, 4);
+    assert.equal(declarations.size, 5);
     const fixtureScript = await bundleBrowserScript({ bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
       stdin: { resolveDir: root, loader: 'tsx', contents: `
       import React,{useState,useMemo,useCallback,useRef} from 'react';import {createRoot} from 'react-dom/client';
       import {chatQuestionSelections,chatTextSelectionsOverlap} from './src/lib/chat-text-selection';
+      import {openInlineAnswer,closeInlineAnswer} from './src/lib/open-inline-answers';
       import {SelectableAssistantMarkdown,ChatSelectionMenu} from './src/app/components/chat-text-selection-ui';
       import VirtualizedMessageList from './src/app/components/chat/virtualized-message-list';
       import {useChatAutoScroll,useChatVirtualBridge} from './src/app/components/use-chat-auto-scroll';
@@ -39,7 +40,7 @@ for (const surface of ['components/hermes/agent-runtime-panel.tsx', 'gardens/[cl
         const [openInlineAnswers,setOpenInlineAnswers]=useState([]),[savedInlineSelections,setSavedInlineSelections]=useState([]);
         const [target,setStarredMessageTarget]=useState(null);const setSelectionMessageTarget=setStarredMessageTarget;
         const setSavedChatHighlights=()=>{},composerTextareaRef=useRef(null),textareaRef=composerTextareaRef;
-        ${['chatSelections','annotationsByMessage','beginSelectionQuestion','openAnnotation'].map(name=>declarations.get(name)).join('\n')}
+        ${['chatSelections','annotationsByMessage','inlineAnswerTree','beginSelectionQuestion','openAnnotation'].map(name=>declarations.get(name)).join('\n')}
         const bridge=useChatVirtualBridge();
         const rows=useMemo(()=>messages.map(message=>({message})),[messages]);
         const scroll=useChatAutoScroll({isResponding:false,responseKey:'fixed',contentKey:messages.length,conversationKey:sessionId,virtual:bridge});

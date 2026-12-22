@@ -57,7 +57,7 @@
 // Without WebGL2 the surface is a plain frosted panel and the anchor keeps its CSS look.
 // COPY VERBATIM. MIT — https://github.com/bilalgursen/liquid-glass
 
-import { Children, createContext, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react'
+import { Children, createContext, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react'
 
 import { drawAround, drawDom } from './dom-snapshot'
 import { GLOW, GLOW_SMALL, GOOEY, HANDED_ON, MENU, MORPH, MORPH_GLOW, MORPH_GLOW_SMALL, QUICK, SPRINGS, TEMPO_CSS, clamp, getGlassEngine, lerp, mixRgb, rgbCss, smooth, stepSpring, surfaceColorOf, tempoOf, type GlassEngine, type GlassTempo, type GlassLens, type GlassView, type Rgb, type Spring } from './engine'
@@ -1002,9 +1002,12 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
 
   const readColours = () => {
     if (!host || !engine) return
+    // The calendar is clear glass over the Terminal wallpaper. An ancestor
+    // may still be fading from the previous theme when its first frame draws.
+    const theme = 'glassClear' in host.dataset ? document.documentElement.dataset.theme : undefined
     const s = engine.resolveColor(surfaceColorOf(host.parentElement))
     surface = [s[0], s[1], s[2]]
-    let light = 0.2126 * s[0] + 0.7152 * s[1] + 0.0722 * s[2] > 0.5
+    let light = theme === 'light' || (theme !== 'dark' && 0.2126 * s[0] + 0.7152 * s[1] + 0.0722 * s[2] > 0.5)
     tint = light ? [1, 1, 1] : [0, 0, 0]
     cover = TINT
     cardCover = light ? CARD.tint : CARD.darkTint
@@ -1117,7 +1120,13 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
         } else landed = false
         return moving
       }
-      // Quick (QUICK in engine.ts): the same motion played faster, in place by 250 ms and gone by 200.
+      // Quick widgets should move on the first frame, even when the press
+      // lands just before vsync. Keep the existing spring and reverse path.
+      const launching = goal && !morphs && quick() && open.x === 0 && !pushed
+      if (launching) {
+        open.v = TUNE.openSpeed * 0.65
+        dt = Math.max(dt, 1 / 120)
+      }
       if (quick()) {
         const pace = morphs ? QUICK.morph : QUICK.stretch
         dt *= goal ? pace.open : pace.close
@@ -1246,7 +1255,7 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
       const weight = Math.max(TUNE.weight, 0.1)
       const kick = TUNE.kick / weight
       const m1 = stepSpring(open, goal, goal ? { omega: TUNE.openSpeed, zeta: TUNE.openDamping } : { omega: TUNE.closeSpeed, zeta: 0.7 }, dt)
-      const attached = !!content && (!goal || open.x < TUNE.detachAt)
+      const attached = !!content && (!goal || launching || open.x < TUNE.detachAt)
       const m2 = stepSpring(bridge, attached ? 1 : 0, attached || !goal ? ATTACH : snapped ? LET_GO : { omega: TUNE.snapSpeed, zeta: 1 }, dt)
       // Jolts: the panel pushing out, the neck snapping, the panel bumping back in.
       if (goal && !pushed && open.x > 0.02) {
@@ -1383,7 +1392,9 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
     const onGate = (ev: PointerEvent) => {
       if (HANDED_ON.has(ev) || ev.button !== 0 || ev.pointerType === 'touch' || !(ev.target instanceof Element)) return
       const control = ev.target.closest('[aria-haspopup]')
-      if (!control || !el.contains(control) || control.matches(":disabled, [data-disabled], [aria-disabled='true']")) return
+      // Radix popovers and Spotify already open on click. Let their real
+      // pointerdown through instead of replaying one on release like a menu.
+      if (!control || !el.contains(control) || control.matches(":disabled, [data-disabled], [aria-disabled='true'], [data-dock-popup-trigger]")) return
       if (control.getAttribute('aria-expanded') === 'true' || isOpen()) return
       ev.stopPropagation()
       waiting = { id: ev.pointerId, control }
@@ -1451,8 +1462,9 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
     el.addEventListener('pointercancel', onUp)
     el.addEventListener('pointerenter', onEnter)
     el.addEventListener('pointerleave', onLeave)
-    const io = new IntersectionObserver(([entry]) => {
-      view.visible = entry.isIntersecting
+    // BREADBOARD PATCH: use the last transition for this single host.
+    const io = new IntersectionObserver(entries => {
+      view.visible = entries.at(-1)?.isIntersecting === true
       dirty()
     })
     io.observe(el)
@@ -1644,8 +1656,8 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
     children.observe(el, { childList: true, subtree: true })
     const ro = new ResizeObserver(dirty)
     ro.observe(el)
-    const io = new IntersectionObserver(([entry]) => {
-      view.visible = entry.isIntersecting && panelActive()
+    const io = new IntersectionObserver(entries => {
+      view.visible = entries.at(-1)?.isIntersecting === true && panelActive()
       dirty()
     })
     io.observe(el)
@@ -1734,7 +1746,7 @@ export function GlassPopupSurface({ popup: morph }: { popup: GlassPopup }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const holdRef = useRef<HTMLSpanElement>(null)
   const shadowRef = useRef<HTMLSpanElement>(null)
-  useEffect(() => morph.setPanel(canvasRef.current, holdRef.current, shadowRef.current), [morph])
+  useLayoutEffect(() => morph.setPanel(canvasRef.current, holdRef.current, shadowRef.current), [morph])
   return (
     <>
       <canvas ref={canvasRef} aria-hidden style={canvasStyle} />

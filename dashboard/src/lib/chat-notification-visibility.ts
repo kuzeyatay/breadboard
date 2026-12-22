@@ -53,6 +53,7 @@ export function isNotificationElementVisible(element: HTMLElement): boolean {
   const owner = element.ownerDocument;
   const view = owner.defaultView;
   if (!view) return false;
+  if (nativeRegions.get(view)?.length === 0) return false;
   const viewport = view.visualViewport;
   let left = viewport?.offsetLeft ?? 0;
   let top = viewport?.offsetTop ?? 0;
@@ -61,6 +62,9 @@ export function isNotificationElementVisible(element: HTMLElement): boolean {
   const rect = element.getBoundingClientRect();
   left = Math.max(left, rect.left); top = Math.max(top, rect.top);
   right = Math.min(right, rect.right); bottom = Math.min(bottom, rect.bottom);
+  // All remaining operations can only narrow this visible region. A long
+  // transcript usually has many mounted rows outside the viewport.
+  if (rect.width <= 0 || rect.height <= 0 || right <= left || bottom <= top) return false;
   let containingBlock: 'absolute' | 'fixed' | undefined;
   for (let node: HTMLElement | null = element; node; node = node.parentElement) {
     const style = view.getComputedStyle(node);
@@ -78,17 +82,17 @@ export function isNotificationElementVisible(element: HTMLElement): boolean {
       style.contentVisibility === 'auto'
     )) containingBlock = undefined;
     if (node !== element && !containingBlock) {
-      const clip = node.getBoundingClientRect();
-      if (/(auto|scroll|hidden|clip)/.test(style.overflowX)) {
-        left = Math.max(left, clip.left); right = Math.min(right, clip.right);
-      }
-      if (/(auto|scroll|hidden|clip)/.test(style.overflowY)) {
-        top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom);
+      const clipX = /(auto|scroll|hidden|clip)/.test(style.overflowX);
+      const clipY = /(auto|scroll|hidden|clip)/.test(style.overflowY);
+      if (clipX || clipY) {
+        const clip = node.getBoundingClientRect();
+        if (clipX) { left = Math.max(left, clip.left); right = Math.min(right, clip.right); }
+        if (clipY) { top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom); }
+        if (right <= left || bottom <= top) return false;
       }
     }
     if (!containingBlock && (style.position === 'fixed' || style.position === 'absolute')) containingBlock = style.position;
   }
-  if (rect.width <= 0 || rect.height <= 0 || right <= left || bottom <= top) return false;
   // Intersect before sampling, so a readable strip beside another app is not
   // missed simply because all sample points of the full answer were covered.
   for (const area of uncoveredAreas(view, { x: left, y: top, width: right - left, height: bottom - top })) {

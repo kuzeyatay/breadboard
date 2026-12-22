@@ -34,6 +34,7 @@ const SETUP_ACTIONS: &[(&str, &[&str])] = &[
     ("openmontage", &["install-dependencies", "install-remotion", "remove"]),
     ("openscience", &["install", "remove"]),
     ("openwork", &["prepare-server", "remove"]),
+    ("swarmholler", &["install", "remove"]),
     ("resource2skill-frames", &["install", "remove"]),
     ("resource2skill", &["install-runtime", "install-web", "install-blender", "remove"]),
     ("wardrobe", &["install", "remove"]),
@@ -317,7 +318,7 @@ mod tests {
 
     #[test]
     fn every_manager_setup_action_reserves_its_own_operation() {
-        assert_eq!(SETUP_ACTIONS.len(), 31);
+        assert_eq!(SETUP_ACTIONS.len(), 32);
         for (operation, actions) in SETUP_ACTIONS {
             for action in *actions {
                 let request = serde_json::to_vec(&serde_json::json!({"protocolVersion":1,"operation":operation,"action":action})).unwrap();

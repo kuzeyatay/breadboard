@@ -173,17 +173,24 @@ export class ResourceMonitor {
       const entries = [...this.watched.values()];
       const samples = await this.options.provider.sample(entries.map((entry) => entry.pid));
       for (const entry of entries) {
-        // The service may have been unwatched while the sample was in flight.
-        if (!this.watched.has(entry.serviceId)) continue;
+        // A restart may reuse both the service ID and the PID. Only the
+        // original registration can consume a sample collected for it.
+        if (this.watched.get(entry.serviceId) !== entry) continue;
         const sample = samples.get(entry.pid);
-        if (!sample) continue;
-        this.evaluate(entry, sample);
+        if (!sample || sample.pid !== entry.pid) continue;
+        try { this.evaluate(entry, sample); }
+        catch (error) { this.reportError(error); }
       }
     } catch (error) {
-      this.options.onError?.(error);
+      this.reportError(error);
     } finally {
       this.sampling = false;
     }
+  }
+
+  private reportError(error: unknown): void {
+    try { this.options.onError?.(error); }
+    catch { /* A closed logger must not reject the sampling timer. */ }
   }
 
   private evaluate(entry: WatchedService, sample: ProcessMemorySample): void {

@@ -5,7 +5,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
 import Database from "better-sqlite3";
-import { attributedAgentEdits, captureAgentEditsSnapshot, summarizeAgentEdits, agentEditPatch, undoAgentEdits } from "../scripts/runtime-v2-agent-edits-executor.mjs";
+import { attributedAgentEdits, captureAgentEditsSnapshot, summarizeAgentEdits, summarizeLiveAgentEdits, agentEditPatch, undoAgentEdits } from "../scripts/runtime-v2-agent-edits-executor.mjs";
 import { chatFilePatch, ensureChatEditsSchema, listChatFileChanges, recordChatFileChange } from "../src/lib/agent-edits/chat-edit-store.ts";
 import { beginCommandEdits, commandWriteTargets } from "../src/lib/agent-edits/command-edits.ts";
 import { repositoryEditReceipt, replyCodeFiles, turnReviewSources } from "../src/lib/agent-edits/turn-review.ts";
@@ -139,11 +139,17 @@ test("repository review and Undo include only the reported paths, even with conc
   fs.writeFileSync(path.join(root, "new.ts"), "new\n");
   fs.writeFileSync(path.join(root, "other.ts"), "other chat\n");
   fs.writeFileSync(path.join(root, "linked.ts"), "changed\n");
+  const targets = new Set([path.join(root, mine), "old.ts", "new.ts", "linked.ts"]);
+  assert.deepEqual(summarizeLiveAgentEdits(root, before, targets), { filesChanged: 4, additions: 3, deletions: 3 });
+  assert.equal(execFileSync("git", ["-C", root, "ls-files"], { encoding: "utf8", windowsHide: true }), "");
+  fs.unlinkSync(path.join(root, "new.ts"));
+  assert.deepEqual(summarizeLiveAgentEdits(root, before, targets), { filesChanged: 3, additions: 2, deletions: 3 });
+  fs.writeFileSync(path.join(root, "new.ts"), "new\n");
   const after = captureAgentEditsSnapshot(root);
   for (const targets of [new Set(), new Set(["never-written.ts"])]) {
     assert.equal(attributedAgentEdits(root, before, after, targets), null);
   }
-  const ref = attributedAgentEdits(root, before, after, new Set([path.join(root, mine), "old.ts", "new.ts", "linked.ts"]));
+  const ref = attributedAgentEdits(root, before, after, targets);
   assert.deepEqual(summarizeAgentEdits(root, ref).files.map(f => f.path).sort(), [mine, "linked.ts", "new.ts", "old.ts"]);
   assert.match(agentEditPatch(root, ref, mine), /-before\r?\n\+after/);
   fs.writeFileSync(path.join(root, mine), "subsequent edit\n");

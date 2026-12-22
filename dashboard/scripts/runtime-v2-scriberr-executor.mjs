@@ -438,7 +438,7 @@ async function executeTranscription(layout, launch, signal, io, inputPath) {
     });
     let prior = "";
     const publish = () => {
-      const current = store.getJob(job.id);
+      const current = store.getJobSummary(job.id);
       if (!current) return;
       const checkpoint = publicCheckpoint(current);
       const serialized = JSON.stringify(checkpoint);

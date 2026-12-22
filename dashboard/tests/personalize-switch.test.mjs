@@ -221,7 +221,8 @@ test("every chat surface sends it, so the switch is not silently inert on three 
     "src/app/gardens/[clusterSlug]/workspace-client.tsx",
   ]) {
     const text = source(file);
-    assert.match(text, /personalize: isPersonalizeEnabled\(\)/, file);
+    // A private browser chat may also withhold it; the switch is still read.
+    assert.match(text, /personalize: (?:[^,\n]*&& )?isPersonalizeEnabled\(\)/, file);
     assert.match(text, /use-personalize/, file);
   }
 });

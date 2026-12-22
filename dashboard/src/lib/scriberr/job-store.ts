@@ -145,7 +145,24 @@ function parseMetadata(json: string | null): YouTubeMediaMetadata | null {
   }
 }
 
+// The transcript can contain megabytes of word timings. Status readers
+// never need that payload, including when a worker has already persisted it.
+const SUMMARY_COLUMNS = `
+  id, cluster_id, garden_slug, user_id, input_kind, status, progress_percent, current_stage,
+  original_filename, original_url, canonical_url, youtube_video_id, source_title, video_metadata_json,
+  media_temp_path, media_sha256, analysis, retain_media, media_origin_path, scriberr_job_id,
+  output_relative_path, source_slug, content_hash, error_code, error_message, cancel_requested,
+  runtime_job_id, runtime_idempotency_key, runtime_generation, heartbeat_at, created_at, updated_at, completed_at
+`;
+type SummaryRow = Omit<JobRow, "transcript_json">;
+type JobSummary = Omit<VideoTranscriptionJob, "transcriptJson">;
+type JobListOptions = { limit?: number; activeOnly?: boolean };
+
 function rowToJob(row: JobRow): VideoTranscriptionJob {
+  return { ...rowToSummary(row), transcriptJson: row.transcript_json };
+}
+
+function rowToSummary(row: SummaryRow): JobSummary {
   return {
     id: row.id,
     gardenId: row.garden_slug,
@@ -167,7 +184,6 @@ function rowToJob(row: JobRow): VideoTranscriptionJob {
     retainMedia: row.retain_media !== 0,
     mediaOriginPath: row.media_origin_path ?? null,
     scriberrJobId: row.scriberr_job_id,
-    transcriptJson: row.transcript_json,
     outputRelativePath: row.output_relative_path,
     sourceSlug: row.source_slug,
     contentHash: row.content_hash,
@@ -319,24 +335,30 @@ export class VideoTranscriptionJobStore {
     return job && job.clusterId === clusterId ? job : null;
   }
 
-  listJobsForCluster(
+  getJobSummary(id: string): JobSummary | null {
+    const row = this.db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM video_transcription_jobs WHERE id = ?`)
+      .get(id) as SummaryRow | undefined;
+    return row ? rowToSummary(row) : null;
+  }
+
+  private rowsForCluster(
+    columns: "*" | typeof SUMMARY_COLUMNS,
     clusterId: number,
-    { limit = 20, activeOnly = false }: { limit?: number; activeOnly?: boolean } = {},
-  ): VideoTranscriptionJob[] {
-    const rows = activeOnly
-      ? (this.db
-          .prepare(
-            `SELECT * FROM video_transcription_jobs
-             WHERE cluster_id = ? AND status NOT IN ('completed','failed','cancelled')
-             ORDER BY created_at DESC LIMIT ?`,
-          )
-          .all(clusterId, limit) as JobRow[])
-      : (this.db
-          .prepare(
-            `SELECT * FROM video_transcription_jobs
-             WHERE cluster_id = ? ORDER BY created_at DESC LIMIT ?`,
-          )
-          .all(clusterId, limit) as JobRow[]);
+    { limit = 20, activeOnly = false }: JobListOptions,
+  ): SummaryRow[] {
+    const active = activeOnly ? "AND status NOT IN ('completed','failed','cancelled')" : "";
+    return this.db.prepare(`
+      SELECT ${columns} FROM video_transcription_jobs WHERE cluster_id = ? ${active}
+      ORDER BY created_at DESC LIMIT ?
+    `).all(clusterId, limit) as SummaryRow[];
+  }
+
+  listJobSummariesForCluster(clusterId: number, options: JobListOptions = {}): JobSummary[] {
+    return this.rowsForCluster(SUMMARY_COLUMNS, clusterId, options).map(rowToSummary);
+  }
+
+  listJobsForCluster(clusterId: number, options: JobListOptions = {}): VideoTranscriptionJob[] {
+    const rows = this.rowsForCluster("*", clusterId, options) as JobRow[];
     return rows.map(rowToJob);
   }
 

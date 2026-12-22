@@ -91,7 +91,7 @@ export async function measureSpares(app: ElectronApplication, page: Page, tabs: 
       assert(!tabs.some(t => t.id === id));
       const result = await fixture.evaluate(async ({ host }, { id, prepared }) => {
         const target = host.tabs.find(t => t.id === id)?.contents;
-        if (!target || host.activeId !== id || new URL(target.getURL()).pathname !== "/new-tab" ||
+        if (!target || host.activeId !== id || new URL(target.getURL()).pathname !== "/terminal" ||
             (prepared !== null && target.id !== prepared)) throw Error("Did not claim the expected Terminal");
         const hit = await target.executeJavaScript(`(() => {
           const field = document.querySelector('input[type="search"][role="combobox"]');

@@ -3,6 +3,8 @@ import type { Root } from 'mdast';
 import JSON5 from 'json5';
 import { parseFragment, type DefaultTreeAdapterTypes } from 'parse5';
 import type { VFile } from 'vfile';
+import { chatPlotSvg } from './chat-plot-svg.ts';
+import { MAX_CHAT_PLOTS, plotFence } from './chat-plot.ts';
 
 const maxSourceLength = 64_000;
 const elements = new Set('svg g path rect line circle ellipse polygon polyline text tspan title desc'.split(' '));
@@ -114,15 +116,28 @@ function diagram(source: string): Element | null {
   return svg;
 }
 
-/** Only standalone raw SVG (optionally inside a model's <box>) is a diagram.
- * Markdown's own parser identifies code examples and their boundaries first. */
+function figure(svg: Element): Root['children'][number] {
+  return { type: 'paragraph', children: [], data: { hName: 'figure',
+    hProperties: { 'data-chat-diagram': '', 'data-selection-exclude': '' }, hChildren: [svg] } };
+}
+
+/** Let Markdown identify examples and fence boundaries. Only render our
+ * dedicated plot fences and standalone raw SVG, never fenced SVG examples. */
 export function remarkChatDiagrams() {
   return (tree: Root, file: VFile) => {
     const source = String(file);
-    if (!/<svg[\s>]/i.test(source)) return;
+    if (!/<svg[\s>]|bb-plot/i.test(source)) return;
     const nodes = tree.children;
+    let remainingPlots = MAX_CHAT_PLOTS;
     for (let index = 0; index < nodes.length; index++) {
       const node = nodes[index];
+      const plot = remainingPlots > 0 ? plotFence(node, source) : undefined;
+      if (plot !== undefined) {
+        --remainingPlots;
+        const svg = chatPlotSvg(plot);
+        if (svg) nodes[index] = figure(svg);
+        continue;
+      }
       const first = node.type === 'paragraph' ? node.children[0] : node;
       if (first?.type !== 'html') continue;
       const tag = /^<(svg|box)(?=[\s>])/i.exec(first.value)?.[1];
@@ -138,10 +153,7 @@ export function remarkChatDiagrams() {
       if (end === undefined || end < start + length || source.slice(start + length, end).trim()) continue;
       try {
         const svg = diagram(candidate.slice(0, length));
-        if (svg) nodes.splice(index, last - index + 1, {
-          type: 'paragraph', children: [], data: { hName: 'figure',
-            hProperties: { 'data-chat-diagram': '', 'data-selection-exclude': '' }, hChildren: [svg] },
-        });
+        if (svg) nodes.splice(index, last - index + 1, figure(svg));
       } catch {
         // Unsupported or unfinished templates retain the normal Markdown fallback.
       }

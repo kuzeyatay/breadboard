@@ -11,6 +11,6 @@ contextBridge.exposeInMainWorld("breadboardDesktop", {
     return () => ipcRenderer.removeListener("breadboard:tabs-state", receive);
   },
   tabs: (command: TabsCommand) => ipcRenderer.invoke("breadboard:downloads-command", command),
-  getBrowserDownloads: () => ipcRenderer.invoke("breadboard:get-browser-downloads"),
+  getBrowserDownloads: () => ipcRenderer.invoke("breadboard:get-browser-downloads", "popover"),
   browserDownloadCommand: (command: BrowserDownloadCommand) => ipcRenderer.invoke("breadboard:browser-download-command", command),
 });

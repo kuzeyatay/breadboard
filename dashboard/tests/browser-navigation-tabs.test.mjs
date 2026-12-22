@@ -96,10 +96,10 @@ test("the Profile page carries the browser navigation switch, on by default, des
 test("a tab is named after the place it shows, not the product", async () => {
   const { tabLabel, describeTabUrl } = await import("../src/lib/desktop-browser-tabs.ts");
   const at = (path) => `http://127.0.0.1:3000${path}`;
-  assert.equal(tabLabel("breadboard", at("/dashboard")), "Terminal");
-  assert.equal(tabLabel("", at("/dashboard?theme=light")), "Terminal");
+  assert.equal(tabLabel("breadboard", at("/terminal")), "Terminal");
+  assert.equal(tabLabel("", at("/terminal?theme=light")), "Terminal");
   assert.equal(tabLabel("breadboard", at("/")), "Terminal");
-  assert.equal(describeTabUrl(at("/dashboard?terminalChat=abc")).kind, "new");
+  assert.equal(describeTabUrl(at("/terminal?terminalChat=abc")).kind, "new");
   assert.equal(tabLabel("Plan — breadboard", at("/plan")), "Plan");
   assert.equal(tabLabel("Profile — breadboard", at("/profile")), "Settings");
   assert.equal(tabLabel("Organization — breadboard", at("/buzz")), "Organization");
@@ -107,7 +107,7 @@ test("a tab is named after the place it shows, not the product", async () => {
   assert.equal(tabLabel("breadboard", at("/gardens/breadboard-dev")), "Breadboard dev");
   assert.equal(tabLabel("breadboard", at("/garden/electronic-circuits")), "Electronic circuits");
   // Ctrl+T opens the combined home, which is the Terminal.
-  assert.equal(tabLabel("breadboard", at("/new-tab")), "Terminal");
+  assert.equal(tabLabel("breadboard", at("/terminal")), "Terminal");
   assert.equal(tabLabel("Quantum notes", at("/gardens/quantum")), "Quantum notes");
   assert.equal(describeTabUrl(at("/gardens/quantum")).kind, "workspace");
   assert.equal(describeTabUrl(at("/garden/quantum")).kind, "lessons");
@@ -138,16 +138,16 @@ test("Ctrl+T opens on the places there are to go, not on a copy of the page", ()
     new URL("../../desktop/src/main/app-lifecycle.ts", import.meta.url),
     "utf8",
   );
-  assert.match(lifecycle, /setNewTabUrl\(new URL\("\/new-tab", ready\.dashboardUrl\)/);
+  assert.match(lifecycle, /setNewTabUrl\(new URL\("\/terminal", ready\.dashboardUrl\)/);
   assert.match(
     lifecycle,
-    /showDashboard\([\s\S]*?dashboardUrl,[\s\S]*?new URL\("\/new-tab", dashboardUrl\)\.toString\(\)/,
+    /showDashboard\([\s\S]*?dashboardUrl,[\s\S]*?new URL\("\/terminal", dashboardUrl\)\.toString\(\)/,
     "Breadboard itself opens on the same New tab destination as Ctrl+T",
   );
   assert.match(lifecycle, /setBrowserUrl\(new URL\(BROWSER_TAB_PATH, ready\.dashboardUrl\)/);
   assert.match(tabManager, /net\.fetch\(url, \{ redirect: "manual", signal: AbortSignal\.timeout\([\d_]+\) \}\)/);
-  // /new-tab is the combined home (the Terminal) since 11-06: its places are the launcher's links and its search.
-  const page = read("../src/app/new-tab/page.tsx");
+  // /terminal is the combined home: its places are the launcher's links and its search.
+  const page = read("../src/app/terminal/page.tsx");
   assert.match(page, /title: "Terminal — breadboard"/);
   assert.match(page, /<DashboardPageShell combinedHome/);
   assert.match(read("../src/app/dashboard/dashboard-page-shell.tsx"), /getClusters\(userId\)/);

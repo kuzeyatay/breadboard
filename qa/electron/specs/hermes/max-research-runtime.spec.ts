@@ -198,7 +198,7 @@ test("an explicit Max Research request survives leaving Terminal after two secon
     "plain-language Max Research under Super Agent must go through its model turn",
   ).toBe(1);
 
-  await page.goto(new URL("/dashboard", page.url()).toString(), {
+  await page.goto(new URL("/terminal", page.url()).toString(), {
     waitUntil: "domcontentloaded",
     timeout: 120_000,
   });
@@ -235,7 +235,7 @@ test("an explicit Max Research request survives leaving Terminal after two secon
     originClientMessageId: turn!.clientMessageId,
     maxResearchRunId: turn!.maxResearchRunId,
     leftFor: "/calendar",
-    returnedTo: "/dashboard",
+    returnedTo: "/terminal",
     leftAfterMs,
     hermesTurnPosts,
     privateDelegation: true,

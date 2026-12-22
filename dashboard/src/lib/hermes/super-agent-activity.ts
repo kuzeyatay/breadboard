@@ -116,6 +116,7 @@ interface DelegationPresentationMessage extends AssistantHandoffMessage {
   delegatedAgentPreamble?: string;
   godsEyeRun?: unknown;
   modelChange?: unknown;
+  externalMessaging?: boolean;
   textSelection?: { mode?: string };
   maxResearchRun?: { runId: string };
 }
@@ -127,11 +128,27 @@ function selfPresentingDelegation(message: {
   return Boolean(message.godsEyeRun);
 }
 
+/**
+ * A reminder or notification Breadboard posted into the chat (Telegram,
+ * email). It answers nothing, so it is neither a reply nor a Thinking field.
+ * The session API drops the metadata flag, so the row's id is the mark.
+ */
+export function isExternalMessagingRow(
+  message: { clientMessageId?: string; externalMessaging?: boolean },
+): boolean {
+  return message.externalMessaging === true ||
+    /^external-(?:outbound|event)-/.test(message.clientMessageId ?? "");
+}
+
 function visibleAssistantCandidate(
   message: DelegationPresentationMessage,
 ): boolean {
   return (
     message.role === "assistant" &&
+    // A reminder or notification posted into the chat answers nothing. Taken
+    // for "the delivered answer", it absorbed the recovery that followed it:
+    // "▶ Starting now: Phone away… Hello! Your PC is still muted." (2026-12-02).
+    !isExternalMessagingRow(message) &&
     !(message.delegatedAgentRun === true && !selfPresentingDelegation(message)) &&
     !message.modelChange &&
     message.textSelection?.mode !== "inline"
@@ -194,12 +211,14 @@ export function supersededDelegationAssistantIndices(
         attempts.push(index);
         continue;
       }
-      // A retry that failed too stands in for the failed or empty try before
-      // it, so one request shows one failure, the latest. A delivered answer is
-      // never hidden by a failure.
+      // A retry that failed too, or is still running, stands in for the failed
+      // or empty try before it, so one request shows one attempt, the latest.
+      // While a retry ran, the failed try stayed above it and the reply showed
+      // two Thinking sections for one question (2026-12-16). A delivered
+      // answer is never hidden by a failure or a running retry.
       if (
         message.clientMessageId?.startsWith("recovery:") &&
-        (message.failed || message.interrupted) &&
+        (message.failed || message.interrupted || !message.content.trim()) &&
         !selfPresentingDelegation(visibleAssistant) &&
         (visibleAssistant.failed || visibleAssistant.interrupted || !visibleAssistant.content.trim())
       ) {
@@ -248,6 +267,132 @@ export function continuedAssistantIndices(
     previous = index;
   }
   return continued;
+}
+
+/**
+ * One question, one reply: a delivered answer and the recovery turns that
+ * carry it on, keyed by the reply's last part (its row and live state) and
+ * listing every visible part, oldest first. Parts the chat already hides
+ * (superseded attempts) are left out.
+ *
+ * Marking the earlier answer "continued" only removed its action row: each
+ * part still drew its own Thinking section, so a delivered answer followed by
+ * its recovery read as two replies with two Thinking fields (2026-12-16).
+ */
+export function continuedReplyParts(
+  messages: readonly DelegationPresentationMessage[],
+  superseded: ReadonlySet<number> = supersededDelegationAssistantIndices(messages),
+): Map<number, number[]> {
+  const replies = new Map<number, number[]>();
+  let parts: number[] = [];
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]!;
+    if (message.role === "user" && !isDelegationPrompt(message)) { parts = []; continue; }
+    if (!visibleAssistantCandidate(message) || superseded.has(index)) continue;
+    if (parts.length && isDelegationPrompt(messages[index - 1]) &&
+        message.clientMessageId?.startsWith("recovery:") && !selfPresentingDelegation(message)) {
+      replies.delete(parts[parts.length - 1]!);
+      parts = [...parts, index];
+      replies.set(index, parts);
+    } else {
+      parts = [index];
+    }
+  }
+  return replies;
+}
+
+interface ReplyPartMessage {
+  role: "user" | "assistant";
+  content: string;
+  progressNotes?: string[];
+  thinking?: string;
+  reasoning?: string;
+  usage?: ChatTokenUsage;
+  failed?: boolean;
+  interrupted?: boolean;
+  runtimeError?: string;
+  createdAt?: string;
+  responseDurationMs?: number;
+  uiResources?: ReadonlyArray<{ id?: string }>;
+  toolCalls?: readonly unknown[];
+  sources?: readonly unknown[];
+}
+
+function joinedText(values: Array<string | undefined>): string | undefined {
+  const parts = values.map(value => value?.trim() ?? "").filter(Boolean);
+  return parts.length ? parts.join("\n\n") : undefined;
+}
+
+function joinedList<T>(lists: Array<readonly T[] | undefined>, key?: (item: T) => unknown): T[] | undefined {
+  if (!lists.some(list => list?.length)) return undefined;
+  const seen = new Set<unknown>();
+  const merged: T[] = [];
+  for (const item of lists.flatMap(list => list ?? [])) {
+    const id = key?.(item);
+    if (id !== undefined && id !== null && id !== "") {
+      if (seen.has(id)) continue;
+      seen.add(id);
+    }
+    merged.push(item);
+  }
+  return merged;
+}
+
+/**
+ * The parts of one reply drawn as one message: the last part's identity and
+ * live state (so streaming, retry and the action row stay with it), every
+ * part's answer text in order, and a single Thinking made of all of them.
+ * A follow-up that failed or was stopped after a delivered answer does not
+ * turn the whole reply into an error: the answer the person read stays.
+ */
+export function mergeReplyParts<M extends ReplyPartMessage>(parts: readonly M[]): M {
+  const last = parts[parts.length - 1]!;
+  if (parts.length < 2) return last;
+  const first = parts[0]!;
+  const delivered = parts.slice(0, -1).some(part => !part.failed && !part.interrupted && part.content.trim());
+  const usages = parts.map(part => part.usage).filter((usage): usage is ChatTokenUsage => Boolean(usage));
+  const durations = parts.map(part => part.responseDurationMs).filter((value): value is number => typeof value === "number");
+  const tailBroke = Boolean(last.failed || last.interrupted);
+  const merged: M = {
+    ...last,
+    content: joinedText(parts.map(part => part.failed || part.interrupted ? "" : part.content)) ?? last.content,
+    ...(first.createdAt ? { createdAt: first.createdAt } : {}),
+  };
+  const notes = joinedList(parts.map(part => part.progressNotes));
+  if (notes) merged.progressNotes = notes;
+  const thinking = joinedText(parts.map(part => part.thinking));
+  if (thinking !== undefined) merged.thinking = thinking;
+  const reasoning = joinedText(parts.map(part => part.reasoning));
+  if (reasoning !== undefined) merged.reasoning = reasoning;
+  if (usages.length) merged.usage = usages.length === 1 ? usages[0] : sumChatTokenUsage(usages);
+  if (durations.length && last.responseDurationMs !== undefined) {
+    merged.responseDurationMs = durations.reduce((sum, value) => sum + value, 0);
+  }
+  const resources = joinedList(parts.map(part => part.uiResources), resource => resource?.id);
+  if (resources) (merged as ReplyPartMessage).uiResources = resources;
+  const tools = joinedList(parts.map(part => part.toolCalls));
+  if (tools) (merged as ReplyPartMessage).toolCalls = tools;
+  const sources = joinedList(parts.map(part => part.sources));
+  if (sources) (merged as ReplyPartMessage).sources = sources;
+  if (delivered && tailBroke) {
+    merged.failed = false;
+    merged.interrupted = false;
+    delete merged.runtimeError;
+  }
+  return merged;
+}
+
+/**
+ * The stored parts an edit of the reply drawn at `index` replaces. The edited
+ * text is saved on the last part and these earlier parts are emptied, or the
+ * earlier answer would be drawn twice: once on its own and once inside the
+ * edited text.
+ */
+export function replyPartsReplacedByEdit(
+  messages: readonly DelegationPresentationMessage[],
+  index: number,
+): number[] {
+  return continuedReplyParts(messages).get(index)?.slice(0, -1) ?? [];
 }
 
 /** Carry the original hand-off into the continuation row's Thinking updates. */

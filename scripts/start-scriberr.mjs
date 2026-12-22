@@ -41,6 +41,7 @@ function nativeEnvironment() {
     PORT: parsedBaseUrl.port || port,
     APP_ENV: "production",
     SCRIBERR_LAZY_MODEL_INIT: "true",
+    OMP_WAIT_POLICY: process.env.OMP_WAIT_POLICY || "PASSIVE",
     SECURE_COOKIES: "false",
     ALLOWED_ORIGINS:
       process.env.SCRIBERR_ALLOWED_ORIGINS ||

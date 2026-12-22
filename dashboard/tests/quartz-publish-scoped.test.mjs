@@ -182,7 +182,10 @@ test(
       fs.mkdirSync(contentDir, { recursive: true });
       writeFakeQuartzCli(quartzRoot, buildLog);
       writeGarden(contentDir, "math-1", { vectors: "v1", matrices: "m1" });
-      writeGarden(contentDir, "telecom-1", { ofdm: "o1" });
+      // The unmodified entry alone crosses a write boundary. A complete
+      // scoped entry must still follow it, including escapes and UTF-8.
+      const originalNote = '📡 "OFDM"\n\\Δ⟂'.repeat(16_384);
+      writeGarden(contentDir, "telecom-1", { ofdm: originalNote });
       writeGarden(contentDir, "old-garden", { relic: "r1" });
       const publisherScript = writePublisherScript(temporaryRoot, dataRoot);
 
@@ -277,7 +280,11 @@ test(
         "telecom-1/ofdm",
       ]);
       assert.equal(index["math-1/vectors"].content, "v2");
-      assert.equal(index["telecom-1/ofdm"].content, "o1");
+      assert.equal(index["telecom-1/ofdm"].content, originalNote);
+      assert.equal(
+        fs.readFileSync(path.join(publicDir, "static", "contentIndex.json"), "utf8"),
+        JSON.stringify(index),
+      );
       const metadata = JSON.parse(
         fs.readFileSync(
           path.join(publicDir, "static", "contentMetadata.json"),
@@ -308,6 +315,52 @@ test(
     }
   },
 );
+
+test("a scoped index preserves key order and rejects corruption past the first batch", { timeout: 30_000 }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-quartz-index-"));
+  try {
+    const data = path.join(root, "data");
+    const quartz = path.join(data, "quartz");
+    const content = path.join(quartz, "content");
+    const output = path.join(quartz, "public");
+    const index = path.join(output, "static", "contentIndex.json");
+    const metadata = path.join(output, "static", "contentMetadata.json");
+    writeGarden(content, "edited", { note: "fresh" });
+    writeFakeQuartzCli(quartz, path.join(root, "builds.jsonl"));
+    const script = writePublisherScript(root, data);
+    const publish = () => runPublisher(script, workerLayout(data), ["edited"]);
+    await publish();
+    const update = readIndex(output)["edited/note"];
+    const previous = {
+      9: { content: "kept" },
+      anchor: { text: "🧩" },
+      ["__proto__"]: { content: '}, "Δ"\\\n'.repeat(260_000), richContent: "<p>text</p>" },
+      nested: { content: "text", inner: { a: 12 }, trailing: [{ n: 1 }, { n: 2 }] },
+      "edited/gone": { content: "drop" },
+    };
+    // Place the first byte of a four-byte character at the end of a read.
+    const before = JSON.stringify(previous).split("🧩")[0];
+    previous.anchor.text = "a".repeat(2 * 1024 * 1024 - Buffer.byteLength(before) - 1) + "🧩";
+    const original = JSON.stringify(previous);
+    fs.writeFileSync(index, original);
+    await publish();
+    delete previous["edited/gone"];
+    const expected = { ...previous, "edited/note": update };
+    assert.equal(fs.readFileSync(index, "utf8"), JSON.stringify(expected));
+    const details = JSON.parse(fs.readFileSync(metadata, "utf8"));
+    assert.deepEqual(Object.keys(details), Object.keys(expected));
+    assert.deepEqual(details.__proto__, { content: "" });
+    assert.deepEqual(details.nested.inner, { a: 12 });
+
+    const invalid = original.slice(0, -1) + ",}";
+    fs.writeFileSync(index, invalid);
+    await assert.rejects(publish(), /content index is not valid JSON/);
+    assert.equal(fs.readFileSync(index, "utf8"), invalid);
+  } finally {
+    assert.equal(path.dirname(root), path.resolve(os.tmpdir()));
+    fs.rmSync(root, { force: true, recursive: true });
+  }
+});
 
 test(
   "shared Quartz renderer changes refresh every Garden before scoped publishing resumes",

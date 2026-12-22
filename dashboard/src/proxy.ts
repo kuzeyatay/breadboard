@@ -39,6 +39,7 @@ export async function proxy(request: NextRequest) {
 // covers the bare paths too.
 export const config = {
   matcher: [
+    '/terminal/:path*',
     '/dashboard/:path*',
     '/garden/:path*',
     '/gardens/:path*',

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Copy to Quartz</title>
+  <style>
+    :root { color-scheme: light dark; font: 14px/1.45 system-ui, sans-serif }
+    body { margin: 0; width: 342px; padding: 18px; box-sizing: border-box; color: CanvasText; background: Canvas }
+    h1 { margin: 0 0 12px; font-size: 17px; letter-spacing: -.3px }
+    p { margin: 10px 0 0; font-size: 13px; overflow-wrap: anywhere }
+    #answers { max-height: 285px; overflow: auto; padding: 2px }
+    button { font: inherit; color: inherit; cursor: pointer; border-radius: 9px }
+    #answers button { display: block; width: 100%; background: transparent; padding: 9px 11px; text-align: left;
+      border: 1px solid color-mix(in srgb, currentColor 20%, transparent) }
+    #answers button + button { margin-top: 6px }
+    #answers button[aria-pressed=true] { border-color: #39947d; background: #39947d20 }
+    #answers button:hover { background: #39947d15 }
+    small { display: block; opacity: .8; font-weight: 600; margin-bottom: 3px }
+    #copy { width: 100%; margin-top: 12px; padding: 9px 12px; font-weight: 600; border: 0; color: white; background: #18735e }
+    #copy:hover { background: #125c4c }
+    #copy:disabled { opacity: .6 }
+    #hint { opacity: .8 }
+  </style>
+  <script defer src="popup.js"></script>
+</head>
+<body>
+  <h1>ChatGPT visuals for Quartz</h1>
+  <div id="answers" role="group" aria-label="Loaded answers"></div>
+  <button type="button" id="copy" hidden>Copy to Quartz</button>
+  <p role="status">Finding answers…</p>
+  <p id="hint" hidden>Paste with <strong>Ctrl+V</strong> in a Quartz note. New Note shows Markdown until you save.</p>
+</body>
+</html>

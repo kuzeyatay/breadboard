@@ -20,7 +20,7 @@ export default async function GesturesPage() {
   return <>
     <header className="breadboard-flower-navbar relative flex shrink-0 items-center justify-between gap-4 border-b border-gray-800 px-6 py-3.5">
       <NavbarFlowerWind showFlowers={getNavbarFlowers(userId)} />
-      <NavbarPath backFallback={<BackLink iconOnly fallbackHref="/new-tab" fallbackLabel="Back to home" />} />
+      <NavbarPath backFallback={<BackLink iconOnly fallbackHref="/terminal" fallbackLabel="Back to home" />} />
       <span className="relative z-10 hidden shrink-0 items-center gap-2 text-xs text-gray-500 sm:inline-flex"><Monitor size={14} /> External monitor only</span>
     </header>
     <GestureScreen />

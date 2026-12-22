@@ -22,6 +22,7 @@ import {
 } from "@/lib/garden-video-embed";
 import { parseYouTubeUrl } from "@/lib/scriberr/youtube";
 import { acquireGardenMutationLease } from "@/lib/garden-mutation-lease";
+import { waitForGardenWrite } from "../../../lib/garden-write-wait.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -183,10 +184,10 @@ async function addUploadedVideo(request: Request): Promise<NextResponse> {
     );
   }
 
-  const lease = acquireGardenMutationLease(
+  const lease = await waitForGardenWrite(() => acquireGardenMutationLease(
     target.clusterDir,
     "upload-markdown-video",
-  );
+  ), request.signal);
   let write: Awaited<ReturnType<typeof writeAssetStream>>;
   let assetFileName: string;
   try {

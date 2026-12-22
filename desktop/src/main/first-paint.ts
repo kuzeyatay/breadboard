@@ -147,19 +147,33 @@ const frameLeases = new WeakMap<DocumentProbeTarget, { count: number; throttled:
 
 /** Update the underlying policy without revoking a presentation's temporary lease. */
 export function setIdleThrottling(contents: DocumentProbeTarget, throttled: boolean): boolean | undefined {
-  if (contents.isDestroyed() || !contents.getBackgroundThrottling || !contents.setBackgroundThrottling ||
-      contents.getType?.() === "webview") return undefined;
-  const lease = frameLeases.get(contents);
-  const previous = lease?.throttled ?? contents.getBackgroundThrottling();
-  if (lease) lease.throttled = throttled;
-  else if (previous !== throttled) contents.setBackgroundThrottling(throttled);
-  return previous;
+  try {
+    if (contents.isDestroyed() || !contents.getBackgroundThrottling || !contents.setBackgroundThrottling ||
+        contents.getType?.() === "webview") return undefined;
+    const lease = frameLeases.get(contents);
+    const previous = lease?.throttled ?? contents.getBackgroundThrottling();
+    if (lease) lease.throttled = throttled;
+    else if (previous !== throttled) contents.setBackgroundThrottling(throttled);
+    return previous;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Chromium can classify even an attached, parked view as hidden and stop rAF.
  * Share this lease with startup preparation so one completed wait cannot put a
  * still-pending foreground renderer back to sleep. */
 export function allowBackgroundFrames(contents: DocumentProbeTarget): () => void {
+  try {
+    return acquireFrameLease(contents);
+  } catch {
+    // Widget replacement can invalidate the native methods before Electron
+    // marks the WebContents destroyed. The frame probe still decides readiness.
+    return () => {};
+  }
+}
+
+function acquireFrameLease(contents: DocumentProbeTarget): () => void {
   if (contents.isDestroyed() || !contents.getBackgroundThrottling || !contents.setBackgroundThrottling) return () => {};
   // A guest of the window shell draws whenever its element is shown and in the
   // shell's viewport (parked guests keep a pixel in it). Electron's throttling
@@ -179,7 +193,9 @@ export function allowBackgroundFrames(contents: DocumentProbeTarget): () => void
     released = true;
     if (--lease.count > 0) return;
     frameLeases.delete(contents);
-    if (!contents.isDestroyed()) contents.setBackgroundThrottling!(lease.throttled);
+    try {
+      if (!contents.isDestroyed()) contents.setBackgroundThrottling!(lease.throttled);
+    } catch { /* The lease was already removed for this widget. */ }
   };
 }
 

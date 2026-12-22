@@ -46,8 +46,13 @@ export async function generateRecommendations(input: {
   const reviewed = shown.filter(card => !card.fallback);
   // Built from the evidence alone, so a model outage still yields grounded cards.
   const fallback = evidenceRecommendations(focused, shown, input.context);
+  // These are prechecked, read-only requests. Keep connected records out of
+  // the general synthesis call, including through the previously shown cards.
+  const privateIds = new Set(focused.filter(item=>item.connectionAction).map(item=>item.id));
+  const modelEvidence = focused.filter(item=>!privateIds.has(item.id));
+  const prepared = fallback.filter(card=>card.sourceIds.some(id=>privateIds.has(id)));
   const model = normalizeAssistantModelId(input.model);
-  const hasContent = focused.some(item => !['garden', 'connection', 'screen-time'].includes(item.source));
+  const hasContent = modelEvidence.some(item => !['garden', 'connection', 'screen-time'].includes(item.source));
   if (!model || model === NO_MODEL_SENTINEL || !hasContent) return fallback;
   try {
     const response = await (input.fetcher ?? fetch)(`${normalizeChatmockBaseUrl(input.baseUrl) ?? localChatmockBaseUrl()}/chat/completions`, {
@@ -58,10 +63,10 @@ export async function generateRecommendations(input: {
         { role: 'system', content: renderSystemPrompt("personal-recommendations", input.userId, {  }) },
         ...(input.context.surface === 'web-search' ? [{ role: 'system', content: WEB_SEARCH_INSTRUCTION }] : []),
         ...(input.context.gardenSlug ? [{ role: 'system', content: 'This is a garden chat. Every suggestion must help understand, study, improve or continue work in the selected garden, using only its supplied evidence. Garden scope is mandatory, not a preference. Do not suggest unrelated personal errands, mail, scheduling, or work in other gardens, even if mentioned in a garden chat excerpt. Return [] if no useful garden action is supported.' }] : []),
-        { role: 'user', content: JSON.stringify({ context: input.context, evidence: focused,
+        { role: 'user', content: JSON.stringify({ context: input.context, evidence: modelEvidence,
           possibleConnections: input.context.surface === 'web-search' ? undefined :
-            evidenceConnections(focused).map(({sourceIds,relation}) => ({sourceIds,relation})),
-          onScreen:reviewed.map(card=>({prompt:card.prompt,sourceIds:card.sourceIds})) }) },
+            evidenceConnections(modelEvidence).map(({sourceIds,relation}) => ({sourceIds,relation})),
+          onScreen:reviewed.filter(card=>!card.sourceIds.some(id=>privateIds.has(id))).map(card=>({prompt:card.prompt,sourceIds:card.sourceIds})) }) },
       ] }),
     });
     if (!response.ok) return fallback;
@@ -70,8 +75,8 @@ export async function generateRecommendations(input: {
     if (typeof raw !== 'string') return fallback;
     const parsed = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, ''));
     if (!Array.isArray(parsed)) return fallback;
-    const suggestions = parseRecommendations(parsed, focused, 8);
-    const candidates = [...refineProposals(suggestions, fallback, focused, input.context), ...fallback.filter(card => card.lesson)];
+    const suggestions = parseRecommendations(parsed, modelEvidence, 8);
+    const candidates = [...refineProposals(suggestions, fallback, focused, input.context), ...fallback.filter(card => card.lesson), ...prepared];
     return selectRecommendations(candidates, focused, reviewed, input.context);
   } catch { return fallback; }
 }

@@ -197,6 +197,7 @@ export async function POST(
       jobId: job.jobId,
     });
     return createRuntimeIngestSseResponse({
+      signal: request.signal,
       authority,
       job,
       model,

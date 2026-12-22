@@ -1,16 +1,17 @@
 import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import type { ChatNotificationRecord } from "../chat-notification-inbox.ts";
-import { chatNotificationMessageId, chatNotificationDeliveryId, ensureChatNotificationSchema, listPendingChatNotifications } from "../chat-notifications/store.ts";
+import { chatNotificationDeliveryId, ensureChatNotificationSchema, listPendingChatNotifications } from "../chat-notifications/store.ts";
 import { ensureLearnNotificationSchema, listPendingLearnNotifications } from "../chat-notifications/learn.ts";
 import { listPendingQuestionNotifications } from "../chat-notifications/questions.ts";
+import { listPendingApprovalNotifications } from "../chat-notifications/approvals.ts";
 import { TelegramStore } from "../telegram/store.ts";
 import { senderIsAllowed as telegramSenderIsAllowed } from "../telegram/identity.ts";
 import { resolveTelegramSelfTarget, type SelfTargetResult } from "../messaging/self-target.ts";
 import { WhatsAppStore } from "../whatsapp/store.ts";
 import { normalizeWhatsAppIdentifier, senderIsAllowed as whatsAppSenderIsAllowed } from "../whatsapp/identity.ts";
 import type { MessagingNotificationSettings, NotificationChannel } from "./types.ts";
-import { isAttending } from "./presence.ts";
+import { isAttending, statusDelivery } from "./presence.ts";
 
 export type NotificationSender = (
   recipient: string, text: string, notice: ChatNotificationRecord, stillNeeded: () => boolean,
@@ -152,23 +153,15 @@ export class MessagingNotificationStore {
     };
   }
 
-  private pending(userId: number, chatCompletionsSince: number | null = 0): ChatNotificationRecord[] {
-    // Phone reminders and review replies are saved for continuing their chats.
-    // Keep those local notices, but never forward the delivered transcript back
-    // to either phone channel as a second "Response ready" message.
-    const excluded = this.db.prepare(`SELECT 1 FROM conversation_messages m
-      JOIN conversations c ON c.id = m.conversation_id
-      WHERE m.id = ? AND c.user_id = ?
-        AND ((c.origin_label = 'Primary' AND m.status = 'complete') OR json_extract(CASE WHEN json_valid(m.metadata) THEN m.metadata ELSE '{}' END,
-          '$.externalMessagingChannel') IN ('telegram', 'whatsapp')
-          OR (? AND (c.scheduled_chat_job_id IS NULL OR coalesce(m.client_message_id, '') NOT LIKE 'schedule-%')))`);
-    const messages = listPendingChatNotifications(this.db, userId).filter(notice => {
-      const messageId = chatNotificationMessageId(notice.id);
-      const mutedCompletion = notice.type === "success" &&
-        (chatCompletionsSince === null || notificationTime(notice.updatedAt) < chatCompletionsSince);
-      return messageId === null || !excluded.get(messageId, userId, Number(mutedCompletion));
-    });
-    return [...messages, ...listPendingQuestionNotifications(this.db, userId), ...listPendingLearnNotifications(this.db, userId)];
+  private pending(userId: number, phone?: { channel: NotificationChannel; enabledAt: number; chatCompletionsSince: number | null }): ChatNotificationRecord[] {
+    const messages = listPendingChatNotifications(this.db, userId, phone);
+    // Keep approval commands and the decision itself on the desktop.
+    const approvals = listPendingApprovalNotifications(this.db, userId).map(notice => ({
+      ...notice, response: "Open Breadboard to review the request.",
+      approval: notice.approval && { ...notice.approval, command: undefined },
+    }));
+    return [...listPendingQuestionNotifications(this.db, userId), ...approvals, ...messages,
+      ...listPendingLearnNotifications(this.db, userId)];
   }
 
   update(userId: number, channel: NotificationChannel, input: { enabled?: unknown; recipient?: unknown; includeChatCompletions?: unknown }): MessagingNotificationSettings {
@@ -218,15 +211,17 @@ export class MessagingNotificationStore {
     if (initial?.enabled !== 1) return;
     const connection = this.connection(userId, channel);
     if (!connection.linkId || initial.link_id !== connection.linkId || !connection.recipients.some(item => item.id === initial.recipient)) return;
-    const pending = this.pending(userId, initial.chat_completions_since)
+    const phone = { channel, enabledAt: initial.enabled_at, chatCompletionsSince: initial.chat_completions_since };
+    const pending = this.pending(userId, phone)
       .filter(notice => notificationTime(notice.updatedAt) >= initial.enabled_at);
     let attempted = 0;
     for (const notice of pending) {
-      // Questions and approvals can still need a reply when the owner steps
-      // away. Leave them pending while attended. Ordinary status updates
-      // should never be replayed as a backlog when the owner leaves.
+      // Only a receipt means the answer was read. A still-live presence
+      // lease when the owner walks away just defers a fresh result.
       const needsReply = notice.kind === "chat_question" || notice.kind === "chat_approval";
-      if (needsReply && isAttending(this.db, userId)) continue;
+      const state = needsReply ? (isAttending(this.db, userId) ? "wait" : "send")
+        : statusDelivery(this.db, userId, notificationTime(notice.updatedAt));
+      if (state === "wait") continue;
       const current = this.preference(userId, channel);
       if (current?.enabled !== 1 || current.revision !== initial.revision) return;
       const latestConnection = this.connection(userId, channel);
@@ -242,10 +237,17 @@ export class MessagingNotificationStore {
       `).run(userId, channel, chatNotificationDeliveryId(this.db, userId, notice.id), now + 5 * 60_000, claimId, now).changes;
       if (!claimed) continue;
       try {
-        const stillNeeded = () => !isAttending(this.db, userId);
-        const outcome = stillNeeded() ? await send(initial.recipient, formatMessagingNotification(notice), notice, stillNeeded) : "skipped";
+        const stillNeeded = () => {
+          if (isAttending(this.db, userId) || this.preference(userId, channel)?.revision !== initial.revision) return false;
+          const currentLink = this.connection(userId, channel);
+          if (currentLink.linkId !== initial.link_id || !currentLink.recipients.some(item => item.id === initial.recipient)) return false;
+          return this.pending(userId, phone)
+            .some(item => item.id === notice.id && item.updatedAt === notice.updatedAt);
+        };
+        const outcome = state === "send" && stillNeeded()
+          ? await send(initial.recipient, formatMessagingNotification(notice), notice, stillNeeded) : "skipped";
         if (outcome === "skipped") {
-          if (needsReply) {
+          if (state !== "skip") {
             this.db.prepare("DELETE FROM messaging_notification_deliveries WHERE claim_id = ?").run(claimId);
           } else {
             this.db.prepare("UPDATE messaging_notification_deliveries SET state = 'skipped' WHERE claim_id = ?").run(claimId);

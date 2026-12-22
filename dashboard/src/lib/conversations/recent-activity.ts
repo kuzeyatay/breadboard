@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import db from "../db.ts";
-import { isSensitiveMemoryText } from "./memory.ts";
+import { eligibleMessageSql, isSensitiveMemoryText } from "./memory-privacy.ts";
+import { asksForLink, recentIntent, subjectWords } from "./study-focus.ts";
 import { permitted, type PersonalQuery } from "../personal-context/resolve.ts";
 import { systemPromptText } from "../system-prompts/service.ts";
 import { DEFAULT_RECALL_SETTINGS } from "../recall/policy.ts";
@@ -43,6 +44,7 @@ const ANSWER_CHARS = 320;
 export interface RecentActivityQuery extends PersonalQuery {
   /** An attachment, page or selection already resolves "this". */
   suppliedSubject?: boolean;
+  hasConversation?: boolean;
   /** Tools this turn may call; the Recall pointer needs `recall_activity`. */
   allowedTools?: readonly string[];
   now?: Date;
@@ -87,7 +89,7 @@ const sqliteTime = (date: Date) => date.toISOString().replace("T", " ").slice(0,
 const parseSqliteTime = (value: string) => new Date(`${value.replace(" ", "T")}Z`);
 
 // Turns Breadboard starts itself, not questions the user typed.
-const MACHINE_TURN = /^(?:schedule-|recovery:|goal-|agent-launch|hook-|continuation)/;
+const MACHINE_TURN = /^(?:schedule-|recovery:|goal[-:]|agent-launch|hook-|continuation|steer:|clarify:)/;
 const MACHINE_TEXT = /^\s*\[|\[Background schedule/;
 const INTERRUPTED = /^This response was interrupted/;
 
@@ -143,29 +145,32 @@ export function recentQuestions(input: RecentActivityQuery, database: Database.D
   // the latest message), so only their messages are read, through
   // idx_conversation_messages_profile_values_v2 (conversation, role, status, time).
   const rows = database.prepare(`
-    WITH active AS (
+    WITH active AS MATERIALIZED (
       SELECT c.id, c.public_id, c.surface, c.title, g.name AS garden
         FROM conversations c LEFT JOIN clusters g ON g.id = c.default_garden_id
        WHERE c.user_id = @userId AND c.id <> @conversationId AND c.updated_at >= @since
          AND c.temporary = 0 AND c.archived_at IS NULL AND c.buzz_room_id IS NULL
          AND c.scheduled_chat_job_id IS NULL AND c.hook_id IS NULL
          AND c.surface IN ('dashboard_terminal', 'garden_chat', 'quartz_ai')
-         AND (g.id IS NULL OR (g.user_id = @userId AND (coalesce(g.memory_scope, '') <> 'garden_only' OR g.id = @garden)))
+         AND (c.default_garden_id IS NULL OR (g.user_id = @userId AND (coalesce(g.memory_scope, '') <> 'garden_only' OR g.id = @garden)))
          AND (@sealed = 0 OR g.id = @garden)
     )
     SELECT u.conversation_id, c.public_id, substr(u.content, 1, 2000) AS content, u.created_at, u.client_message_id,
            c.surface, c.title, c.garden,
            (SELECT substr(a.content, 1, 4000) FROM conversation_messages a
              WHERE a.conversation_id = u.conversation_id AND a.role = 'assistant'
-               AND a.order_index > u.order_index AND a.status = 'complete'
+               AND a.client_message_id = u.client_message_id
+               AND a.order_index > u.order_index AND a.status = 'complete' AND a.created_at <= @until
+               AND ${eligibleMessageSql("a")}
              ORDER BY a.order_index LIMIT 1) AS answer,
            (SELECT rs.page_slug FROM hermes_runtime_sessions rs
              WHERE rs.conversation_id = c.id AND rs.page_slug IS NOT NULL
              ORDER BY rs.updated_at DESC LIMIT 1) AS page_slug
       FROM active c
-      JOIN conversation_messages u ON u.conversation_id = c.id
-     WHERE u.role = 'user' AND u.status <> 'pending' AND u.content <> ''
+      CROSS JOIN conversation_messages u ON u.conversation_id = c.id
+     WHERE u.role = 'user' AND u.status = 'complete' AND u.content <> ''
        AND u.created_at >= @since AND u.created_at <= @until
+       AND ${eligibleMessageSql("u")}
      ORDER BY u.created_at DESC, u.id DESC
      LIMIT 40
   `).all({ userId: input.userId, conversationId: input.conversationId, garden, sealed: Number(sealed), since, until: sqliteTime(now) }) as QuestionRow[];
@@ -174,7 +179,7 @@ export function recentQuestions(input: RecentActivityQuery, database: Database.D
   const questions: RecentQuestion[] = [];
   for (const row of rows) {
     if (row.client_message_id && MACHINE_TURN.test(row.client_message_id)) continue;
-    if (MACHINE_TEXT.test(row.content) || isSensitiveMemoryText(row.content)) continue;
+    if (MACHINE_TEXT.test(row.content) || isSensitiveMemoryText(row.content) || isSensitiveMemoryText(place(row))) continue;
     const question = oneLine(row.content);
     // A retried question appears once, with its latest answer.
     const key = `${row.conversation_id}:${question.toLowerCase()}`;
@@ -185,7 +190,7 @@ export function recentQuestions(input: RecentActivityQuery, database: Database.D
       : "";
     questions.push({
       conversationId: row.conversation_id,
-      link: `/dashboard?terminalChat=${encodeURIComponent(row.public_id)}`,
+      link: `/terminal?terminalChat=${encodeURIComponent(row.public_id)}`,
       askedAt: parseSqliteTime(row.created_at),
       place: place(row),
       question: question.length > QUESTION_CHARS ? `${question.slice(0, QUESTION_CHARS).replace(/\s+\S*$/, "")}…` : question,
@@ -308,6 +313,31 @@ const STOP_WORDS = new Set("the and for with how what why when where who which d
 export function terms(text: string): Set<string> {
   const words = text.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 2 && !STOP_WORDS.has(word) && !/^\d+$/.test(word));
   return new Set(words.map((word) => word.replace(/(?:ing|ed|es|s)$/, "").replace(/e$/, "").slice(0, 8)));
+}
+
+/** When a topic spans two questions, neither answer may repeat the whole
+ * query. Require a distinctive topic in the title, two independent matches
+ * in the same discussion and shared vocabulary between adjacent exchanges.
+ * Only the worked example goes to the model. */
+export function recentWorkedExample(items: RecentQuestion[], wanted: Set<string>) {
+  if (wanted.size < 3) return;
+  const adjacent = new Map<number, { item: RecentQuestion; words: Set<string>; hits: string[] }>();
+  const worked = (item: RecentQuestion) => /[=→↦≈≤≥]|\\(?:frac|leq?|geq?)\b|\bfor (?:example|instance)\b/i.test(item.answer);
+  for (const item of items) {
+    const title = terms(item.place);
+    if (![...wanted].some(word => word.length >= 6 && title.has(word) &&
+      !/^(?:garden|terminal|reader|assistan|concept|exampl|chapte?r|lectur|explain|section)$/.test(word))) continue;
+    const words = terms(subjectWords(item.question + " " + item.answer).join(" "));
+    const hits = [...wanted].filter(word => !title.has(word) && words.has(word));
+    const next = adjacent.get(item.conversationId);
+    adjacent.set(item.conversationId, {item, words, hits});
+    if (!next?.hits.length || !hits.length || !item.answer || !next.item.answer) continue;
+    if (!hits.some(w => next.hits.some(v => v !== w && Math.max(v.length, w.length) >= 5))) continue;
+    const shared = [...words].filter(word => word.length >= 3 && next.words.has(word));
+    if (shared.length < 2 || !shared.some(word => word.length >= 5)) continue;
+    if (worked(next.item)) return next.item;
+    if (worked(item)) return item;
+  }
 }
 
 /**
@@ -534,43 +564,48 @@ function recallReadable(userId: number, allowedTools: readonly string[] | undefi
 export async function recentActivityContext(input: RecentActivityQuery, database: Database.Database = db): Promise<string> {
   try {
     if (!permitted(input) || isSensitiveMemoryText(input.query)) return "";
-    // Keep a small recency fallback for indirect references ("is that a
-    // hyperplane?" after reading about planes). A standalone question only
-    // needs actual matches. Explicit activity requests keep the full window.
-    const recent = /\b(?:recent(?:ly)?|earlier|last (?:hour|night|time))\b/i.test(input.query);
-    const personalAction = /\b(?:(?:did i|have i|was i|did we|were we) (?:just |recently )?|(?:i|we) (?:just |recently ))(?:ask|read|open|visit|watch|upload|add|study|studied|doing|working on|looking at)(?:ed|ing)?\b/i;
-    const broad = personalAction.test(input.query) || /\b(?:left off|(?:my|our|recent) activity)\b/i.test(input.query)
-      || (recent && /\b(?:my|our|chats?|uploads?|visits?|additions|activity|i asked|i read|i opened|i visited)\b/i.test(input.query));
-    const pointing = !input.suppliedSubject && /\b(?:this|that|those|these|same as before|relate it to|connect it to)\b/i.test(input.query);
-    const wanted = terms(input.query);
+    const intent = recentIntent(input);
+    if (intent === "none") return "";
+    const broad = intent === "activity";
+    const pointing = intent === "pointing";
+    const wanted = terms(subjectWords(input.query).join(" "));
     if (!broad && !pointing && !wanted.size) return "";
-    function select<T>(items: T[], describe: (item: T) => string, limit: number): T[] {
+    if (intent === "example" && wanted.size < 3) return "";
+    function select<T>(items: T[], describe: (item: T) => string, limit: number, fallback = false): T[] {
       if (broad) return items;
       return items.map((item, index) => {
         const words = terms(describe(item));
         let score = 0;
         for (const word of wanted) if (words.has(word)) score++;
         return { item, score, index };
-      }).filter(({ score, index }) => score || (pointing && index === 0))
+      }).filter(({ score, index }) => (score >= 2 && score * 2 >= wanted.size)
+        || (score === 1 && wanted.size === 1 && [...wanted][0].length >= 7)
+        || (fallback && pointing && index === 0))
         .sort((a, b) => b.score - a.score || a.index - b.index)
         .slice(0, limit).map(({ item }) => item);
     }
     const now = input.now ?? new Date();
-    const questions = select(recentQuestions(input, database), q => [q.question, q.answer, q.place].join(" "), 3);
-    const reading = select(recentReading(input, database), r => [r.document, r.garden].join(" "), 2);
+    const recent = recentQuestions(input, database);
+    const questions = intent === "example" ? [] : select(recent, q => [q.question, q.answer].join(" "), 2, true);
+    if (!questions.length && (intent === "example" || (intent === "match" && input.hasConversation && asksForLink(input.query)))) {
+      const example = recentWorkedExample(recent, wanted);
+      if (example) questions.push(example);
+    }
+    if (intent === "example" && !questions.length) return "";
+    const reading = intent === "example" ? [] : select(recentReading(input, database), r => r.document, 1, !questions.length && !wanted.size);
     // A sealed ("garden only") Garden reads only its own material.
     const sealed = input.gardenOnly === true || sealedGarden(input.gardenId, database);
     const [sites, groups] = await Promise.all([
-      sealed ? [] : recentWebsites(input).catch(() => []),
-      recentGardenAdditions(input, database).catch(() => []),
+      sealed || intent === "example" ? [] : recentWebsites(input).catch(() => []),
+      intent === "example" ? [] : recentGardenAdditions(input, database).catch(() => []),
     ]);
-    const websites = select(sites, item => item.title, 2);
+    const websites = select(sites, item => item.title, 1, !questions.length && !reading.length && !wanted.size);
     // The title sampler also recognizes acronyms that do not occur literally.
-    const additions = broad ? groups : groups.filter((item, index) =>
-      item.matching || (index === 0 && pointing) ||
-      [...terms([item.garden, item.section, ...item.titles].join(" "))].some(word => wanted.has(word)),
-    ).slice(0, 2);
-    const recall = !sealed && input.surface !== "quartz_ai" && (broad || pointing || /\b(?:screen|recall|reading|watching)\b/i.test(input.query))
+    const additions = broad ? groups : groups.filter(item =>
+      select([item], g => [g.section, ...g.titles].join(" "), 1).length ||
+      item.titles.some(title => [...acronyms(title)].some(a => wanted.has(a))),
+    ).slice(0, 1);
+    const recall = !sealed && intent !== "example" && input.surface !== "quartz_ai" && (broad || pointing || /\b(?:screen|recall|reading|watching)\b/i.test(input.query))
       && recallReadable(input.userId, input.allowedTools, database);
     if (!questions.length && !reading.length && !websites.length && !additions.length && !recall) return "";
     const lines = [

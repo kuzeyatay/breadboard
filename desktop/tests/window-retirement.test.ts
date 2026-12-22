@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { test } from "node:test";
 import type { BrowserWindow } from "electron";
-import { detachWindowViews, retireWindow } from "../src/main/window-retirement";
+import { detachWindowViews, retireWindow, windowViewsDetached } from "../src/main/window-retirement";
 
 function fixture() {
   const events: string[] = [];
@@ -41,6 +41,18 @@ test("Windows retirement detaches native views once before destroying the parent
     assert.equal(old.window.isDestroyed(), true);
     assert.deepEqual(replacement.events, []);
   });
+
+test("the view tree is closed before hide can synchronously trigger another layout", () => {
+  const retiring = fixture();
+  const other = fixture();
+  let detachedDuringHide = false;
+  retiring.window.hide = () => { detachedDuringHide = windowViewsDetached(retiring.window); };
+  detachWindowViews(retiring.window);
+  assert.equal(detachedDuringHide, true);
+  assert.equal(windowViewsDetached(retiring.window), true);
+  assert.equal(windowViewsDetached(other.window), false);
+  assert.deepEqual(retiring.children, []);
+});
 
 test("a popup can finish closing during hide or before the deferred destroy", async () => {
   const closed = fixture();

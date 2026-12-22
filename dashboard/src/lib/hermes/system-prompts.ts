@@ -9,11 +9,28 @@ import { goalModeSection, type GoalModeState } from "../goal-mode.ts";
 import { capsEmphasisSection } from "./caps-emphasis.ts";
 import { isMcpAuthoringRequest, MCP_AUTHORING_TURN, MCP_INSTALLER_CONNECTION } from "./mcp-installer-context.ts";
 import { BOT_CREATION_TURN, isWorkspaceBotRequest } from "./workspace-context.ts";
-import { replyDepthPolicy } from "./explanation-turn.ts";
+import { chatPlotGuide, replyDepthPolicy, replyKind, type ExplanationPassage } from "./explanation-turn.ts";
+import { studyContinuity, type StudyHistory } from "../conversations/study-context.ts";
+import { asksAboutSlides, directControl, onlyCurrentPrompt } from "../conversations/study-focus.ts";
 import { boundPromptContext, COMPOSED_SYSTEM_PROMPT_LIMIT, HERMES_SYSTEM_PROMPT_LIMIT, TURN_CONTEXT_MARKER } from "./prompt-budget.ts";
 
 export function chatCorePrompt(userId?: number | null): string {
   return [systemPromptText("chat-core", userId), systemPromptText("conversation-references", userId)].filter(Boolean).join("\n\n");
+}
+
+export function sourceReadingPolicy(question: string) {
+  const visuals = "Stop when the text answers the question. Open an image only for a requested visual detail or a specific gap in the text.";
+  if (/\b(?:lectures?|slides?|pdfs?|handouts?|chapters?)\b/i.test(question)
+      && replyKind(question, [], true) === "overview") {
+    return "Read supplied text or garden_get_source_excerpt view=markdown first, following nextOffset. For long works use view=page_index to find representative sections supporting the central point. " + visuals;
+  }
+  if ((asksAboutSlides(question) || /\b(?:page|slide|p\.)\s*#?\d+\b/i.test(question))
+      && !/\b(?:every|all|list|each|whole|entire|complete|coverage)\b/i.test(question)) {
+    return "Check the actual page. Reuse its text or read garden_get_source_excerpt view=markdown at its pdfPage. " + visuals;
+  }
+  if (!/\b(?:lectures?|slides?|pdfs?|handouts?|course|chapters?)\b/i.test(question)
+    || !/\b(?:all|every|each|whole|cover(?:age|s|ed)?|list|entire|chronological|complete)\b/i.test(question)) return "";
+  return "For PDF coverage, read garden_get_source_excerpt view=markdown across pages, following nextOffset. Use pdfPage and throughPage for ranges. Reuse verified reads. " + visuals;
 }
 
 /** Shared legacy style for routes outside the normal assistant loop. */
@@ -26,6 +43,7 @@ export function composeHermesSystemPrompt(input: {
   surface: HermesSurface;
   decision: CapabilityDecision;
   commandBypass?: boolean;
+  gardenEditApproval?: boolean;
   additional?: string;
   /**
    * Context that reads the same on every turn of a conversation (inventories,
@@ -36,8 +54,14 @@ export function composeHermesSystemPrompt(input: {
   persona?: string;
   /** The user's message for request-specific tool guidance and emphasis. */
   userText?: string;
+  /** Plain submission without attachments, continuations or an active task. */
+  standaloneRequest?: boolean;
   /** Recent user turns for short conversational follow-ups. Never appended here. */
   priorRequests?: readonly string[];
+  /** Same conversation only. Project a relevant earlier step after the cached prefix. */
+  studyHistory?: StudyHistory;
+  /** A page selection can arrive without a saved chat-message reference. */
+  pagePassage?: ExplanationPassage;
   /**
    * The conversation whose LoopX goal governs this turn. Passed by the surfaces
    * that can hold a long-running objective; omitting it composes without a
@@ -51,6 +75,8 @@ export function composeHermesSystemPrompt(input: {
   adhdMode?: boolean;
   /** Spoken replies keep the full agent loop, with a concise conversational style. */
   voice?: boolean;
+  /** External messaging clients have no in-chat graph renderer. */
+  inlinePlots?: boolean;
   /** The goal governing this conversation, when it already holds one. */
   goalMode?: GoalModeState | null;
   /**
@@ -75,6 +101,8 @@ export function composeHermesSystemPrompt(input: {
   // Policies that vary each turn follow everything that does not. All policies
   // still accompany every applicable submission.
   const appendTurnPolicy = (policy: string) => turnPolicies.push(policy);
+  if (decision.allowedTools.includes("garden_get_source_excerpt") && !input.voice)
+    appendTurnPolicy(sourceReadingPolicy(input.userText ?? ""));
   if (decision.selectedConnections?.includes(MCP_INSTALLER_CONNECTION) && isMcpAuthoringRequest(input.userText ?? "")) {
     appendTurnPolicy(MCP_AUTHORING_TURN);
   }
@@ -97,6 +125,7 @@ export function composeHermesSystemPrompt(input: {
     ["weather_forecast", "weather-results"],
     ["product_search", "product-search"],
     ["chat_search", "chat-search"],
+    ["book_archive_search", "book-archive"],
     ["chat_send_message", "chat-coordination"],
     ["notifications_read", "notifications"],
     ["breadboard_process_status", "process-status"],
@@ -116,6 +145,12 @@ export function composeHermesSystemPrompt(input: {
   }
   const capabilityContext = [
     "# server_capability_decision",
+    ...(decision.allowedTools.includes("garden_propose_page_revision") ? [
+      input.gardenEditApproval && input.surface !== "quartz_ai"
+        ? "YOLO is on. For requested Garden Markdown edits, read the page and call garden_propose_page_revision directly. The owner's edit saves immediately. Use reviewOnly for a requested preview or an intentional large cut the tool flags for review."
+        : "For requested Garden Markdown edits, read the page and use garden_propose_page_revision for review.",
+      "Trust the tool result. Applied means saved, so summarize the change without asking for approval. Pending means awaiting review. If the source changed, reread it and retry the exact edit.",
+    ] : []),
     ...(input.commandBypass && decision.allowedTools.includes("terminal_execute_command")
       ? ["Standing approval is active for terminal commands on this turn. Call terminal_execute_command and use its result. Only report waiting for approval when a tool reports a pending request."]
       : []),
@@ -139,7 +174,19 @@ export function composeHermesSystemPrompt(input: {
     "This record describes authority; it does not grant anything beyond the tool controls.",
   ].join("\n");
   const loopState = loopStateSection(input.conversationPublicId, input.surface);
-  if (loopState) appendTurnPolicy(loopState);
+  // The pending objective frames the evidence. Keep the current question's
+  // guidance closest to the answer, even after a long writing task.
+  // Only this server position is read by history_context.py. Nothing is
+  // removed from the stored history or from a new call on this turn.
+  const omitOlderReads = input.standaloneRequest && !input.voice &&
+    !input.requiresWebEvidence && !input.researchPlan && !input.suppliedEvidence &&
+    !input.studyHistory?.selection && input.surface === "dashboard_terminal" &&
+    (directControl(input.userText ?? "") || onlyCurrentPrompt(input.userText ?? ""));
+  const turnHeader = [
+    omitOlderReads && "<!-- breadboard:omit-prior-reads:v1 -->",
+    capabilityContext, !input.voice && loopState,
+  ].filter(Boolean).join("\n\n");
+  if (input.voice && loopState) appendTurnPolicy(loopState);
   const goal = goalModeSection(input.goalMode ?? null, process.env, {
     skillSelected: input.goalSkillSelected === true,
     continuationPrompt: readSystemPrompt("goal-continuation"),
@@ -149,15 +196,25 @@ export function composeHermesSystemPrompt(input: {
   const shouted = capsEmphasisSection({ userText: input.userText });
   if (shouted) appendTurnPolicy(shouted);
   // Nearest the question, after evidence. Voice and Concise set their own length.
-  if (!input.voice && !input.adhdMode) appendTurnPolicy(replyDepthPolicy(input.userText, input.priorRequests));
-  const ending = [input.persona?.trim() ?? "", readSystemPrompt(input.voice ? "voice-artifacts" : "artifact-delivery")].filter(Boolean).join("\n\n");
+  if (!input.voice && !input.adhdMode) {
+    const continuity = studyContinuity(input.userText ?? "", input.studyHistory);
+    if (continuity) appendTurnPolicy(continuity);
+    appendTurnPolicy(replyDepthPolicy(input.userText, input.priorRequests,
+      input.surface === "garden_chat" || Boolean(input.studyHistory?.selection || input.pagePassage || input.suppliedEvidence || continuity),
+      input.studyHistory?.selection ?? input.pagePassage, input.inlinePlots));
+  }
+  const ending = [
+    input.persona?.trim() ?? "",
+    !input.voice && input.inlinePlots !== false && chatPlotGuide(input.adhdMode),
+    readSystemPrompt(input.voice ? "voice-artifacts" : "artifact-delivery"),
+  ].filter(Boolean).join("\n\n");
   const policy = sections.filter(Boolean).join("\n\n");
   const voiceAuthority = input.voice ? capabilityContext : '';
   const turnPolicy = turnPolicies.filter(Boolean).join("\n\n");
   const composedLimit = Math.min(COMPOSED_SYSTEM_PROMPT_LIMIT,
     HERMES_SYSTEM_PROMPT_LIMIT - readSystemPrompt("runtime-base").length - 8_000);
   const stable = input.stableAdditional?.trim() ?? "";
-  const context = boundPromptContext(input.additional?.trim() ?? "", composedLimit - policy.length - stable.length - capabilityContext.length - TURN_CONTEXT_MARKER.length - ending.length - voiceSection.length - turnPolicy.length - 16);
+  const context = boundPromptContext(input.additional?.trim() ?? "", composedLimit - policy.length - stable.length - turnHeader.length - TURN_CONTEXT_MARKER.length - ending.length - voiceSection.length - turnPolicy.length - 16);
   // Everything after the marker changes turn to turn: the grant (its expiry
   // alone differs every time), memory, retrieved evidence and per-request
   // policies. Hermes delivers that part on the current user message and keeps
@@ -165,7 +222,7 @@ export function composeHermesSystemPrompt(input: {
   // the history behind it stay cached across turns. See
   // split_ephemeral_system_prompt in hermes-agent/agent/turn_context.py.
   if (!input.voice) {
-    return [policy, stable, ending, TURN_CONTEXT_MARKER, capabilityContext, context, turnPolicy].filter(Boolean).join("\n\n");
+    return [policy, stable, ending, TURN_CONTEXT_MARKER, turnHeader, context, turnPolicy].filter(Boolean).join("\n\n");
   }
   // Keep the spoken-turn contract after the large optional capability catalog.
   // Available tools must not turn a conversation into unsolicited investigation.

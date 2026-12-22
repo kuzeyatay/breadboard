@@ -4,8 +4,9 @@ const http = require('node:http');
 const path = require('node:path');
 const { createRequire } = require('node:module');
 const { pathToFileURL } = require('node:url');
-const { app, BrowserWindow, ipcMain, session, webContents } = require('electron');
+const { app, BrowserWindow, ipcMain, session, webContents, safeStorage } = require('electron');
 const { TabManager, BROWSER_SESSION_PARTITION } = require('../../dist/main/tab-manager.js');
+const { visibleOutlookRows } = require('../../dist/main/browser-outlook-inbox.js');
 const { restoreBrowserSession, flushBrowserSession } = require('../../dist/main/browser-session-persistence.js');
 const { IPC_CHANNELS } = require('../../dist/shared/ipc-contract.js');
 const [phase, dir] = process.argv.slice(2);
@@ -62,7 +63,15 @@ app.whenReady().then(async () => {
   const loading = path.join(dir, 'loading.html');
   fs.writeFileSync(loading, '<!doctype html><body>Loading</body>');
   let externalLaunches = 0;
+  const passwordDir = path.join(dir,'test-passwords');
+  fs.mkdirSync(passwordDir,{recursive:true});
+  if (phase === 'save') {
+    const items = ['student','staff'].map(username => ({ origin:web, username, updatedAt:Date.now(),
+      secret:safeStorage.encryptString('fixture-' + username).toString('base64') }));
+    fs.writeFileSync(path.join(passwordDir,'browser-passwords.json'), JSON.stringify({version:1,items,never:[]}));
+  }
   const manager = new TabManager({
+    browserPreferencesConfigDir:passwordDir,
     allowed: { origins: new Set([origin]), localFiles: new Set([pathToFileURL(loading).href]) },
     preloadPath: path.resolve(__dirname, '../../dist/preload/preload.js'),
     loadingHtmlPath: () => loading, recoveryHtmlPath: () => loading, theme: () => 'light',
@@ -112,7 +121,21 @@ app.whenReady().then(async () => {
       return page && !page.isLoading();
     }, 'sign-in opens inside Breadboard');
     assert.equal(page.session, browserSession);
+    assert.ok(!manager.breadboardUseTargets().some(target => target.contents === page), 'the sign-in page cannot be inspected or operated by a chat');
+    assert.ok(!manager.personalBrowserPages().includes(page), 'the discovery reader cannot see the sign-in surface');
     assert.equal(await page.executeJavaScript('typeof window.breadboardDesktop'), 'undefined');
+    const form = account => `document.body.innerHTML='<form><input id="login" value="${account}"><input type="password" id="pwd"></form>'; document.getElementById("pwd").focus()`;
+    await page.executeJavaScript(form('staff'),true);
+    await until(()=>page.executeJavaScript('document.getElementById("pwd").value === "fixture-staff"'),'select the supplied account');
+    assert.ok(await page.executeJavaScript(`
+      const username = document.getElementById("login"); username.value="other";
+      username.dispatchEvent(new Event('input',{bubbles:true})); !document.getElementById("pwd").value`),'editing the username removes the old password');
+    await page.executeJavaScript(`
+      document.body.innerHTML='<input id="email" type="email" value="student">';
+      document.getElementById("email").dispatchEvent(new Event("change",{bubbles:true}));
+      document.body.innerHTML='<input id="pwd" type="password">';
+      document.getElementById("pwd").focus()`, true);
+    await until(()=>page.executeJavaScript('document.getElementById("pwd").value === "fixture-student"'),'use the account on the previous step');
     await page.executeJavaScript("localStorage.setItem('fixture-token','fixture-value')");
     assert.deepEqual(await read(), { sites: ['127.0.0.1'], openPages: 1 });
     assert.equal(await shell.executeJavaScript('window.breadboardDesktop.resetBrowserSignIns()'), false);
@@ -124,9 +147,28 @@ app.whenReady().then(async () => {
     const agentPage = webContents.getAllWebContents().find(contents => contents.getURL().includes('breadboard-browser-agent='));
     assert.ok(agentPage);
     assert.equal(agentPage.session, browserSession);
+    assert.ok(!manager.personalBrowserPages().includes(agentPage), 'the discovery reader cannot see another task');
     await agentPage.loadURL(web + '/agent');
     assert.equal(await agentPage.executeJavaScript('document.body.innerText'), 'Signed in');
     assert.equal(await agentPage.executeJavaScript("localStorage.getItem('fixture-token')"), 'fixture-value');
+    await agentPage.executeJavaScript(form('staff'),true);
+    assert.equal(await agentPage.executeJavaScript('new Promise(done=>setTimeout(()=>done(document.getElementById("pwd").value===""),150))'),true,'agent page never receives a password');
+    // Exercise the fixed DOM reader against synthetic markup, without
+    // connecting to a provider. The URL allowlist is tested separately.
+    await agentPage.executeJavaScript(`
+      document.body.innerHTML = '<div role="listbox">' +
+        '<div role="option"><time datetime="2026-12-19T10:39:00Z"></time>EE325 Lab moved to Hall 7.</div>' +
+        '<div role="option" aria-hidden="true"><time datetime="2026-12-19T08:00:00Z"></time>Hidden, no longer current.</div>' +
+        '<div role="option">No date so not enough evidence.</div></div>' +
+        '<section>Message body outside the list must not be read.</section>';
+      document.addEventListener("click",()=>window.unwantedClick=true)`);
+    const snapshot = () => agentPage.executeJavaScriptInIsolatedWorld(1004, [
+      { code: '('+visibleOutlookRows.toString()+')(location.href)' },
+    ],false);
+    assert.deepEqual(await snapshot(),[{text:'EE325 Lab moved to Hall 7.',received:'2026-12-19T10:39:00Z'}]);
+    assert.equal(await agentPage.executeJavaScript('!!window.unwantedClick'),false);
+    await agentPage.executeJavaScript('document.body.insertAdjacentHTML("beforeend",\'<input type="password">\')');
+    assert.deepEqual(await snapshot(),[]);
     await flushBrowserSession(browserSession);
   } else {
     assert.deepEqual((await read()).sites, phase === 'restore' ? ['127.0.0.1'] : []);

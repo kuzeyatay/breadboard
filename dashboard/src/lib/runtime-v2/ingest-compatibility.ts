@@ -3,6 +3,7 @@ if (typeof window !== "undefined") {
 }
 
 import { emptyIngestTokenUsage, type IngestTokenUsage } from "@/lib/ingest-token-usage";
+import { POLL_INTERVAL_MS, waitForQueueCheck } from "@/lib/runtime-v2/ingest-queue";
 import { committedFailedIngestionResult, listIngestRecoveries } from "@/lib/runtime-v2/ingest-recovery-store";
 import {
   RuntimeJobControlError,
@@ -16,7 +17,6 @@ import {
   type RuntimeResourceExhaustionEvidence,
 } from "@/lib/supervisor-control";
 
-const POLL_INTERVAL_MS = 200;
 const SSE_KEEPALIVE_INTERVAL_MS = 15_000;
 const MAX_CHECKPOINT_STEP_BYTES = 4 * 1024;
 const MAX_RESULT_STRING_BYTES = 64 * 1024;
@@ -566,9 +566,40 @@ function ingestSseHeaders(
   };
 }
 
+// Different Terminal and Garden views can follow the same upload. Only share
+// concurrent controller reads and the next wake-up. Cursors, responses, model
+// metadata, keepalives and disconnects belong to each viewer.
+type PendingReads = Map<string, Promise<unknown>>;
+const polling = globalThis as typeof globalThis & { __breadboardIngestReads?: WeakMap<object, PendingReads> };
+
+function ingestReads(authority: RuntimeJobAuthority, jobId: string, control: object = inspectRuntimeJob) {
+  // Separate client modules can have different RuntimeJobControlError classes.
+  const clients = polling.__breadboardIngestReads ??= new WeakMap<object, PendingReads>();
+  const pending: PendingReads = clients.get(control) ?? new Map();
+  clients.set(control, pending);
+  const scope = JSON.stringify([authority.userId, authority.gardenId, authority.conversationId, jobId]);
+  return function shared<T>(operation: string, read: () => Promise<T>): Promise<T> {
+    const key = scope + operation;
+    const existing = pending.get(key);
+    if (existing) return existing as Promise<T>;
+    const request = read().finally(() => pending.delete(key));
+    pending.set(key, request);
+    return request;
+  };
+}
+
+// A first assignment has no worker events yet. Keep inspecting the current
+// state at the regular cadence. On assignment or termination replay the
+// complete history immediately, including any events committed in between.
+function awaitingFirstWorker(job: RuntimeJobSnapshot): boolean {
+  return (job.state === "queued" || job.state === "admitted")
+    && job.attempt === 0 && job.lastWorkerSequence === 0;
+}
+
 export function createRuntimeIngestSseResponse(input: {
   readonly authority: RuntimeJobAuthority;
   readonly job: RuntimeJobSnapshot;
+  readonly signal?: AbortSignal;
   readonly model: string | null;
   readonly startedAt: number;
   /** Whether the upload asked for the local VLM OCR service; names it on a memory denial. */
@@ -590,14 +621,23 @@ export function createRuntimeIngestSseResponse(input: {
     readOutput: readRuntimeJobOutput,
   };
   const wait = input.control?.wait ?? delay;
+  const shared = ingestReads(input.authority, input.job.jobId, input.control);
+  const nextPoll = () => shared("wait", () => wait(POLL_INTERVAL_MS));
   const now = input.control?.now ?? Date.now;
   const keepAliveIntervalMs =
     input.control?.keepAliveIntervalMs ?? SSE_KEEPALIVE_INTERVAL_MS;
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
+      const disconnect = () => {
+        disconnected = true;
+        try { controller.close(); } catch { /* The reader already cancelled. */ }
+      };
+      if (input.signal?.aborted) return disconnect();
+      input.signal?.addEventListener("abort", disconnect, { once: true });
       let closed = false;
       let lastFrameAt = now();
       let cursor = 0;
+      let initialRead = true;
       let job = input.job;
       let latestCheckpointRevision = 0;
       let latestStep = "";
@@ -628,16 +668,27 @@ export function createRuntimeIngestSseResponse(input: {
           enqueue(": keep-alive\n\n");
         }
       };
+      const waitAfterRead = async () => {
+        if (!input.control && awaitingFirstWorker(job) && !job.cancellationRequested) {
+          const key = "queue:" + JSON.stringify([job.state, job.stage, job.createdAt, job.updatedAt]);
+          // Keep the 200 ms progress cadence even if another viewer leaves.
+          // Revalidate through the controller at least once every five ticks.
+          const deadline = now() + 1_000;
+          for (let tick = 1; tick < 5; tick++) {
+            const unchanged = await shared(key, () => waitForQueueCheck(input.authority, job));
+            if (!unchanged || disconnected || now() >= deadline) return;
+            sendKeepAliveIfIdle();
+          }
+        }
+        await nextPoll();
+      };
       const drainReplay = async (): Promise<boolean> => {
         let terminal = false;
         let replay;
         do {
-          replay = await runtimeControl.replay(
-            input.authority,
-            input.job.jobId,
-            cursor,
-            100,
-          );
+          const key = JSON.stringify([cursor, job.attempt, job.workerInstanceId, job.lastWorkerSequence, job.state]);
+          replay = await shared("events:" + key, () =>
+            runtimeControl.replay(input.authority, input.job.jobId, cursor, 100));
           cursor = replay.nextAfter;
           terminal = replay.terminal;
           for (const event of replay.events) {
@@ -652,10 +703,13 @@ export function createRuntimeIngestSseResponse(input: {
       try {
         while (!disconnected) {
           sendKeepAliveIfIdle();
-          await drainReplay();
-          const previousAttempt = job.attempt;
-          job = await runtimeControl.inspect(input.authority, input.job.jobId);
-          if (job.attempt !== previousAttempt) {
+          const previous = job;
+          if (initialRead && !awaitingFirstWorker(previous)) await drainReplay();
+          initialRead = false;
+          if (disconnected) return;
+          job = await shared("inspect", () => runtimeControl.inspect(input.authority, input.job.jobId));
+          if (disconnected) return;
+          if (job.attempt !== previous.attempt) {
             latestCheckpointRevision = 0;
             failure = null;
           }
@@ -676,11 +730,19 @@ export function createRuntimeIngestSseResponse(input: {
             while (!replayTerminal && !disconnected) {
               replayTerminal = await drainReplay();
               if (!replayTerminal && !disconnected) {
-                await wait(POLL_INTERVAL_MS);
+                await nextPoll();
                 sendKeepAliveIfIdle();
               }
             }
+          } else if (!awaitingFirstWorker(job) && (
+            awaitingFirstWorker(previous) || previous.attempt !== job.attempt ||
+            previous.workerInstanceId !== job.workerInstanceId || previous.lastWorkerSequence !== job.lastWorkerSequence
+          )) {
+            // Rust stores the event and advances the worker sequence in one
+            // transaction. The checkpoint file itself can still change below.
+            await drainReplay();
           }
+          if (disconnected) return;
           // The worker atomically installs the first checkpoint before it
           // publishes worker-checkpoint. Reading from assignment alone races
           // that install on Windows and can turn a transient sharing conflict
@@ -690,11 +752,14 @@ export function createRuntimeIngestSseResponse(input: {
             : null;
           if (fence) {
             try {
-              const output = await runtimeControl.readOutput(
-                input.authority,
-                input.job.jobId,
-                "checkpoint",
-              );
+              // The worker announces the file once, then replaces it in place.
+              // Re-read each tick even if no new progress event was published.
+              // A read begun before the terminal status could still return
+              // the previous revision, including stale final usage.
+              const phase = TERMINAL_JOB_STATES.has(job.state) ? "final" : "live";
+              const output = await shared(`checkpoint:${phase}:${job.attempt}:${job.workerInstanceId}`, () =>
+                runtimeControl.readOutput(input.authority, input.job.jobId, "checkpoint"));
+              if (disconnected) return;
               const checkpoint = parseCheckpoint(
                 output.content,
                 fence,
@@ -732,7 +797,7 @@ export function createRuntimeIngestSseResponse(input: {
           }
 
           if (TERMINAL_JOB_STATES.has(job.state)) break;
-          await wait(POLL_INTERVAL_MS);
+          await waitAfterRead();
         }
 
         if (disconnected) return;
@@ -744,11 +809,8 @@ export function createRuntimeIngestSseResponse(input: {
           if (!finalCompletion) {
             throw new Error("Runtime completed ingestion without a fenced completion event.");
           }
-          const output = await runtimeControl.readOutput(
-            input.authority,
-            input.job.jobId,
-            "result",
-          );
+          const output = await shared("result", () =>
+            runtimeControl.readOutput(input.authority, input.job.jobId, "result"));
           const result = parseResultEnvelope(
             output.content,
             finalCompletion.fence,
@@ -796,6 +858,7 @@ export function createRuntimeIngestSseResponse(input: {
           send(event);
         }
       } finally {
+        input.signal?.removeEventListener("abort", disconnect);
         if (!disconnected) {
           try {
             controller.enqueue(encoder.encode("data: [DONE]\n\n"));

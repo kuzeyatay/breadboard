@@ -61,14 +61,20 @@
 @keyframes glass-arrive {
   from { opacity: 0; }
 }
-/* The grid defines the size of every cell. Skip offscreen subtrees and show
-   the card contents immediately. Only its canvas fades into place. Nested
-   controls sit on the filtered glass and don't need another backdrop pass. */
+/* Keep the live canvas and the card's foreground in separate paint layers.
+   GlassLayer already skips offscreen canvases. Changing paint containment
+   on the whole card as it scrolls also affects its text and controls. */
 .surface :global([data-garden-grid] > .dashboard-garden-card[data-glass-host]) {
-  content-visibility: auto;
-}
-.surface :global([data-garden-grid] > .dashboard-garden-card[data-glass-ready]) {
+  isolation: isolate;
   --home-widget-backdrop: none;
+}
+.surface :global([data-garden-grid] > .dashboard-garden-card[data-glass-host] > span[aria-hidden]) {
+  z-index: -1;
+}
+.surface :global([data-garden-grid] > .dashboard-garden-card[data-glass-host] > .dashboard-garden-card-content) {
+  /* Flex items with an explicit stacking level paint above the glass while
+     leaving the subsequent resize handles and the settings menu on top. */
+  z-index: 0;
 }
 .surface :global([data-garden-grid] > .dashboard-garden-card[data-glass-ready] > canvas[aria-hidden]) {
   animation: glass-arrive 160ms ease-out both;

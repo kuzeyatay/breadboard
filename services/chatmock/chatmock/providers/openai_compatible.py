@@ -15,7 +15,7 @@ from typing import Any, Dict, Iterator, List
 
 import requests
 
-from . import transport
+from . import local_qwen, transport
 from .store import ResolvedCredentials
 from .types import ModelCall, ProviderError
 
@@ -371,12 +371,14 @@ def request_chat(
     stream: bool,
     allow_preconnect_retry: bool = True,
 ) -> requests.Response:
+    body = build_payload(payload, upstream_model, stream=stream, provider_id=credentials.provider_id)
+    if credentials.provider_id == "custom" and upstream_model == local_qwen.ALIAS:
+        body.pop("reasoning_effort", None)
+        return local_qwen.request_chat(credentials, body)
     return transport.post_with_retry(
         chat_url(credentials),
         headers=build_headers(credentials),
-        payload=build_payload(
-            payload, upstream_model, stream=stream, provider_id=credentials.provider_id
-        ),
+        payload=body,
         stream=stream,
         provider_id=credentials.provider_id,
         allow_preconnect_retry=allow_preconnect_retry,

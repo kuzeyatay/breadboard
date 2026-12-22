@@ -16,6 +16,7 @@ import {
   runAuthorizedTerminalCommand,
 } from "@/lib/hermes/terminal-execution.ts";
 import { createHash } from "node:crypto";
+import { readOnlyTerminalCommand } from "@/lib/hermes/task-recovery-policy.ts";
 import {
   matchingTerminalCommandRule,
   rememberPendingTerminalCommand,
@@ -191,6 +192,10 @@ export async function POST(request: Request) {
         // The command family is the only part of the text the audit trail
         // keeps, and the turn's tool evidence is built from these rows.
         commandFamily: command.split(/\s+/, 1)[0]?.slice(0, 80) ?? "",
+        // Whether the command only read. Under YOLO every category reads
+        // "approved", so an interrupted turn that only read notes was sent to
+        // "inspect what it saved" as if it had changed files (2026-12-16).
+        readOnly: category === "inspect" || category === "git_read" || readOnlyTerminalCommand(command),
         exitCode: result.exitCode,
         timedOut: result.timedOut,
         elapsedMs: result.elapsedMs,

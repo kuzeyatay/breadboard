@@ -475,9 +475,11 @@ test("a product-level brief can never compile to a bare board", async () => {
 
   // And interpretation is told to fill in the parts a product implies rather
   // than hand the compiler an empty request in the first place.
-  const client = source("src/lib/hardware/model-client.ts");
-  assert.match(client, /`inputs` and `outputs`/);
-  assert.match(client, /never both be empty/);
+  // The prompt now lives in the system-prompt registry as "hardware-design".
+  const prompts = source("src/lib/system-prompts/feature-defaults.ts");
+  assert.match(source("src/lib/hardware/model-client.ts"), /renderSystemPrompt\("hardware-design"/);
+  assert.match(prompts, /`inputs` and `outputs`/);
+  assert.match(prompts, /never both be empty/);
 });
 
 test("the run reports its thinking time and the tokens it spent", () => {

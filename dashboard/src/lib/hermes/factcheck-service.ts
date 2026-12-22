@@ -1,4 +1,4 @@
-import { componentPath } from "../../../scripts/runtime-v2-paths.mjs";
+import { componentPath, runtimePathWithin, sameRuntimePath } from "../../../scripts/runtime-v2-paths.mjs";
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -372,18 +372,6 @@ function outputFileName(input: {
   return `${input.command}-${slug}-${digest}.${input.extension}`;
 }
 
-function samePath(left: string, right: string): boolean {
-  const a = path.resolve(left);
-  const b = path.resolve(right);
-  return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
-}
-
-function pathWithin(root: string, candidate: string): boolean {
-  const relative = path.relative(path.resolve(root), path.resolve(candidate));
-  return relative === "" ||
-    (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
-}
-
 function prepareOutputDirectory(workspaceDirectory: string): string {
   const outputDirectory = path.join(workspaceDirectory, OUTPUT_SUBDIRECTORY);
   try {
@@ -394,8 +382,8 @@ function prepareOutputDirectory(workspaceDirectory: string): string {
     if (
       !metadata.isDirectory() ||
       metadata.isSymbolicLink() ||
-      !samePath(canonicalOutput, outputDirectory) ||
-      !pathWithin(canonicalWorkspace, canonicalOutput)
+      !sameRuntimePath(canonicalOutput, outputDirectory) ||
+      !runtimePathWithin(canonicalWorkspace, canonicalOutput)
     ) throw new Error("indirect Factcheck output directory");
     return outputDirectory;
   } catch {
@@ -418,7 +406,7 @@ function writeOutput(outputAbsolute: string, contents: Buffer): void {
     if (
       !parent.isDirectory() ||
       parent.isSymbolicLink() ||
-      !samePath(fs.realpathSync.native(outputDirectory), outputDirectory)
+      !sameRuntimePath(fs.realpathSync.native(outputDirectory), outputDirectory)
     ) throw new Error("indirect Factcheck output directory");
     descriptor = fs.openSync(pending, "wx", 0o600);
     fs.writeFileSync(descriptor, contents);

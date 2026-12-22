@@ -37,7 +37,9 @@ async function processContent(
     allFiles,
   }
 
-  const content = renderPage(cfg, slug, componentData, opts, externalResources)
+  // A spilled entry returns a private tree on every access. Transcluding
+  // into this instance cannot affect the source of a later reference.
+  const content = renderPage(cfg, slug, componentData, opts, externalResources, !!ctx.treeSpill)
   return write({
     ctx,
     content,
@@ -78,7 +80,8 @@ export const ContentPage: QuartzEmitterPlugin<Partial<FullPageLayout>> = (userOp
       const allFiles = content.map((c) => c[1].data)
       let containsIndex = false
 
-      for (const [tree, file] of content) {
+      for (const entry of content) {
+        const file = entry[1]
         const slug = file.data.slug!
         if (slug === "index") {
           containsIndex = true
@@ -86,7 +89,8 @@ export const ContentPage: QuartzEmitterPlugin<Partial<FullPageLayout>> = (userOp
 
         // only process home page, non-tag pages, and non-index pages
         if (slug.endsWith("/index") || slug.startsWith("tags/")) continue
-        yield processContent(ctx, tree, file.data, allFiles, opts, resources)
+        // Reading entry[0] hydrates a spilled page. Skip folders and tags first.
+        yield processContent(ctx, entry[0], file.data, allFiles, opts, resources)
       }
 
       // A scoped build carries the home page over from the previous site.

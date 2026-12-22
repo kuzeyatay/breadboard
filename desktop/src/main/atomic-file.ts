@@ -4,7 +4,7 @@ import * as path from "node:path";
 
 // Windows readers can briefly hold either name without FILE_SHARE_DELETE.
 // Most saves need one rename. Keep the synchronous UI-thread wait below 100ms.
-function publish(temporary: string, destination: string): void {
+export function renameWithRetrySync(temporary: string, destination: string): void {
   for (let delay = 5; ; delay *= 2) {
     try { fs.renameSync(temporary, destination); return; }
     catch (error) {
@@ -28,7 +28,7 @@ export function atomicWriteFile(filePath: string, contents: string | Buffer, mod
     } finally {
       fs.closeSync(fd);
     }
-    publish(temporary, filePath);
+    renameWithRetrySync(temporary, filePath);
   } catch (error) {
     try { fs.rmSync(temporary, { force: true }); } catch { /* Preserve the original storage error. */ }
     throw error;

@@ -93,8 +93,8 @@ test("Garden delivers research once after live completion, missed events, and ch
       const inFlightChatMessagesRef=useRef(new Map(mode==='switch'?[]:[[1,initial]]));
       const launchRoundOriginsRef=useRef(new Set());
       const [externalAgentStatus,setExternalAgentStatus]=useState('');
-      const deletingChatIds=useRef(new Set());
-      const clusterSlug='health', canViewPublicChats=false, viewPublicChats=false;
+      const deletingChatIds=useRef(new Set()),failedChatWritesRef=useRef(new Set());
+      const clusterSlug='health', canViewPublicChats=false, viewPublicChats=false, viewerUserId=1;
       const chatContentLoading=false,delegatedAgentLaunching=false,launchingExternalAgent=null;
       ${declaration('awaitedLaunchesRef')}
       ${declaration('launchHopsRef')}

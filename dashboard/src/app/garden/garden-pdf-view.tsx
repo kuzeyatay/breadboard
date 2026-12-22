@@ -28,11 +28,12 @@ export function usePublishGardenPdfView(
   pageCount: number,
   containerRef: RefObject<HTMLElement | null>,
   pdfDocumentRef: RefObject<PDFDocumentProxy | null>,
+  documentSlug?: string,
 ) {
   const publish = useContext(PublishView);
   useLayoutEffect(() => {
     if (!publish || !ready || !pageCount) return;
-    publish({ title, pageNumber, pageCount, containerRef, pdfDocumentRef });
+    publish({ title, pageNumber, pageCount, containerRef, pdfDocumentRef, documentSlug });
     return () => publish(null);
-  }, [publish, ready, title, pageNumber, pageCount, containerRef, pdfDocumentRef]);
+  }, [publish, ready, title, pageNumber, pageCount, containerRef, pdfDocumentRef, documentSlug]);
 }

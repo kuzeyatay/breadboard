@@ -24,7 +24,7 @@ export default async function CrumbsPage({ searchParams }: { searchParams: Promi
     <div className="h-screen flex flex-col overflow-hidden">
       <header className="breadboard-flower-navbar relative flex shrink-0 items-center border-b border-gray-800 px-3 py-3.5 sm:px-6">
         <NavbarFlowerWind showFlowers={getNavbarFlowers(userId)} />
-        <NavbarPath backFallback={<BackLink iconOnly fixed fallbackHref="/new-tab" fallbackLabel="Back to Terminal" />} />
+        <NavbarPath backFallback={<BackLink iconOnly fixed fallbackHref="/terminal" fallbackLabel="Back to Terminal" />} />
       </header>
       <CrumbsClient initialTab={tab === "organizations" || typeof org === "string" ? "organizations" : undefined} initialOrg={typeof org === "string" ? org : undefined} />
     </div>

@@ -6,6 +6,8 @@
 // built for Bun that expects to be bundled with the CLI, and three fetches are
 // not worth that dependency.
 
+import { readRuntimeResponseBytes, RuntimeResponseFormatError } from "../runtime-response-json.ts";
+
 const REQUEST_TIMEOUT_MS = 60_000;
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const MAX_ERROR_BYTES = 16 * 1024;
@@ -51,26 +53,14 @@ export interface TokenCounts {
 }
 
 async function boundedText(response: Response, maximumBytes: number): Promise<string> {
-  const declared = response.headers.get("content-length");
-  if (declared !== null && (!/^\d+$/u.test(declared) || Number(declared) > maximumBytes)) {
-    await response.body?.cancel().catch(() => undefined);
-    throw new Error("OpenScience returned more data than this run accepts.");
-  }
-  const reader = response.body?.getReader();
-  if (!reader) return "";
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maximumBytes) {
-      await reader.cancel().catch(() => undefined);
-      throw new Error("OpenScience returned more data than this run accepts.");
+  try {
+    return new TextDecoder().decode(await readRuntimeResponseBytes(response, maximumBytes, "OpenScience"));
+  } catch (error) {
+    if (error instanceof RuntimeResponseFormatError) {
+      throw new Error("OpenScience returned more data than this run accepts.", { cause: error });
     }
-    chunks.push(value);
+    throw error;
   }
-  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), total).toString("utf8");
 }
 
 async function call<T>(

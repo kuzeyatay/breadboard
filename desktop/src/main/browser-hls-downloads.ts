@@ -6,9 +6,9 @@ import type { BrowserHlsStream } from "../shared/ipc-contract";
 import type { BrowserDownloads } from "./browser-downloads";
 import type { DownloadSettings } from "./download-settings";
 import { browserSourceDestination } from "./browser-source-download";
-import { hlsUrl, isHlsResponse, resolveHlsMedia, writeHlsMedia, type HlsFetch, type HlsRange } from "./browser-hls-playlist";
+import { browserMp4Size, hlsUrl, isHlsResponse, resolveHlsMedia, writeBrowserMp4, writeHlsMedia, type HlsFetch, type HlsRange } from "./browser-hls-playlist";
 
-interface Stream extends BrowserHlsStream { url: string; headers: Record<string, string>; pageUrl: string }
+interface Stream extends BrowserHlsStream { url: string; headers: Record<string, string>; pageUrl: string; mp4Bytes?: number }
 interface Page { contents: WebContents; streams: Map<string, Stream>; generation: number }
 class HlsRequestError extends Error {
   constructor(message: string, readonly retryable = true) { super(message); }
@@ -80,7 +80,9 @@ function requestHls(session: Session, url: string, headers: Record<string, strin
       if (response.statusCode < 200 || response.statusCode >= 300) {
         fail(new HlsRequestError(`The stream server returned HTTP ${response.statusCode}. Check that the video still plays.`, response.statusCode >= 500 || response.statusCode === 429)); return;
       }
-      if (range && (response.statusCode !== 206 || !new RegExp(`^bytes ${range.offset}-${range.offset + range.length - 1}/`).test(header('content-range') ?? ''))) {
+      const contentRange = header("content-range") ?? "";
+      if (range && (response.statusCode !== 206 || !new RegExp(`^bytes ${range.offset}-${range.offset + range.length - 1}/`).test(contentRange) ||
+          (range.size !== undefined && !contentRange.endsWith(`/${range.size}`)))) {
         fail(new Error("The stream server did not return the requested media byte range.")); return;
       }
       if (Number(header('content-length')) > limit) { fail(new Error("A media segment exceeds the download size limit.")); return; }
@@ -144,14 +146,19 @@ export class BrowserHlsDownloads {
       const owner = request?.owner ?? (details.fromCache ? details.webContentsId : undefined);
       const page = owner === undefined ? undefined : this.pages.get(owner);
       if (!page || details.frame === null || (request && page.generation !== request.generation) || details.statusCode < 200 || details.statusCode >= 300) return;
-      const mime = Object.entries(details.responseHeaders ?? {}).find(([name]) => name.toLowerCase() === 'content-type')?.[1]?.[0] ?? '';
-      if (!isHlsResponse(details.url, mime)) return;
+      const header = (name: string) => Object.entries(details.responseHeaders ?? {}).find(([key]) => key.toLowerCase() === name)?.[1]?.[0] ?? "";
+      const mime = header("content-type");
+      let mp4Bytes: number | undefined;
+      try { mp4Bytes = browserMp4Size(details.url, mime, header("content-range"), header("content-length"), details.statusCode); }
+      catch { /* Skip invalid media URLs. */ }
+      if (!isHlsResponse(details.url, mime) && !mp4Bytes) return;
       let url: string;
       try { url = hlsUrl(details.url); } catch { return; }
       const existing = page.streams.get(url);
       const headers = request?.headers ?? existing?.headers ?? { referer: details.referrer, 'user-agent': page.contents.getUserAgent() };
       if (existing) {
         existing.headers = headers;
+        if (mp4Bytes) existing.mp4Bytes = mp4Bytes;
         existing.pageUrl = page.contents.getURL();
         if (existing.state === 'error') { existing.state = 'detected'; delete existing.error; this.changed(); }
         return;
@@ -161,7 +168,7 @@ export class BrowserHlsDownloads {
       let label = parsed.pathname.split('/').pop() || 'HLS stream';
       try { label = decodeURIComponent(label); } catch { /* Keep the encoded display name. */ }
       page.streams.set(url, { id: randomUUID(), url, headers, pageUrl: page.contents.getURL(),
-        label: label.slice(0, 120), host: parsed.hostname, state: 'detected' });
+        label: label.slice(0, 120), host: parsed.hostname, state: 'detected', mp4Bytes });
       this.changed();
     });
     session.webRequest.onErrorOccurred(details => { pending.delete(details.id); });
@@ -173,39 +180,48 @@ export class BrowserHlsDownloads {
     return { available: Boolean(this.downloads && this.settings), streams: streams ? [...streams].map(({ id, label, host, state, error }) => ({ id, label, host, state, error })) : [] };
   }
 
-  async start(contents: WebContents, id: string, choose: (defaultPath: string) => Promise<string | null>): Promise<boolean> {
+  async start(contents: WebContents, id: string, choose: (defaultPath: string) => Promise<string | null>,
+    approved?: { directory: string; signal: AbortSignal; started: (id: string) => void }): Promise<boolean> {
     const page = this.pages.get(contents.id);
     const stream = page && [...page.streams.values()].find(item => item.id === id);
     if (!stream || !this.downloads || !this.settings || ['preparing', 'downloading'].includes(stream.state)) return false;
+    approved?.signal.throwIfAborted();
     if (this.active.size >= MAX_TRANSFERS) {
+      if (approved) throw new Error('Two streams are already downloading. Wait for one to finish.');
       stream.state = 'error'; stream.error = 'Two streams are already downloading. Wait for one to finish.'; this.changed(); return true;
     }
     const controller = new AbortController();
+    const revoke = () => controller.abort();
+    approved?.signal.addEventListener('abort', revoke, { once: true });
     this.active.add(controller);
     const generation = page!.generation;
     const title = contents.getTitle() || stream.label;
     const fetch = fetchHlsResource(contents.session, stream.url, stream.headers, controller.signal);
     const download = this.downloads.startNative(hlsFilename(title, 'ts').slice(0, -3), stream.pageUrl, () => controller.abort());
+    approved?.started(download.id);
     stream.state = 'preparing'; delete stream.error; this.changed();
     let temporary: string | undefined;
     const cleanup = async () => {
       if (temporary) await fs.unlink(temporary).catch(() => {});
+      approved?.signal.removeEventListener('abort', revoke);
       this.active.delete(controller);
       this.changed();
     };
     try {
-      const media = await resolveHlsMedia(stream.url, fetch);
+      const mp4Bytes = stream.mp4Bytes;
+      const media = mp4Bytes ? undefined : await resolveHlsMedia(stream.url, fetch);
       controller.signal.throwIfAborted();
       // A stale popup must not open a picker for the next page.
       if (contents.isDestroyed() || page!.generation !== generation) { controller.abort(); controller.signal.throwIfAborted(); }
-      const filename = hlsFilename(title, media.extension), settings = this.settings.read();
+      const filename = hlsFilename(title, media?.extension ?? "mp4"), settings = this.settings.read();
       download.rename(filename);
-      const selected = settings.askWhereToSave ? await choose(path.join(settings.directory, filename)) : undefined;
+      const selected = !approved && settings.askWhereToSave ? await choose(path.join(settings.directory, filename)) : undefined;
       if (selected === null) { controller.abort(); throw new Error('Download cancelled.'); }
       controller.signal.throwIfAborted();
       if (selected !== undefined && !path.isAbsolute(selected)) throw new Error('Invalid download destination.');
-      const directory = selected ? path.dirname(selected) : settings.directory;
-      await fs.mkdir(directory, { recursive: true });
+      const directory = approved?.directory ?? (selected ? path.dirname(selected) : settings.directory);
+      if (approved) await verifyApprovedDirectory(directory);
+      else await fs.mkdir(directory, { recursive: true });
       temporary = path.join(directory, `.breadboard-hls-${randomUUID()}.part`);
       const file = await fs.open(temporary, 'wx', 0o600);
       stream.state = 'downloading'; this.changed();
@@ -213,10 +229,13 @@ export class BrowserHlsDownloads {
       void (async () => {
         try {
           try {
-            await writeHlsMedia(media, fetch, bytes => file.writeFile(bytes), download.progress, controller.signal);
+            const write = (bytes: Buffer) => file.writeFile(bytes);
+            if (mp4Bytes) await writeBrowserMp4(stream.url, mp4Bytes, fetch, write, download.progress, controller.signal);
+            else await writeHlsMedia(media!, fetch, write, download.progress, controller.signal);
             await file.sync();
           } finally { await file.close(); }
           controller.signal.throwIfAborted();
+          if (approved) await verifyApprovedDirectory(directory);
           const destination = await publishHlsFile(temporary!, directory, filename, selected);
           temporary = undefined;
           download.finish('completed', destination);
@@ -236,6 +255,12 @@ export class BrowserHlsDownloads {
         : error instanceof Error ? error.message.slice(0, 2_048) : 'Could not save this stream.';
       download.finish(cancelled ? 'cancelled' : 'interrupted', '', stream!.error);
     }
+  }
+}
+
+async function verifyApprovedDirectory(directory: string): Promise<void> {
+  if (path.relative(await fs.realpath(directory), directory) || !(await fs.stat(directory)).isDirectory()) {
+    throw new Error('The approved download folder changed. Pair again to use it.');
   }
 }
 

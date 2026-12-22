@@ -24,7 +24,7 @@ export async function localSites() {
     requests++;
     response.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
     response.end(`<!doctype html><title>Local page ${index}</title><article>
-      <button onclick="this.textContent='Selected'">Select</button>
+      <button onclick="this.textContent=this.textContent==='Select'?'Selected':'Select'">Select</button>
       ${"<p>Sample text for the reading workload.</p>".repeat(128)}</article>`);
   });
   await new Promise<void>((resolve, reject) => {
@@ -53,7 +53,12 @@ export async function clickLocalSite(app: ElectronApplication, tab: Visit, origi
     }
     const hit = await page.executeJavaScript(`(() => {
       const button = document.querySelector("article button");
-      if (document.hidden || !button || button.disabled || button.textContent !== "Select") return null;
+      if (document.hidden || !button || button.disabled) return null;
+      // Back can restore a previously clicked document from the browser cache.
+      // Verify a fresh transition in either direction, never just the end state.
+      const before = button.textContent;
+      if (before !== "Select" && before !== "Selected") return null;
+      const expected = before === "Select" ? "Selected" : "Select";
       const box = button.getBoundingClientRect();
       const x = Math.round(box.left + box.width / 2), y = Math.round(box.top + box.height / 2);
       if (document.elementFromPoint(x, y) !== button) return null;
@@ -61,7 +66,7 @@ export async function clickLocalSite(app: ElectronApplication, tab: Visit, origi
         const timer = setTimeout(() => resolve(false), 1500);
         button.addEventListener("click", event => {
           clearTimeout(timer);
-          resolve(event.isTrusted && document.activeElement === button && button.textContent === "Selected");
+          resolve(event.isTrusted && document.activeElement === button && button.textContent === expected);
         }, { once: true });
       });
       return { x, y, origin: performance.timeOrigin };
@@ -146,19 +151,37 @@ export async function present(page: Page, command: TabsCommand, count: number) {
     try {
       return await new Promise<{ id: number; ms: number }>((resolve, reject) => {
         deadline = window.setTimeout(() => reject(Error("Tab presentation timed out")), 45_000);
+        let sent = false;
+        let accepted = false;
+        let presented: { id: number; ms: number } | undefined;
         const check = (state: TabsState) => {
+          // onTabsState can synchronously replay the pre-command state. An
+          // unchanged count alone cannot identify a split or an ungroup.
+          if (!sent) return;
           const id = state.activeId;
           if (!id || state.tabs.length !== count || (command.type === "activate" && id !== command.id)) return;
           if (state.presentationStatus === "failed") return reject(Error("Tab presentation failed"));
+          if (command.type === "split-tabs") {
+            const group = state.tabs.find(tab => tab.id === command.id)?.groupId;
+            if (!group || !state.groups?.some(item => item.id === group && item.split) ||
+                !state.tabs.some(tab => tab.id === command.targetId && tab.groupId === group)) return;
+          }
+          if (command.type === "group-action" && command.action === "ungroup" &&
+              (state.groups?.some(item => item.id === command.groupId) ||
+               state.tabs.some(tab => tab.groupId === command.groupId))) return;
           if (id === state.presentedId && !state.navigationPending && state.presentationStatus !== "pending") {
-            resolve({ id, ms: Math.round((performance.now() - began) * 10) / 10 });
+            presented ??= { id, ms: Math.round((performance.now() - began) * 10) / 10 };
+            if (accepted) resolve(presented);
           }
         };
         unsubscribe = api.onTabsState(check);
+        sent = true;
         api.tabs(command).then(ok => {
           if (!ok) throw Error("Tab command rejected");
-          return api.getTabsState();
-        }).then(check, reject);
+          accepted = true;
+          if (presented) resolve(presented);
+          else return api.getTabsState().then(check);
+        }).catch(reject);
       });
     } finally {
       window.clearTimeout(deadline);
@@ -177,7 +200,7 @@ export async function usable(app: ElectronApplication, target: Destination) {
         if (!actual || actual.origin !== expected.origin || actual.pathname !== expected.pathname) continue;
         if (role === "terminal" && actual.searchParams.get("fixture") !== expected.searchParams.get("fixture")) continue;
         const selector = {
-          garden: 'textarea[placeholder="Ask anything."]', pdf: '.page[data-page-number="1"] canvas',
+          garden: 'textarea[aria-label="Ask anything."],textarea[placeholder="Ask anything."]', pdf: '.page[data-page-number="1"] canvas',
           site: "article button", terminal: "canvas", settings: "button", plan: "button",
         }[role];
         const origin = await contents.executeJavaScript(`(() => {
@@ -221,7 +244,7 @@ export async function inspectFailedReturn(app: ElectronApplication, controller: 
         crashed: guest.isCrashed(), focused: guest.isFocused() };
       const dom = status.crashed ? null : await Promise.race([
         guest.executeJavaScript(`(() => {
-          const el = document.querySelector('textarea[placeholder="Ask anything."]');
+          const el = document.querySelector('textarea[aria-label="Ask anything."],textarea[placeholder="Ask anything."]');
           const props = el && el[Object.keys(el).find(k => k.startsWith("__reactProps$"))];
           return { hidden: document.hidden, complete: document.readyState === 'complete',
             error: !!document.querySelector("nextjs-portal[data-error]"), composer: !!el,
@@ -290,7 +313,7 @@ export function shellForGuests(app: ElectronApplication, ids: number[]) {
 }
 
 // Run after the final memory sample. Readback itself allocates GPU resources.
-// Only touch two disposable, local empty Gardens. A guest's capture alone can
+// Only touch two disposable, local QA Gardens. A guest's capture alone can
 // succeed while the shell still displays the old guest.
 export async function probeGardenPixels(app: ElectronApplication, page: Page, tabs: Visit[], count: number,
   selectWorkspace?: (tab: Visit) => Promise<unknown>) {
@@ -305,10 +328,19 @@ export async function probeGardenPixels(app: ElectronApplication, page: Page, ta
   const colors = [[248, 28, 132], [12, 222, 84]];
   for (const [i, tab] of tabs.entries()) {
     if (selectWorkspace) await selectWorkspace(tab);
-    await app.evaluate(async ({ webContents }, { id, color, url, bound }) => {
+    await app.evaluate(async ({ webContents }, { id, color, url, bound, epoch }) => {
       const guest = webContents.fromId(id);
-      if (!guest || guest.getURL() !== url) throw Error("Unexpected Garden in pixel probe");
+      const current = guest && URL.parse(guest.getURL());
+      const expected = new URL(url);
+      // Selecting the seeded chat updates history in place. Permit only
+      // that numeric parameter, on the very same local Garden document.
+      if (current && !bound && !expected.searchParams.has("chat") &&
+          current.searchParams.getAll("chat").length === 1 && /^\d+$/.test(current.searchParams.get("chat")!)) {
+        current.searchParams.delete("chat");
+      }
+      if (!guest || !current || current.href !== expected.href) throw Error("Unexpected Garden in pixel probe");
       await guest.executeJavaScript(`(() => {
+        if (!${bound} && performance.timeOrigin !== ${epoch}) throw Error("Garden reloaded during pixel probe");
         const container = ${bound} ? document.querySelector('[data-qa-workspace="current"]') : document.body;
         if (!container || container.inert || container.querySelector("[data-qa-color]")) throw Error("Unexpected pixel target");
         const marker = document.createElement('div');
@@ -317,7 +349,7 @@ export async function probeGardenPixels(app: ElectronApplication, page: Page, ta
         marker.style.cssText = "position:fixed;left:36%;top:36%;width:28%;height:28%;z-index:2147483647;pointer-events:none;background:rgb(${color.join(",")})!important";
         container.append(marker);
       })()`);
-    }, { id: ids[i]!, color: colors[i]!, url: tab.url, bound: !!selectWorkspace });
+    }, { id: ids[i]!, color: colors[i]!, url: tab.url, bound: !!selectWorkspace, epoch: tab.document.origin });
   }
   const hostId = await shellForGuests(app, ids);
   const rows = [];
@@ -340,15 +372,28 @@ export async function probeGardenPixels(app: ElectronApplication, page: Page, ta
       })()`);
       if (!rect) throw Error("Missing Garden bounds");
       let outgoing = 0, other = 0;
+      let lastPixel: Buffer | undefined;
       for (const end = Date.now() + 2000; Date.now() < end;) {
         const buffer = (await host.capturePage(rect)).toBitmap();
+        lastPixel = buffer;
         const match = (color: number[]) => buffer.length >= 4 &&
           color.every((c, channel) => Math.abs(buffer[2 - channel]! - c) <= 16);
         if (match(colors[index]!)) return { outgoing, other };
         if (match(colors[1 - index]!)) outgoing++;
         else other++;
       }
-      throw Error("No matching composited marker in 2 seconds");
+      // Diagnose only after the deadline. A stale outgoing frame, a hidden
+      // guest and an unexpected color are different presentation failures.
+      const state = await webContents.fromId(id)?.executeJavaScript(`(() => {
+        const marker = document.querySelector("[data-qa-color]");
+        const style = marker && getComputedStyle(marker);
+        const box = marker?.getBoundingClientRect();
+        return { hidden: document.hidden, color: style?.backgroundColor, opacity: style?.opacity,
+          visibility: style?.visibility, size: box && [box.width, box.height] };
+      })()`).catch(() => undefined);
+      throw Error("No matching composited marker in 2 seconds " + JSON.stringify({
+        index, outgoing, other, lastBGRA: lastPixel && [...lastPixel.subarray(0, 4)], state,
+      }));
     }, { hostId, colors, index, id: ids[index] });
     const pixelMs = Math.round((performance.now() - start) * 10) / 10;
     assert(await focusComposer(app, tab), "First click after composited frame failed");
@@ -378,7 +423,7 @@ export async function processRoles(app: ElectronApplication, origin: string, sit
       const spare = host?.protocol === "file:" && host.pathname.endsWith("/window-shell/index.html");
       const role = spare ? (inBrowser ? "browser-blank" : "app-blank") : url?.origin === sites ? "site" : url?.origin !== origin ? "shell-or-spare"
         : route === "attachments" ? "pdf" : route === "gardens" ? "garden"
-        : route === "new-tab" ? (url.searchParams.has("fixture") ? "terminal" : "prepared-home")
+        : route === "new-tab" || route === "terminal" ? (url.searchParams.has("fixture") ? "terminal" : "prepared-home")
         : route && ["plan", "settings", "browser", "voice", "dictation", "notification-overlay"].includes(route)
           ? route : "helper";
       roles.push({ pid: contents.getOSProcessId(), role });
@@ -423,7 +468,7 @@ export async function focusComposer(app: ElectronApplication, tab: Visit,
           frame.contentWindow.performance.timeOrigin !== child.epoch)) return null;
       const target = frame ? frame.contentDocument : document;
       const active = target.querySelector('[data-qa-workspace="current"]') || target;
-      const box = active.querySelector('textarea[placeholder="Ask anything."]');
+      const box = active.querySelector('textarea[aria-label="Ask anything."],textarea[placeholder="Ask anything."]');
       if (document.hidden || target.hidden || !box || box.disabled || box.readOnly) return null;
       const rect = box.getBoundingClientRect();
       const x = Math.round(rect.left + rect.width / 2), y = Math.round(rect.top + rect.height / 2);
@@ -457,11 +502,11 @@ export async function focusComposer(app: ElectronApplication, tab: Visit,
 }
 
 // Exercise the real composer with a trusted character, without sending a
-// message. Verify the empty fixture before typing and before deleting the
-// character. This targets a WebContents and never sends Windows input.
-async function checkComposerKey(app: ElectronApplication, tab: Visit, erase: boolean) {
+// message. The idle-return drill leaves one "x" as an unsent draft. Verify
+// the exact value before and after each press, including the paired erase.
+export async function checkComposerKey(app: ElectronApplication, tab: Visit, erase: boolean, draft: "" | "x" = "") {
   assert.equal(tab.role, "garden");
-  return app.evaluate(async ({ webContents }, { url, document: identity, erase }) => {
+  return app.evaluate(async ({ webContents }, { url, document: identity, erase, draft }) => {
     const target = webContents.fromId(identity.contents);
     const expected = new URL(url);
     const actual = target && URL.parse(target.getURL());
@@ -469,9 +514,9 @@ async function checkComposerKey(app: ElectronApplication, tab: Visit, erase: boo
       throw Error("Unexpected Garden before key input");
     }
     const armed = await target.executeJavaScript(`(() => {
-      const box = document.querySelector('textarea[placeholder="Ask anything."]');
+      const box = document.querySelector('textarea[aria-label="Ask anything."],textarea[placeholder="Ask anything."]');
       if (document.hidden || document.activeElement !== box || box.disabled || box.readOnly ||
-          box.value !== ${erase ? '"x"' : '""'}) return 0;
+          box.value !== ${JSON.stringify(erase ? draft + "x" : draft)}) return 0;
       window.__qaInput = false;
       box.addEventListener("input", event => {
         window.__qaInput = event.isTrusted && event.target === box;
@@ -486,15 +531,15 @@ async function checkComposerKey(app: ElectronApplication, tab: Visit, erase: boo
     return target.executeJavaScript(`new Promise(resolve => {
       const stop = performance.now() + 1500;
       function check() {
-        const box = document.querySelector('textarea[placeholder="Ask anything."]');
+        const box = document.querySelector('textarea[aria-label="Ask anything."],textarea[placeholder="Ask anything."]');
         if (document.hidden || !box || document.activeElement !== box) return resolve(false);
-        if (window.__qaInput && box.value === ${erase ? '""' : '"x"'}) return resolve(true);
+        if (window.__qaInput && box.value === ${JSON.stringify(erase ? draft : draft + "x")}) return resolve(true);
         if (performance.now() > stop) return resolve(false);
         setTimeout(check, 4);
       }
       check();
     })`);
-  }, { url: tab.url, document: tab.document, erase });
+  }, { url: tab.url, document: tab.document, erase, draft });
 }
 
 export async function rapidReturn(app: ElectronApplication, page: Page, a: Visit, b: Visit, count: number) {
@@ -571,7 +616,7 @@ export async function releaseFixtureFocus(app: ElectronApplication, controller: 
   const url = new URL(tab.url);
   assert(["localhost", "127.0.0.1", "[::1]"].includes(url.hostname), "Local fixtures only");
   if (tab.role === "terminal") {
-    assert(url.pathname === "/new-tab" && ["1", "2"].includes(url.searchParams.get("fixture") ?? ""));
+    assert(url.pathname === "/terminal" && ["1", "2"].includes(url.searchParams.get("fixture") ?? ""));
   }
   const inspect = async () => {
     if (tab.role === "garden") return inspectIdleGarden(app, controller, tab);

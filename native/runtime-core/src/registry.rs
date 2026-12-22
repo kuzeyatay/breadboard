@@ -3,7 +3,7 @@ use crate::process_owner::{ProcessOwnerSystemCommitGuard, DEVELOPMENT_SYSTEM_COM
 use crate::service_store::DurableServiceAdmissionProfile;
 use crate::store::{
     canonicalize_request_payload, compute_submission_digest, AuthenticatedJobContext, JobRecord,
-    JobStore, NewJob, StoreError, WorkerServiceDependencyAdmission,
+    JobStore, NewJob, StoreError, WorkerDispatchCandidate, WorkerServiceDependencyAdmission,
 };
 use crate::{
     DurableServiceRegistration, DurableServiceStoreError, ProcessOwnerError, ProcessOwnerLimits,
@@ -99,6 +99,7 @@ pub struct Registry {
     mode: RuntimeMode,
     workers: HashMap<String, WorkerDefinition>,
     workers_by_job_type: HashMap<String, String>,
+    queue_bindings: String,
     services: HashMap<String, ServiceDefinition>,
     service_dependency_order: Vec<String>,
 }
@@ -143,6 +144,7 @@ impl Registry {
         }
 
         let mut workers_by_job_type = HashMap::new();
+        let mut queue_bindings = Vec::new();
         for worker in &workers.workers {
             for job_type in &worker.job_types {
                 if let Some(first) =
@@ -154,6 +156,11 @@ impl Registry {
                         second: worker.kind.clone(),
                     });
                 }
+                queue_bindings.push(serde_json::json!([
+                    job_type,
+                    worker.kind,
+                    worker.resource_class.as_str()
+                ]));
             }
         }
         Ok(Self {
@@ -164,6 +171,7 @@ impl Registry {
                 .map(|worker| (worker.kind.clone(), worker))
                 .collect(),
             workers_by_job_type,
+            queue_bindings: serde_json::Value::Array(queue_bindings).to_string(),
             services: services
                 .services
                 .into_iter()
@@ -185,6 +193,29 @@ impl Registry {
             .get(job_type)
             .ok_or_else(|| RegistryError::UnknownJobType(job_type.to_string()))?;
         self.worker(kind)
+    }
+
+    /// The immutable, validated bindings for this generation. This advisory
+    /// filter never replaces the admission transaction's own identity checks.
+    pub(crate) fn queue_bindings(&self) -> &str {
+        &self.queue_bindings
+    }
+
+    /// A pending reservation can survive an upgrade. Never run its request
+    /// under a replacement worker, a different resource class or a new cost.
+    pub fn worker_for_dispatch(
+        &self,
+        candidate: &WorkerDispatchCandidate,
+    ) -> Result<Option<&WorkerDefinition>, RegistryError> {
+        let worker = match self.worker_for_job_type(candidate.job_type()) {
+            Ok(worker) => worker,
+            Err(RegistryError::UnknownJobType(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        Ok((worker.kind == candidate.worker_kind()
+            && worker.resource_class.as_str() == candidate.resource_class()
+            && candidate.matches_estimate(worker.estimated_cold_start_commit_mb))
+        .then_some(worker))
     }
 
     /// Evaluates only closed, manifest-declared predicates against the exact
@@ -1377,6 +1408,77 @@ mod tests {
             fs::read(directory.path().join(&job.input_manifest_path)).unwrap(),
             br#"{"x":1}"#
         );
+    }
+
+    #[test]
+    fn retired_queue_bindings_cannot_starve_current_jobs_or_be_reassigned_on_upgrade() {
+        let directory = tempdir().unwrap();
+        let store = JobStore::open(directory.path().join("runtime.sqlite3")).unwrap();
+        let paths = runtime_paths(&directory);
+        let context =
+            AuthenticatedJobContext::for_verified_user(1, Some("garden-1"), None).unwrap();
+        let current = registry();
+        let version = |kind: &str, job_type: &str, class: ResourceClass, cost: u64| {
+            let mut worker = current.worker("learn-node").unwrap().clone();
+            worker.kind = kind.into();
+            worker.job_types = vec![job_type.into()];
+            worker.resource_class = class;
+            worker.estimated_cold_start_commit_mb = cost;
+            Registry::new(
+                WorkerManifest {
+                    version: WORKER_MANIFEST_VERSION,
+                    workers: vec![worker],
+                },
+                ServiceManifest {
+                    version: SERVICE_MANIFEST_VERSION,
+                    services: vec![],
+                },
+                RuntimeMode::Lean,
+            )
+            .unwrap()
+        };
+        let retired = version("learn-node", "old-learn", ResourceClass::LargeGeneration, 128);
+        let renamed = version("learn-old", "learn", ResourceClass::LargeGeneration, 128);
+        let remapped = version("learn-node", "learn", ResourceClass::Core, 128);
+        let resized = version("learn-node", "learn", ResourceClass::LargeGeneration, 200);
+        let submit = |source: &Registry, job_type: &str, key: &str| {
+            let mut input = request(serde_json::json!({"x": 1}));
+            input.job_type = job_type.into();
+            input.idempotency_key = key.into();
+            source.submit_job(&store, &paths, &context, &input).unwrap()
+        };
+        let old = submit(&retired, "old-learn", "old");
+        let other_kind = submit(&renamed, "learn", "other-kind");
+        let other_class = submit(&remapped, "learn", "other-class");
+        let next = submit(&current, "learn", "current");
+        let queue = |registry: &Registry| {
+            store.queued_admission_candidates_for_registry(1, registry).unwrap()
+        };
+        assert_eq!(queue(&current)[0].job_id(), next.job_id);
+        assert_eq!(queue(&retired)[0].job_id(), old.job_id);
+        assert_eq!(queue(&renamed)[0].job_id(), other_kind.job_id);
+        assert_eq!(queue(&remapped)[0].job_id(), other_class.job_id);
+        assert_eq!(store.get(&context, &old.job_id).unwrap(), old);
+        assert_eq!(
+            store.request_cancellation(&context, &old.job_id).unwrap().state,
+            breadboard_runtime_protocol::JobState::Cancelled
+        );
+        assert!(queue(&retired).is_empty());
+
+        let admission = current.admission_for_job_type("learn").unwrap();
+        let result = store.try_admit_job(&next.job_id, &admission, crate::AdmissionPolicy::default(), || {
+            Ok(crate::SystemCommit { total_mb: 0, limit_mb: 64 * 1024 })
+        }).unwrap();
+        assert!(matches!(result, crate::JobAdmissionResult::Admitted(_)));
+        let admitted = store.dispatch_candidates(1).unwrap().pop().unwrap();
+        assert!(current.worker_for_dispatch(&admitted).unwrap().is_some());
+        for incompatible in [&retired, &renamed, &remapped, &resized] {
+            assert!(incompatible.worker_for_dispatch(&admitted).unwrap().is_none());
+        }
+        let job = store.worker_start_failed_before_assignment(&next.job_id, false).unwrap();
+        assert_eq!(job.state, breadboard_runtime_protocol::JobState::Interrupted);
+        assert_eq!(job.attempt, 0);
+        assert!(store.dispatch_candidates(1).unwrap().is_empty());
     }
 
     #[test]

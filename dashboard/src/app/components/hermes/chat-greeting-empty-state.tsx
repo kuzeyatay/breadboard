@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AnimatePresence } from "motion/react";
 import { SuggestionFade } from "./suggestion-presence";
 
@@ -92,7 +92,12 @@ export function ChatSuggestionCards(props: CardsProps) {
     const changed=()=>setPrivacyRevision(value=>value+1);
     const events=[AUTH_CHANGED_EVENT,RECALL_SETTINGS_CHANGED_EVENT,RECOMMENDATION_REFRESH_EVENT];
     for(const event of events) window.addEventListener(event,changed);
-    return ()=>{for(const event of events) window.removeEventListener(event,changed);};
+    const stored=(event: StorageEvent)=>{if(event.key===RECOMMENDATION_REFRESH_EVENT) changed();};
+    window.addEventListener("storage",stored);
+    return ()=>{
+      for(const event of events) window.removeEventListener(event,changed);
+      window.removeEventListener("storage",stored);
+    };
   },[]);
   return <SuggestionGrid key={JSON.stringify([props.suggestionScopeKey,personalize,privacyRevision])} {...props} suggestions={completeRecommendationPrompts(props.suggestions)}/>;
 }
@@ -144,6 +149,7 @@ function SuggestionCard({
   onSelect: Props['onSelectSuggestion'];
 }) {
   const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const reasonId = useId();
   const [held,setHeld]=useState<SuggestionCardContent|null>(null);
   const pointer=useRef(false),focused=useRef(false);
   const shown=held??{prompt, detail: incomingDetail};
@@ -202,6 +208,7 @@ function SuggestionCard({
         onSelect(text.actionable.prompt, detail?.conversationId);
       }}
       aria-label={text.actionable.prompt}
+      aria-describedby={detail?.reason ? reasonId : undefined}
       disabled={disabled}
       className={`${detail?.lesson ? 'pr-9 ' : ''}bb-terminal-suggestion neu-button border border-gray-800 bg-gray-900/40 px-3 py-2.5 text-left text-sm text-gray-300 transition hover:border-gray-600 hover:bg-gray-900 disabled:cursor-not-allowed disabled:opacity-60`}
     >
@@ -228,7 +235,12 @@ function SuggestionCard({
           </>
         ) : null}
       </svg>
-      <span className="grid" data-card-suggestion-phase={text.phase}>
+      {detail?.reason && (
+        <span id={reasonId} className="mb-1.5 block text-xs leading-4 text-[var(--ink-muted)] [overflow-wrap:anywhere]">
+          {detail.reason}
+        </span>
+      )}
+      <span className="grid [overflow-wrap:anywhere]" data-card-suggestion-phase={text.phase}>
         <span aria-hidden className="invisible col-start-1 row-start-1">{shown.prompt}</span>
         <span aria-hidden className="invisible col-start-1 row-start-1">{text.previous}</span>
         <span aria-hidden className="bb-card-suggestion-text col-start-1 row-start-1" data-reduced-motion={text.reduced}>{text.displayed || '\u00a0'}</span>

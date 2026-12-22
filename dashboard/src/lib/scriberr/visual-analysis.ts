@@ -309,9 +309,13 @@ async function discardTempMedia(deps: VisualAnalysisDeps, job: VideoTranscriptio
 /** Run the analysis for every garden job waiting on it, once each per process. */
 export function kickPendingVisualAnalyses(deps: VisualAnalysisDeps, clusterId: number): void {
   const waiting = deps.store
-    .listJobsForCluster(clusterId, { limit: 50, activeOnly: true })
+    .listJobSummariesForCluster(clusterId, { limit: 50, activeOnly: true })
     .filter((job) => job.status === "analyzing_visuals" && job.analysis === "watch" && !inFlight.has(job.id));
-  for (const job of waiting) {
+  for (const pending of waiting) {
+    // Load word timings only for a new frame analysis, never on a status
+    // poll for a running analysis or a different recording.
+    const job = deps.store.getJobForCluster(pending.id, clusterId);
+    if (!job || job.status !== "analyzing_visuals" || job.analysis !== "watch") continue;
     inFlight.add(job.id);
     void (async () => {
       try {

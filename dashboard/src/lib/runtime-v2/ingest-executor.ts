@@ -79,6 +79,7 @@ import { enrichGardenSourceVisuals } from "@/lib/garden-visual-enrichment";
 import type { IngestUploadFile } from "@/lib/ingest-upload";
 import { renderPresentationPdf } from "@/lib/office/presentation-pdf";
 import { readGardenArchive, type ArchiveReading } from "./ingest-archive.ts";
+import type { ExtractionStatus } from "../document-extraction.ts";
 
 interface PdfScreenshotPage {
   pageNumber: number;
@@ -1820,6 +1821,7 @@ async function parsePdfPagesWithVlm({
   vlm: VlmOcrDocument;
   snapshots: PdfScreenshotPage[];
   totalPages: number;
+  sourcePageCount: number;
 }> {
   const infoParser = new PDFParse({ data: buffer });
   let sourcePageCount: number;
@@ -1908,13 +1910,14 @@ async function parsePdfPagesWithVlm({
       0,
     ),
     figureCount: results.reduce((count, batch) => count + batch.result.figureCount, 0),
+    skippedFigures: results.reduce((count, batch) => count + (batch.result.skippedFigures ?? 0), 0),
   };
   if (totalPages < sourcePageCount) {
     vlm.warnings.unshift(
       `Only the first ${totalPages} of ${sourcePageCount} pages were parsed (VLM_OCR_MAX_PAGES).`,
     );
   }
-  return { vlm, snapshots, totalPages };
+  return { vlm, snapshots, totalPages, sourcePageCount };
 }
 
 async function getPdfTextPages(
@@ -2601,6 +2604,16 @@ export async function runIngest({
 
   // The VLM reads pixels, so it only applies to formats that rasterize.
   const useVlm = parseWithVlm && (isImageExt(ext) || ext === "pdf");
+  // Record the passes that actually ran. A successful pass can find zero
+  // figures, and a requested OCR pass can fall back to embedded text.
+  let ocrStatus: ExtractionStatus | undefined = ext === "pdf" || isImageExt(ext) ? "skipped" : undefined;
+  let figureStatus: ExtractionStatus = "skipped";
+  function recordVlmPass(vlm: VlmOcrDocument, pageCount: number, figuresOnly = false) {
+    const incomplete = !pageCount || vlm.pages.length < pageCount ||
+      vlm.failedPages > 0 || vlm.truncatedPages > 0;
+    if (!figuresOnly) ocrStatus = incomplete ? "incomplete" : "complete";
+    figureStatus = incomplete || vlm.skippedFigures > 0 ? "incomplete" : "complete";
+  }
   if (parseWithVlm && !useVlm && ext !== "zip") {
     screenshotWarning = joinWarnings(
       screenshotWarning,
@@ -2618,10 +2631,8 @@ export async function runIngest({
   // model OCR" opts a PDF or image out so the model transcribes the pixels.
   void parseWithAnydoc;
   let modelOcr = isHandwriting;
-  const anydocFormat =
-    (await anydocAvailability()).available
-      ? anydocFormatForExtension(ext)
-      : null;
+  const documentFormat = anydocFormatForExtension(ext);
+  const anydocFormat = (await anydocAvailability()).available ? documentFormat : null;
   const useAnydoc = Boolean(anydocFormat);
   let anydocApplied = false;
 
@@ -2692,7 +2703,7 @@ export async function runIngest({
         task: vlmTask,
       });
       completedVlmCheckpointPath = checkpoint.filePath;
-      const { vlm } = await parsePdfPagesWithVlm({
+      const { vlm, sourcePageCount } = await parsePdfPagesWithVlm({
         buffer,
         sourceFilePath,
         config,
@@ -2709,6 +2720,7 @@ export async function runIngest({
         checkpoint,
       });
       figureCount += vlm.figureCount;
+      recordVlmPass(vlm, sourcePageCount, true);
       screenshotWarning = joinWarnings(screenshotWarning, vlm.warnings.join(" "));
       return vlm.pages;
     } catch (error) {
@@ -2718,6 +2730,7 @@ export async function runIngest({
       ) {
         throw error;
       }
+      figureStatus = "incomplete";
       screenshotWarning = joinWarnings(
         screenshotWarning,
         `Figure extraction could not complete: ${errorMessage(error, "VLM figure extraction failed")}`,
@@ -2800,6 +2813,7 @@ export async function runIngest({
         }),
       });
       plainText = vlm.pages[0]?.text ?? "";
+      recordVlmPass(vlm, 1);
       figureCount = vlm.figureCount;
       vlmImageMarkdown = vlm.markdown;
       screenshotWarning = joinWarnings(
@@ -2817,6 +2831,7 @@ export async function runIngest({
           label: "Image",
           isHandwriting,
         });
+        ocrStatus = "complete";
       } catch (error) {
         throw new ChatmockVisionError(
           `ChatMock vision failed: ${errorMessage(error, "image transcription failed")}`,
@@ -2899,6 +2914,7 @@ export async function runIngest({
           checkpoint: vlmCheckpoint,
         });
         const { vlm, snapshots: snapshotPages, totalPages } = streamedVlm;
+        recordVlmPass(vlm, streamedVlm.sourcePageCount);
         if (vlm.pages.length === 0) {
           throw new Error(
             "The PDF produced no page images, so the VLM had nothing to read.",
@@ -3045,6 +3061,7 @@ export async function runIngest({
         screenshotWarning = extractedPdf.warning;
         markdownText = pageMarkdown(pages, { includeImages: false });
       } else if (modelOcr) {
+        ocrStatus = "incomplete";
         emit("Rendering PDF pages to images for OCR.");
         let screenshots: PdfScreenshotPage[] = [];
         try {
@@ -3085,6 +3102,7 @@ export async function runIngest({
             );
           } else {
             pages = transcription.pages;
+            if (!transcription.warning) ocrStatus = "complete";
             if (transcription.warning) {
               screenshotWarning = screenshotWarning
                 ? `${screenshotWarning} ${transcription.warning}`
@@ -3252,6 +3270,7 @@ export async function runIngest({
       // problem with this document — surface it instead of quietly saving a
       // stub note the user would have to notice on their own.
       if (isVlmSetupError(error)) throw error;
+      if (useVlm || (modelOcr && generateMap)) ocrStatus = figureStatus = "incomplete";
       const reason =
         error instanceof Error ? error.message : "PDF extraction failed.";
       skipKnowledgeExtraction = true;
@@ -3297,6 +3316,7 @@ export async function runIngest({
       buffer, extension: "zip", createdFilePaths, knowledgeWriteTransaction,
     }).relativePath;
     pages = archive.pages;
+    ocrStatus = archive.ocrStatus;
     legacyArchiveText = archive.legacyText;
     safetyReport = archive.safetyReport;
     screenshotWarning = archive.warning;
@@ -3388,6 +3408,15 @@ export async function runIngest({
 
   // ── Knowledge extraction (optional) ──────────────────────────────────────
 
+  const extractionMetadata: Record<string, ExtractionStatus> = {};
+  if (ocrStatus) {
+    extractionMetadata.ocr_status = ocrStatus;
+    extractionMetadata.figure_extraction_status = figureStatus;
+  } else if (documentFormat && documentFormat !== "csv") {
+    // Office packages expose embedded images directly, without page OCR.
+    extractionMetadata.figure_extraction_status = !anydocFormat ? "skipped"
+      : !anydocConversion || anydocConversion.warnings.length ? "incomplete" : "complete";
+  }
   const archiveMetadata = sourceArchivePath ? {
     source_archive: sourceArchivePath,
     archive_sha256: await archiveDigest(),
@@ -3403,7 +3432,7 @@ export async function runIngest({
     emit("Updating the existing ZIP source.");
     refreshArchiveSource(
       path.join(contentPath, normalizedClusterSlug, existingSource.relPath), markdownText, legacyArchiveText,
-      { ...archiveMetadata, ...(safetyReport ? safetyFrontmatter(safetyReport) : {}) },
+      { ...archiveMetadata, ...extractionMetadata, ...(safetyReport ? safetyFrontmatter(safetyReport) : {}) },
       knowledgeWriteTransaction,
     );
     refreshClusterIndex(contentPath, normalizedClusterSlug, { transaction: knowledgeWriteTransaction });
@@ -3476,6 +3505,7 @@ export async function runIngest({
     pages,
     extraction,
     sourceMetadata: {
+      ...extractionMetadata,
       ...(useVlm && anydocApplied
         ? {
             extraction_method: `hunyuan-ocr-gguf+anydoc-${ANYDOC_VERSION}`,

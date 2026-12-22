@@ -54,6 +54,32 @@ test("a failed renderer probe never authorizes discard", async () => {
   assert.equal(await boundedProbe(new Promise(resolve => setTimeout(() => resolve(true), 20)), 2), undefined);
 });
 
+test("native throttling errors cannot break frame checks or leave an old lease attached", () => {
+  let throwing = true;
+  let restores = 0;
+  const target = {
+    isDestroyed: () => false,
+    executeJavaScript: async () => true,
+    getBackgroundThrottling() {
+      if (throwing) throw new Error("widget going away");
+      return true;
+    },
+    setBackgroundThrottling(value: boolean) {
+      if (throwing) throw new Error("widget already replaced");
+      if (value) restores++;
+    },
+  };
+  assert.equal(setIdleThrottling(target, true), undefined);
+  assert.doesNotThrow(allowBackgroundFrames(target));
+  throwing = false;
+  const finish = allowBackgroundFrames(target);
+  throwing = true;
+  assert.doesNotThrow(finish);
+  throwing = false;
+  allowBackgroundFrames(target)();
+  assert.equal(restores, 1);
+});
+
 test("minimize and restore leave in-flight presentation leases and guest widgets alone", () => {
   let throttled = false;
   const target = { isDestroyed: () => false, getBackgroundThrottling: () => throttled,

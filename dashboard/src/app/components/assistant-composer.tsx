@@ -28,6 +28,7 @@ import AttachmentPreviewDialog, {
 import ComposerAddMenu, { type ComposerAddMenuHandle } from '@/app/components/composer-add-menu';
 import { type SettingsTab } from '@/app/components/settings-dialog';
 import { OPEN_SETTINGS_EVENT } from '@/lib/model-connection';
+import type { AttachmentPreparation } from './use-attachment-preparation';
 import BreadboardLoader from '@/app/components/breadboard-loader';
 import ComposerBorderBeam from '@/app/components/effects/composer-border-beam';
 import MetalSendButton from '@/app/components/effects/metal-send-button';
@@ -66,7 +67,7 @@ import { useComposerSwitchHydration } from '@/app/components/composer-switch-pre
 import type { CommandHubItem } from '@/lib/hermes/commands.ts';
 import type { HermesSurface } from '@/lib/hermes/config.ts';
 import type { LocalWorkflowSummary } from '@/lib/workflows/types';
-import { formatAssistantModelName } from '@/lib/ai-models';
+import { DECISIONS_MODEL, DECISIONS_LABEL, formatAssistantModelName } from '@/lib/ai-models';
 import type { AssistantReasoningEffort } from '@/lib/assistant-reasoning';
 import type { IntelligenceMode } from '@/lib/intelligence-modes';
 import { voiceRequestOptions, type VoiceRequestOptions } from '@/lib/speech/voice-request';
@@ -231,9 +232,7 @@ interface Props {
   intelligenceModes?: IntelligenceMode[];
   onAddDocuments?: () => void;
   onOpenGardenChat?: (chatId: string) => void;
-  isAddingDocuments?: boolean;
-  /** A failed upload cancels automatic sending and leaves the draft intact. */
-  attachmentUploadError?: string;
+  attachmentPreparation?: AttachmentPreparation;
   attachments?: ComposerAttachment[];
   /**
    * Cards for files the host keeps in the chat itself, such as a Garden source
@@ -246,7 +245,7 @@ interface Props {
   /** Swaps one attachment in place; enables editing in the image preview. */
   onReplaceAttachment?: (index: number, attachment: ComposerAttachment) => void;
   utilityActions?: ReactNode;
-  /** Shown while files are uploading or being read. */
+  /** Host notices and warnings after preparation. */
   statusMessage?: string;
   headerContent?: ReactNode;
   className?: string;
@@ -255,6 +254,7 @@ interface Props {
   viewportBoundedIntelligence?: boolean;
   capabilitySessionId?: string | number | null;
   capabilitySurface?: HermesSurface;
+  supportsDecisions?: boolean;
   /** Garden this composer belongs to; scheduled chats open inside it. */
   capabilityGardenSlug?: string | null;
   deferHiddenCatalog?: boolean;
@@ -271,6 +271,8 @@ interface Props {
     text: string,
     attachments: readonly ChatAttachment[],
   ) => void;
+  /** Plain Enter with no draft applies the next queued follow-up. */
+  onSteerNext?: () => void;
   /**
    * Submit the current draft directly while a chat turn is running. This is
    * reserved for interactions that replace that turn (currently "Ask here");
@@ -513,7 +515,7 @@ type ActiveAgencyAgent = {
 };
 
 export default function AssistantComposer({
-  value,
+  value: draftValue,
   onChange,
   onSubmit,
   onRunWorkflow,
@@ -539,8 +541,7 @@ export default function AssistantComposer({
   intelligenceModes,
   onAddDocuments,
   onOpenGardenChat,
-  isAddingDocuments = false,
-  attachmentUploadError = '',
+  attachmentPreparation,
   statusMessage = '',
   attachments = [],
   pinnedAttachments,
@@ -553,11 +554,13 @@ export default function AssistantComposer({
   viewportBoundedIntelligence = false,
   capabilitySessionId,
   capabilitySurface = 'dashboard_terminal',
+  supportsDecisions = true,
   capabilityGardenSlug = null,
   deferHiddenCatalog,
   runState = 'idle',
   externalRunActive = false,
   onQueueSteer,
+  onSteerNext,
   onSubmitDuringRun,
   onStop,
   stopPending = false,
@@ -663,23 +666,18 @@ export default function AssistantComposer({
   voicePermission = null,
   onVoicePermission,
 }: Props) {
-  const uploadQueueScope = `${voiceConversationScope}:${voiceConversationId ?? ''}`;
-  const [uploadQueued, setUploadQueued] = useState<{
-    scope: string;
-    text: string;
-    voice?: VoiceRequestOptions;
-  } | null>(null);
-  const uploadQueuedRef = useRef(uploadQueued);
-  const cancelUploadSend = () => {
-    uploadQueuedRef.current = null;
-    setUploadQueued(null);
-  };
-  function holdForUploads(voice?: VoiceRequestOptions) {
-    if (uploadQueuedRef.current) return true;
+  const pendingFiles = attachmentPreparation?.pendingFiles ?? [];
+  const isAddingDocuments = pendingFiles.length > 0;
+  const attachmentUploadError = attachmentPreparation?.error;
+  const uploadTurn = attachmentPreparation?.turn;
+  const waitingForFiles = Boolean(uploadTurn && isAddingDocuments);
+  const value = waitingForFiles ? '' : draftValue;
+
+  function presentUploadTurn(voice?: VoiceRequestOptions) {
     if (!isAddingDocuments) return false;
-    const queued = { scope: uploadQueueScope, text: value, voice };
-    uploadQueuedRef.current = queued;
-    setUploadQueued(queued);
+    if (!uploadTurn && !attachmentUploadError && !queueDisabled && !formAgent) {
+      attachmentPreparation?.present({ text: value, attachments, files: pendingFiles, startedAt: Date.now(), voice });
+    }
     return true;
   }
   // Which attached documents have been read into searchable pages yet. Polls
@@ -775,7 +773,7 @@ export default function AssistantComposer({
   }, [pendingWorkflowPrompt, value]);
 
   function submitMessage(voice?: VoiceRequestOptions) {
-    if (holdForUploads(voice)) return;
+    if (presentUploadTurn(voice)) return;
     if (
       pendingWorkflow &&
       pendingWorkflowPrompt !== null &&
@@ -1010,7 +1008,7 @@ export default function AssistantComposer({
   }, [resizeTextarea]);
 
   const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (uploadQueuedRef.current) { event.preventDefault(); return; }
+    if (waitingForFiles) { event.preventDefault(); return; }
     onPaste?.(event);
     if (event.defaultPrevented || !onPasteFiles) return;
 
@@ -1087,6 +1085,9 @@ export default function AssistantComposer({
   }, []);
   // Modes come from the active model; the fallback covers the moment before
   // ChatMock's model list has loaded.
+  const decisionsSelected = model === DECISIONS_MODEL;
+  const chatModels = useMemo(() => supportsDecisions
+    ? [...new Set([DECISIONS_MODEL, ...models])] : models, [models, supportsDecisions]);
   const effortOptions = intelligenceModes?.length
     ? intelligenceModes
     : FALLBACK_EFFORT_OPTIONS;
@@ -1129,7 +1130,7 @@ export default function AssistantComposer({
   // Runtime availability controls actions, not drafting. Keeping the textarea
   // editable means a transient runtime health check never eats or blocks the
   // user's next message.
-  const sessionActionsDisabled = disabled || stopping || Boolean(uploadQueued);
+  const sessionActionsDisabled = disabled || stopping || waitingForFiles;
   // Two agents take a request rather than a message — Trading Agent analyses an
   // instrument, Shorts cuts a video — and while either is selected there is no
   // message to send, so the whole send path runs off its form's validity
@@ -1141,7 +1142,7 @@ export default function AssistantComposer({
   const shortsRequest = shortsAgent ? shortsRequestFrom(shortsForm) : null;
   const formsmithRequest = formsmithAgent ? formsmithRequestFrom(formsmithForm) : null;
   const formAgent = tradingAgentsAgent ?? shortsAgent ?? formsmithAgent ?? null;
-  const suggestionsEnabled = !sessionActionsDisabled && !loading && !isSending && !activeRun && !externalRunActive &&
+  const suggestionsEnabled = !decisionsSelected && !sessionActionsDisabled && !loading && !isSending && !activeRun && !externalRunActive &&
     !permissionPending && !clarificationPending && !formAgent && !pendingWorkflow &&
     !showSlashCommands && !showCommandHub && !menuSearch && !showIntelligence && !voiceOpen &&
     attachments.length === 0 && !isAddingDocuments && !onSubmitDuringRun;
@@ -1179,15 +1180,15 @@ export default function AssistantComposer({
       ? Boolean(shortsRequest)
       : Boolean(formsmithRequest);
   const submitTradingAgents = () => {
-    if (!tradingAgentsRequest || isSending || disabled) return;
+    if (!tradingAgentsRequest || isSending || disabled || isAddingDocuments) return;
     onSubmitTradingAgents?.(tradingAgentsRequest);
   };
   const submitShorts = () => {
-    if (!shortsRequest || isSending || disabled) return;
+    if (!shortsRequest || isSending || disabled || isAddingDocuments) return;
     onSubmitShorts?.(shortsRequest);
   };
   const submitFormsmith = () => {
-    if (!formsmithRequest || isSending || disabled) return;
+    if (!formsmithRequest || isSending || disabled || isAddingDocuments) return;
     onSubmitFormsmith?.(formsmithRequest);
   };
   const submitFormAgent = () => {
@@ -1195,7 +1196,7 @@ export default function AssistantComposer({
     else if (shortsAgent) submitShorts();
     else if (formsmithAgent) submitFormsmith();
   };
-  const canSend = formAgent ? formRequestReady : canSubmit || isAddingDocuments;
+  const canSend = formAgent ? formRequestReady : canSubmit || isAddingDocuments || (queueHeld && attachments.length > 0);
   // The goal card's play button sends this and nothing else. It is a message
   // rather than a hidden signal on purpose: the turn it starts is one the
   // person asked for, so it belongs in the transcript where they can see what
@@ -1203,7 +1204,7 @@ export default function AssistantComposer({
   // sentence does not need to repeat it.
   const goalContinuationRequested = useRef(false);
   const requestGoalContinuation = () => {
-    if (goalContinuationRequested.current || value.trim()) return;
+    if (isAddingDocuments || goalContinuationRequested.current || value.trim()) return;
     goalContinuationRequested.current = true;
     onChange(GOAL_CONTINUATION_MESSAGE);
   };
@@ -1214,15 +1215,17 @@ export default function AssistantComposer({
     if (!goalContinuationRequested.current) return;
     if (value !== GOAL_CONTINUATION_MESSAGE) return;
     goalContinuationRequested.current = false;
-    onSubmit();
-  }, [value, onSubmit]);
+    if (!isAddingDocuments) onSubmit();
+  }, [value, onSubmit, isAddingDocuments]);
   const canQueueFollowUp =
+    !isAddingDocuments &&
     queueHeld &&
     !queueDisabled &&
     Boolean(value.trim() || attachments.length > 0) &&
     Boolean(onQueueSteer) &&
     !onSubmitDuringRun;
   const canSubmitDuringRun =
+    !isAddingDocuments &&
     runInFlight &&
     !loading &&
     !disabled &&
@@ -1236,9 +1239,9 @@ export default function AssistantComposer({
   const sendDisabled =
     !canSend ||
     Boolean(menuSearch) ||
-    Boolean(uploadQueued) ||
-    (isAddingDocuments && !formAgent
-      ? queueDisabled
+    waitingForFiles ||
+    (isAddingDocuments
+      ? queueDisabled || Boolean(attachmentUploadError) || Boolean(formAgent)
       : formAgent
       ? disabled || queueHeld || isSending
       : queueHeld
@@ -1370,7 +1373,6 @@ export default function AssistantComposer({
   }, [resizeTextarea]);
 
   function queueSteer() {
-    if (holdForUploads()) return;
     const text = value.trim();
     if ((!text && attachments.length === 0) || !canQueueFollowUp) return;
     onQueueSteer?.(text, attachments);
@@ -1384,32 +1386,29 @@ export default function AssistantComposer({
   }
 
   function sendCurrentDraft(voice?: VoiceRequestOptions) {
-    if (holdForUploads(voice)) return;
+    if (presentUploadTurn(voice)) return;
     if (formAgent) submitFormAgent();
     else if (queueHeld) {
       if (canSubmitDuringRun) onSubmitDuringRun?.();
       else queueSteer();
     } else submitMessage(voice);
   }
-  const sendCurrentDraftRef = useRef(sendCurrentDraft);
-  sendCurrentDraftRef.current = sendCurrentDraft;
-  useEffect(() => {
-    if (!uploadQueued) return;
-    if (uploadQueued.scope !== uploadQueueScope || uploadQueued.text !== value || attachmentUploadError) {
-      uploadQueuedRef.current = null;
-      setUploadQueued(null);
+
+  // Use the host render that owns the completed files. A cancelled turn,
+  // failed file or changed draft must never fall through to a text-only send.
+  useLayoutEffect(() => {
+    if (!uploadTurn || !attachmentPreparation) return;
+    if (attachmentUploadError || uploadTurn.text !== draftValue) {
+      attachmentPreparation.dismiss(uploadTurn);
       return;
     }
-    if (isAddingDocuments || queueDisabled ||
-        (queueHeld ? !canSubmitDuringRun && !canQueueFollowUp : disabled || isSending)) return;
-    // Consume before invoking the host: renders and repeated Send/Enter presses
-    // must never dispatch the queued message twice.
-    if (uploadQueuedRef.current !== uploadQueued) return;
-    uploadQueuedRef.current = null;
-    setUploadQueued(null);
-    sendCurrentDraftRef.current(uploadQueued.voice);
-  }, [uploadQueued, uploadQueueScope, value, attachmentUploadError, isAddingDocuments,
-    queueDisabled, queueHeld, canSubmitDuringRun, canQueueFollowUp, disabled, isSending]);
+    if (isAddingDocuments) return;
+    if (!attachmentPreparation.dismiss(uploadTurn)) return;
+    if (sendDisabled || formAgent) return;
+    if (attachments.length !== uploadTurn.attachments.length + uploadTurn.files.length ||
+        uploadTurn.attachments.some((file, index) => attachments[index] !== file)) return;
+    sendCurrentDraft(uploadTurn.voice);
+  });
 
   function closeMenuSearch() {
     setMenuSearch(null);
@@ -1589,12 +1588,12 @@ export default function AssistantComposer({
 
   return (
     <div className={className}>
-      {!formAgent && !menuSearch && !uploadQueued && (
-        <ChatDraftFormatting key={`${capabilitySurface}:${capabilitySessionId ?? 'draft'}`}
+      {!formAgent && !menuSearch && (
+        <ChatDraftFormatting key={`formatting:${capabilitySurface}:${capabilitySessionId ?? 'draft'}`}
           inputRef={internalTextareaRef} value={value} />
       )}
       <SignInRequiredCard
-        key={`${capabilitySurface}:${capabilitySessionId ?? 'unscoped'}`}
+        key={`sign-in:${capabilitySurface}:${capabilitySessionId ?? 'unscoped'}`}
         surface={capabilitySurface}
         sessionId={capabilitySessionId}
       />
@@ -1657,25 +1656,20 @@ export default function AssistantComposer({
             refreshKey={runState}
             running={runInFlight}
             onContinue={requestGoalContinuation}
-            continueBlocked={disabled || isSending || queueHeld || Boolean(value.trim())}
+            continueBlocked={disabled || isSending || isAddingDocuments || queueHeld || Boolean(value.trim())}
           />
         ) : null}
-        {headerContent ? (
+        {headerContent && !waitingForFiles ? (
           <div className="bb-composer-header mb-1 border-b border-[var(--line)] px-1 pb-1.5 has-[[data-queue-empty]]:contents">
             {headerContent}
           </div>
         ) : null}
-        {uploadQueued ? (
-          <div role="status" className="flex items-center justify-between gap-3 px-3 py-1.5 text-xs text-[var(--ink-muted)]">
-            <span>Message queued — waiting for files.</span>
-            <button type="button" onClick={cancelUploadSend} className="shrink-0 underline underline-offset-2">Cancel queued send</button>
-          </div>
-        ) : attachmentUploadError ? (
+        {attachmentUploadError ? (
           <p role="alert" className="px-3 py-1.5 text-xs text-[var(--ink-muted)]">
             {attachmentUploadError} Add the file again to retry.
           </p>
-        ) : isAddingDocuments ? (
-          <p role="status" className="px-3 py-1.5 text-xs text-[var(--ink-muted)]">{statusMessage || 'Preparing files.'}</p>
+        ) : !isAddingDocuments && statusMessage ? (
+          <p role="status" className="px-3 py-1.5 text-xs text-[var(--ink-muted)]">{statusMessage}</p>
         ) : null}
         {pendingWorkflow ? (
           <div className="flex items-center px-2 pb-1.5 pt-0.5">
@@ -1699,7 +1693,7 @@ export default function AssistantComposer({
             </span>
           </div>
         ) : null}
-        {attachments.length > 0 || pinnedAttachments ? (
+        {!waitingForFiles && (attachments.length > 0 || isAddingDocuments || pinnedAttachments) ? (
           <div className="flex flex-wrap items-start gap-1.5 px-2 pb-1.5 pt-1">
             {pinnedAttachments}
             {attachments.map((attachment, index) =>
@@ -1726,7 +1720,6 @@ export default function AssistantComposer({
                     <button
                       type="button"
                       onClick={() => onRemoveAttachment(index)}
-                      disabled={Boolean(uploadQueued)}
                       className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--paper-raised)] text-[var(--ink)] opacity-0 shadow-[var(--neu-soft-shadow)] transition hover:bg-[var(--paper-strong)] focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[var(--botanical)] group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
                       aria-label={`Remove ${attachment.name}`}
                     >
@@ -1776,7 +1769,6 @@ export default function AssistantComposer({
                       : `Open ${attachment.name}`
                   }
                   onRemove={onRemoveAttachment ? () => onRemoveAttachment(index) : undefined}
-                  removeDisabled={Boolean(uploadQueued)}
                 />
               ) : attachment.type === 'video' ? (
                 // A video gets the same tile as a document, and plays in the
@@ -1797,7 +1789,6 @@ export default function AssistantComposer({
                   }
                   title={`Play ${attachment.name}`}
                   onRemove={onRemoveAttachment ? () => onRemoveAttachment(index) : undefined}
-                  removeDisabled={Boolean(uploadQueued)}
                 />
               ) : (
                 <div
@@ -1860,7 +1851,6 @@ export default function AssistantComposer({
                     <button
                       type="button"
                       onClick={() => onRemoveAttachment(index)}
-                      disabled={Boolean(uploadQueued)}
                       className="ml-0.5 shrink-0 rounded-full p-0.5 text-[var(--ink-muted)] transition hover:bg-[var(--paper-strong)] hover:text-[var(--ink-heading)]"
                       aria-label={`Remove ${attachment.name}`}
                     >
@@ -1872,6 +1862,9 @@ export default function AssistantComposer({
                 </div>
               ),
             )}
+            {pendingFiles.map(file => (
+              <ComposerDocumentCard key={file.id} name={file.name} source={null} pending />
+            ))}
           </div>
         ) : null}
         {browserAgent ? (
@@ -2378,7 +2371,7 @@ export default function AssistantComposer({
             onSubmit={submitTradingAgents}
             onOpenSettings={() => setTradingAgentsSettingsOpen(true)}
             modelNote={tradingAgentsModelNote}
-            disabled={disabled || isSending}
+            disabled={disabled || isSending || isAddingDocuments}
             busy={runInFlight}
           />
         ) : null}
@@ -2389,7 +2382,7 @@ export default function AssistantComposer({
             onChange={setShortsForm}
             onSubmit={submitShorts}
             onOpenSettings={() => commandHubRef.current?.openAgentSettings(SHORTS_AGENT_ID)}
-            disabled={disabled || isSending}
+            disabled={disabled || isSending || isAddingDocuments}
             busy={runInFlight}
           />
         ) : null}
@@ -2399,7 +2392,7 @@ export default function AssistantComposer({
             form={formsmithForm}
             onChange={setFormsmithForm}
             onSubmit={submitFormsmith}
-            disabled={disabled || isSending}
+            disabled={disabled || isSending || isAddingDocuments}
             busy={runInFlight}
           />
         ) : null}
@@ -2642,7 +2635,7 @@ onSelectCareerOps={onSelectCareerOps ? () => insertCommandToken(CAREER_OPS_COMMA
                   <textarea
                     ref={assignTextareaRef}
                     value={menuSearch?.query ?? value}
-                    readOnly={Boolean(uploadQueued)}
+                    readOnly={waitingForFiles}
                     onChange={(event) => {
                       const next = event.target.value;
                       if (menuSearch) {
@@ -2675,18 +2668,22 @@ onSelectCareerOps={onSelectCareerOps ? () => insertCommandToken(CAREER_OPS_COMMA
                       }
                     }}
                     onKeyDown={(event) => {
-                      if (menuSearch && event.nativeEvent.isComposing) return;
-                      if (uploadQueuedRef.current) {
-                        if (event.key === 'Escape') cancelUploadSend();
+                      if (waitingForFiles) {
                         if (event.key === 'Enter') event.preventDefault();
                         return;
                       }
+                      if (menuSearch && event.nativeEvent.isComposing) return;
                       if (addMenuRef.current?.handleKeyDown(event)) return;
                       if (slashCommandMenuRef.current?.handleKeyDown(event)) return;
                       if (botMentionMenuRef.current?.handleKeyDown(event)) return;
                       if (commandHubRef.current?.handleKeyDown(event)) return;
                       if (menuSearch) {
                         if (event.key === 'Enter') event.preventDefault();
+                        return;
+                      }
+                      if (isAddingDocuments && event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                        event.preventDefault();
+                        presentUploadTurn();
                         return;
                       }
                       onKeyDown?.(event);
@@ -2702,19 +2699,14 @@ onSelectCareerOps={onSelectCareerOps ? () => insertCommandToken(CAREER_OPS_COMMA
                         return;
                       }
                       event.preventDefault();
-                      if (isAddingDocuments && !queueDisabled) {
-                        holdForUploads();
-                        return;
-                      }
-                      // Loading history and an active response both hold this
-                      // message in the visible follow-up queue. The host drains
-                      // it only after the conversation is safe to write.
                       if (queueHeld) {
                         if (canSubmitDuringRun) {
                           onSubmitDuringRun?.();
-                          return;
+                        } else if (value.trim() || attachments.length > 0) {
+                          queueSteer();
+                        } else if (!queueDisabled && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
+                          onSteerNext?.();
                         }
-                        queueSteer();
                         return;
                       }
                       if (!canSubmit || isSending || disabled) return;
@@ -2769,11 +2761,11 @@ onSelectCareerOps={onSelectCareerOps ? () => insertCommandToken(CAREER_OPS_COMMA
               ref={intelligenceButtonRef}
               onClick={toggleIntelligence}
               className={`neu-button flex items-center gap-1.5 rounded-full bg-[var(--paper-strong)] text-[var(--ink)] transition hover:bg-[var(--paper-bg)] ${compact ? 'h-9 px-2.5 text-xs' : 'h-11 px-3.5 text-sm'}`}
-              title={`${selectedEffort.label} reasoning · ${formatAssistantModelName(model)}${activeRun ? ' (changes apply to the next message)' : ''}`}
+              title={decisionsSelected ? 'Decisions API · Decisions v1' : `${selectedEffort.label} reasoning · ${formatAssistantModelName(model)}${activeRun ? ' (changes apply to the next message)' : ''}`}
               aria-expanded={showIntelligence}
               aria-haspopup="dialog"
             >
-              <span>{selectedEffort.label}</span>
+              <span>{decisionsSelected ? DECISIONS_LABEL : selectedEffort.label}</span>
               <svg className="h-3.5 w-3.5 text-[var(--ink-muted)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
               </svg>
@@ -2791,7 +2783,7 @@ onSelectCareerOps={onSelectCareerOps ? () => insertCommandToken(CAREER_OPS_COMMA
                     onReasoningEffortChange={onReasoningEffortChange}
                     model={model}
                     onModelChange={onModelChange}
-                    models={models}
+                    models={chatModels}
                     modelsLoading={modelsLoading}
                     viewportBounded={viewportBoundedIntelligence}
                     panel={intelligencePanel}
@@ -2808,7 +2800,7 @@ onSelectCareerOps={onSelectCareerOps ? () => insertCommandToken(CAREER_OPS_COMMA
             onChange={onChange}
             // Dictation writes into the message field, which does not exist
             // while a request-form agent is selected.
-            disabled={disabled || isSending || Boolean(formAgent) || Boolean(uploadQueued)}
+            disabled={disabled || isSending || Boolean(formAgent) || waitingForFiles}
             compact={compact}
             textareaRef={internalTextareaRef}
             onOpenVoiceMode={voiceMessages ? (greet = false) => { setGreetVoice(greet); setVoiceOpen(true); } : undefined}
@@ -2821,11 +2813,11 @@ onSelectCareerOps={onSelectCareerOps ? () => insertCommandToken(CAREER_OPS_COMMA
               (a quiet run) or never arrive at all, and then nothing on screen
               could stop a working conversation. Enter still queues the draft
               either way, exactly as it does during a chat turn. */}
-          {(activeRun || externalRunActive || isSending) && onStop && !canQueueFollowUp && !canSubmitDuringRun && !clarificationPending && !isAddingDocuments && !uploadQueued ? (
+          {waitingForFiles || (activeRun || externalRunActive || isSending) && onStop && !canQueueFollowUp && !canSubmitDuringRun && !clarificationPending && !isAddingDocuments ? (
             <MetalSendButton variant="circle" className="shrink-0">
             <button
               type="button"
-              onClick={onStop}
+              onClick={uploadTurn ? () => attachmentPreparation?.dismiss(uploadTurn) : onStop}
               className={`neu-button-accent flex shrink-0 items-center justify-center rounded-full border border-[var(--botanical-hover)] bg-[var(--botanical)] text-[var(--paper-raised)] transition-colors hover:bg-[var(--botanical-hover)] ${compact ? 'h-9 w-9' : 'h-11 w-11'}`}
               aria-label="Stop active run"
               title="Stop"
@@ -2846,7 +2838,7 @@ onSelectCareerOps={onSelectCareerOps ? () => insertCommandToken(CAREER_OPS_COMMA
             // colour and spinner. A draft restores the enabled arrow immediately.
             className={`neu-button-accent flex shrink-0 items-center justify-center rounded-full border border-[var(--botanical-hover)] bg-[var(--botanical)] text-[var(--paper-raised)] transition-colors hover:bg-[var(--botanical-hover)] ${loading ? 'disabled:cursor-wait disabled:opacity-55' : 'disabled:cursor-not-allowed disabled:border-[var(--line)] disabled:bg-[var(--line)] disabled:text-[var(--ink-muted)]'} ${compact ? 'h-9 w-9' : 'h-11 w-11'}`}
             aria-label={
-              uploadQueued ? 'Message queued' : isAddingDocuments && !formAgent ? 'Queue message' : canSubmitDuringRun
+              canSubmitDuringRun
                 ? 'Send'
                 : canQueueFollowUp
                 ? 'Queue message'
@@ -2861,7 +2853,7 @@ onSelectCareerOps={onSelectCareerOps ? () => insertCommandToken(CAREER_OPS_COMMA
                       : 'Send'
             }
             title={
-              uploadQueued ? 'Waiting for files to finish uploading' : isAddingDocuments && !formAgent ? 'Send when files are ready' : canSubmitDuringRun
+              canSubmitDuringRun
                 ? 'Send'
                 : canQueueFollowUp
                 ? 'Queue until the conversation is ready'

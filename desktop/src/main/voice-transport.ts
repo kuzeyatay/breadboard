@@ -1,4 +1,5 @@
 import type { Session } from 'electron';
+import { type BoundedBody, readBoundedBody, uploadInit } from './bounded-body';
 
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const MAX_UPLOAD_BYTES = 26 * 1024 * 1024;
@@ -23,25 +24,15 @@ export function voiceRequestUrl(value: string, dashboardUrl: string | null, meth
  * are cached; the route still applies the app's authentication and validation. */
 export async function forwardVoiceRequest(url: URL, request: Request, target: Pick<Session, 'cookies'>,
   fetchVoice: typeof fetch = fetch): Promise<Response> {
-  let body: ArrayBuffer | undefined;
+  let body: BoundedBody | undefined;
   if (request.body && request.method !== 'GET') {
-    const reader = request.body.getReader();
-    const parts: Uint8Array[] = []; let size = 0;
-    try {
-      for (;;) {
-        const part = await reader.read();
-        if (part.done) break;
-        size += part.value.byteLength;
-        if (size > MAX_UPLOAD_BYTES) {
-          await reader.cancel();
-          return Response.json({ error: 'Voice recordings may be at most 25 MB.' }, {
-            status: 413, headers: { 'Access-Control-Allow-Origin': url.origin },
-          });
-        }
-        parts.push(part.value);
-      }
-    } finally { reader.releaseLock(); }
-    body = Uint8Array.from(Buffer.concat(parts)).buffer;
+    const bytes = await readBoundedBody(request.body, MAX_UPLOAD_BYTES);
+    if (bytes === null) {
+      return Response.json({ error: 'Voice recordings may be at most 25 MB.' }, {
+        status: 413, headers: { 'Access-Control-Allow-Origin': url.origin },
+      });
+    }
+    body = bytes;
   }
   const cookies = await target.cookies.get({ url: url.href });
   const headers = new Headers({
@@ -53,7 +44,7 @@ export async function forwardVoiceRequest(url: URL, request: Request, target: Pi
     if (value) headers.set(name, value);
   }
   const response = await fetchVoice(url.href, {
-    method: request.method, body, headers, redirect: 'error', cache: 'no-store',
+    method: request.method, ...uploadInit(body, headers), headers, redirect: 'error', cache: 'no-store',
     signal: AbortSignal.any([request.signal, AbortSignal.timeout(15 * 60_000)]),
   });
   return new Response(response.body, {

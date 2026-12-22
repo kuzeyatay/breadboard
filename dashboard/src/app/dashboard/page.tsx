@@ -1,22 +1,7 @@
-import type { Metadata } from "next";
-import DashboardPageShell from "./dashboard-page-shell";
+import { redirectToTerminal } from "@/lib/terminal-redirect";
 
-// This address now opens the Terminal, so the tab is named for it.
-export const metadata: Metadata = { title: "Terminal — breadboard" };
-
-export default async function DashboardPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ terminalChat?: string | string[] }>;
+export default function LegacyTerminalPage({ searchParams }: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const requested = await searchParams;
-  const initialTerminalChatId = Array.isArray(requested.terminalChat)
-    ? requested.terminalChat[0] ?? null
-    : requested.terminalChat ?? null;
-  return (
-    <DashboardPageShell
-      initialTerminalPanel={null}
-      initialTerminalChatId={initialTerminalChatId}
-    />
-  );
+  return redirectToTerminal(searchParams);
 }

@@ -22,8 +22,18 @@ export interface NoteTexts {
 
 const MAX_GARDENS = 12;
 const SAVE_INTERVAL_MS = 60_000;
-const gardens = new Map<string, Map<string, NoteText>>();
-const savedAt = new Map<string, number>();
+function newNoteCache() {
+  return { gardens: new Map<string, Map<string, NoteText>>(), savedAt: new Map<string, number>() };
+}
+// Share the limit and the writer throttle across the production startup
+// and route bundles. Their independent module instances used to hold two
+// copies of the files and could write the same temporary cache file.
+const runtime = globalThis as typeof globalThis & {
+  __breadboardNoteTextCache?: ReturnType<typeof newNoteCache>;
+};
+const { gardens, savedAt } = process.env.NEXT_RUNTIME === "nodejs" && process.env.NODE_ENV === "production"
+  ? (runtime.__breadboardNoteTextCache ??= newNoteCache())
+  : newNoteCache();
 // undefined: decide from the environment. Tests set a directory or null.
 let override: string | null | undefined;
 

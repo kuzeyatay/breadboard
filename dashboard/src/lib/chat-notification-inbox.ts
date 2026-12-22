@@ -318,7 +318,7 @@ export function chatNotificationHref(target: ChatNotificationTarget): string {
   if (target.surface === "garden_chat") {
     return `/gardens/${encodeURIComponent(target.gardenSlug ?? "")}?chat=${encodeURIComponent(target.chatId)}`;
   }
-  return `/new-tab?terminalChat=${encodeURIComponent(target.chatId)}`;
+  return `/terminal?terminalChat=${encodeURIComponent(target.chatId)}`;
 }
 
 /** A Garden chat and its hub conversation are the same notification target. */

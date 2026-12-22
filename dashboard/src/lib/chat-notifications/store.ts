@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
 import { notificationMessageKeys } from '../chat-notification-visibility.ts';
 import { COMPANION_WAIT_MS } from "../generative-ui/turn-flow.ts";
 import { PRIMARY_CHAT_TITLE } from "../conversations/origin-label.ts";
+import { botNotificationNames, INITIATIVE_MESSAGE_SQL, PHONE_COPY_SQL } from "./origin.ts";
 import type { UnreadChatRecord } from "../conversations/unread.ts";
 import type {
   ChatNotificationRecord,
@@ -70,8 +72,7 @@ const NOTIFICATION_KEYS_SQL = `${INLINE_REQUEST_ID} AS inline_request_id,
   CASE WHEN json_valid(m.metadata) THEN CASE WHEN json_extract(m.metadata, '$.textSelection.mode') = 'inline'
     THEN ${metadataText("$.textSelection.id")} END END AS popup_id`;
 const NOTIFICATION_FIELDS_SQL = `${NOTIFICATION_KEYS_SQL},
-  (json_type(${MESSAGE_METADATA_SQL}, '$.initiativeFindingId') IS 'integer'
-    OR json_type(${MESSAGE_METADATA_SQL}, '$.initiativeBrief') IS 'true') AS initiated_by_bread,
+  ${INITIATIVE_MESSAGE_SQL} AS initiated_by_bread,
   json_extract(${MESSAGE_METADATA_SQL}, '$.externalAgentOutcome') = 'failed' AS external_agent_failed`;
 // Reconciled Garden messages can retain their verification under toolCalls.
 const EXTERNAL_AGENTS_SQL = `(CASE
@@ -82,6 +83,15 @@ const EXTERNAL_AGENTS_SQL = `(CASE
   ELSE '[]'
 END)`;
 const MESSAGE_WHITESPACE_SQL = `char(9, 10, 11, 12, 13, 32, 160, 65279)`;
+// A response can arrive after another request in a shared chat. Prefer the
+// request id and reserve the old positional lookup for unpaired replies.
+const TASK_PROMPT_SQL = `COALESCE(
+  (SELECT substr(u.content, 1, 400) FROM conversation_messages u
+   WHERE u.conversation_id=m.conversation_id AND u.role='user'
+     AND u.client_message_id=m.client_message_id AND u.id<m.id ORDER BY u.id DESC LIMIT 1),
+  (SELECT substr(u.content, 1, 400) FROM conversation_messages u
+   WHERE u.conversation_id=m.conversation_id AND u.role='user' AND u.id<m.id ORDER BY u.id DESC LIMIT 1)
+)`;
 
 /**
  * Only assistant turns of a person's own, on-the-record Terminal and Garden
@@ -99,26 +109,26 @@ const MESSAGE_WHITESPACE_SQL = `char(9, 10, 11, 12, 13, 32, 160, 65279)`;
  * Apply this before limits, baselines, and dismissals so progress cannot crowd
  * out an answer or mark a worker's eventual result as already seen.
  */
-const READABLE_MESSAGES_SQL = `
-  FROM conversation_messages m
-  JOIN conversations c ON c.id = m.conversation_id
-  LEFT JOIN clusters g ON g.id = c.default_garden_id
-  WHERE c.user_id = @userId
+const eligibleAnswers = `c.user_id = @userId
     AND c.temporary = 0
     AND c.buzz_room_id IS NULL
     AND m.role = 'assistant'
+    AND m.status IN ('complete', 'failed')`;
+// A companion hides the completed text until the worker settles or its
+// time limit passes. That timeout can change an inbox without a DB write.
+const waitingForCompanion = `m.status = 'complete'
+      AND COALESCE(json_extract(${MESSAGE_METADATA_SQL}, '$.interactiveAnswer.status'), '')
+        IN ('routing', 'waiting', 'generating')`;
+const withinCompanionWait = `datetime(m.updated_at) > datetime('now', '-${COMPANION_WAIT_MS / 1000} seconds')`;
+const readableMessages = (from: string, includeWaiting = false) => `
+  FROM ${from}
+  JOIN conversations c ON c.id = m.conversation_id
+  LEFT JOIN clusters g ON g.id = c.default_garden_id
+  WHERE ${eligibleAnswers}
     AND COALESCE(json_extract(${MESSAGE_METADATA_SQL}, '$.primaryAcknowledgment'), 0) = 0
     AND COALESCE(json_extract(${MESSAGE_METADATA_SQL}, '$.initiativeCallDelivered'), 0) = 0
-    AND m.status IN ('complete', 'failed')
-    -- The text is readable while its companion is built. Keep this out of
-    -- notices, read receipts and baselines until the whole reply settles.
-    -- A crashed worker cannot suppress the saved answer indefinitely.
-    AND NOT (
-      m.status = 'complete'
-      AND COALESCE(json_extract(${MESSAGE_METADATA_SQL}, '$.interactiveAnswer.status'), '')
-        IN ('routing', 'waiting', 'generating')
-      AND datetime(m.updated_at) > datetime('now', '-${COMPANION_WAIT_MS / 1000} seconds')
-    )
+    AND NOT ${PHONE_COPY_SQL}
+    ${includeWaiting ? "" : `AND NOT (${waitingForCompanion} AND ${withinCompanionWait})`}
     AND NOT COALESCE((
       json_extract(${MESSAGE_METADATA_SQL}, '$.delegatedAgentRun') = 1
       OR json_extract(${MESSAGE_METADATA_SQL}, '$.deliveryChannel') IN ('telegram', 'whatsapp')
@@ -144,10 +154,10 @@ const READABLE_MESSAGES_SQL = `
     )
 `;
 
+const READABLE_MESSAGES_SQL = readableMessages("conversation_messages m");
 const NOTIFIABLE_SOURCES_SQL = `
     AND COALESCE(c.origin_label, '') <> 'Voice'
     AND c.surface IN ('dashboard_terminal', 'garden_chat')
-    AND COALESCE(m.client_message_id, '') NOT LIKE 'telegram-%'
 `;
 /**
  * A failed attempt that an automatic retry is already redoing, or has fixed,
@@ -181,24 +191,36 @@ const FOLLOW_UP_SQL = `
                 THEN json_extract(asked.metadata, '$.internalAgentContinuation') END, 0) <> 1), 0)
       )) AS follow_up`;
 
-/**
- * Every window polls the inbox every few seconds. Without this narrowing,
- * SQLite applies the JSON filters above to every answer ever dismissed before
- * reaching the dismissal check, and reading `updated_at` walks each row's
- * multi-megabyte `metadata` overflow chain — about a second of the dashboard's
- * only thread per poll. Answers dismissed by id are excluded from the index
- * alone; dismissed inline-selection copies are excluded by
- * UNDISMISSED_EQUIVALENT_SQL.
- */
-const UNDISMISSED_ANSWER_SQL = `
-      AND m.id IN (
-        SELECT answer.id FROM conversation_messages answer
-        WHERE answer.role = 'assistant' AND answer.status IN ('complete', 'failed')
-          AND NOT EXISTS (
-            SELECT 1 FROM chat_notification_dismissals d
-            WHERE d.user_id = @userId AND d.message_id = answer.id
-          )
-      )`;
+// The watchdog found both polls walking old, multi-megabyte replies. Start
+// with the account's conversations and use the covering message index for
+// status, timestamps and IDs. The subqueries and join order keep SQLite
+// from parsing message JSON before the baseline and receipt checks.
+const afterBaseline = "(m.updated_at, m.id) > (@afterAt, @afterId)";
+// The desktop inbox returns the newest few items. Sort small index entries
+// before looking up the replies. LIMIT -1 keeps SQLite from flattening the
+// ordered subquery but never cuts off older eligible answers. The outer
+// ORDER BY and limit still apply after all delivery and retry exclusions.
+function pollCandidates(inbox: "desktop" | "phone" | "unread"): string {
+  const newest = inbox === "desktop";
+  return `
+    WITH candidates AS ${newest ? "NOT MATERIALIZED" : "MATERIALIZED"} (
+      SELECT m.id${newest ? ", m.updated_at" : ""} FROM conversations c
+      CROSS JOIN conversation_messages m ON m.conversation_id = c.id
+      WHERE ${eligibleAnswers}
+        AND NOT EXISTS (
+          SELECT 1 FROM chat_notification_dismissals d
+          WHERE d.user_id = @userId AND d.message_id = m.id
+        )
+        ${inbox === "unread"
+          ? `AND m.updated_at >= min(@afterAt, @notificationAfterAt)
+             AND (${afterBaseline} OR ((m.updated_at, m.id) > (@notificationAfterAt, @notificationAfterId)
+                 ${NOTIFIABLE_SOURCES_SQL}))`
+          : `AND ${afterBaseline} ${NOTIFIABLE_SOURCES_SQL}`}
+        ${newest ? "ORDER BY m.updated_at DESC, m.id DESC LIMIT -1" : ""}
+    )`;
+}
+const POLL_SOURCE = "candidates candidate CROSS JOIN conversation_messages m ON m.id = candidate.id";
+const POLL_MESSAGES_SQL = readableMessages(POLL_SOURCE);
 
 export function ensureChatNotificationSchema(database: Database.Database): void {
   database.exec(`
@@ -278,12 +300,16 @@ function inlineSelectionRequestIdSql(alias: string): string {
   )`;
 }
 
-/** With UNDISMISSED_ANSWER_SQL: no dismissed copy of the same inline-selection answer. */
+// Test the indexed receipt before opening a message's potentially large
+// metadata. A CROSS JOIN alone lets SQLite parse every turn in this chat
+// before it looks for the receipt. CASE makes that evaluation conditional.
 const UNDISMISSED_EQUIVALENT_SQL = `AND (${inlineSelectionRequestIdSql("m")} IS NULL OR NOT EXISTS (
         SELECT 1 FROM conversation_messages seen
-        JOIN chat_notification_dismissals d ON d.user_id = @userId AND d.message_id = seen.id
         WHERE seen.conversation_id = m.conversation_id
-          AND ${inlineSelectionRequestIdSql("seen")} = ${inlineSelectionRequestIdSql("m")}
+          AND CASE WHEN EXISTS (
+            SELECT 1 FROM chat_notification_dismissals d
+            WHERE d.user_id = @userId AND d.message_id = seen.id
+          ) THEN ${inlineSelectionRequestIdSql("seen")} = ${inlineSelectionRequestIdSql("m")} ELSE 0 END
       ))`;
 
 function messageKeys(row: Pick<NotificationRow, 'message_id' | 'client_message_id' | 'document_entry_id'>): string[] {
@@ -298,7 +324,7 @@ function noticeHeading(row: Pick<NotificationRow, "origin_label" | "prompt" | "c
   return prompt || row.conversation_title;
 }
 
-function notificationFromRow(row: NotificationRow): ChatNotificationRecord | null {
+function notificationFromRow(row: NotificationRow, names: Map<string, string>): ChatNotificationRecord | null {
   const target = row.surface === "garden_chat" && row.legacy_chat_session_id !== null && row.garden_slug
       ? {
           surface: "garden_chat" as const,
@@ -315,6 +341,7 @@ function notificationFromRow(row: NotificationRow): ChatNotificationRecord | nul
   const failed = row.status === "failed" || row.external_agent_failed === 1;
   const response = row.content.trim() || "The response could not be completed.";
   const inlineSelectionId = viewingSelectionId(row);
+  const botName = names.get(row.conversation_public_id);
   return {
     id: `msg_${row.message_id}`,
     messageKeys: messageKeys(row),
@@ -324,8 +351,8 @@ function notificationFromRow(row: NotificationRow): ChatNotificationRecord | nul
     response,
     // Bread starts these messages. The last user turn belongs to a different
     // exchange and must not become the heading or task of a new suggestion.
-    chatTitle: row.initiated_by_bread ? PRIMARY_CHAT_TITLE : noticeHeading(row),
-    sourceChatTitle: row.conversation_title,
+    chatTitle: botName ?? (row.initiated_by_bread ? PRIMARY_CHAT_TITLE : noticeHeading(row)),
+    sourceChatTitle: botName ?? row.conversation_title,
     taskPrompt: row.initiated_by_bread ? undefined : row.prompt ?? undefined,
     target,
     updatedAt: row.updated_at,
@@ -338,9 +365,7 @@ export function listRecentChatNotifications(database: Database.Database, userId:
   const rows = database.prepare(`
     SELECT m.id AS message_id,m.client_message_id,m.content,m.status,${NOTIFICATION_FIELDS_SQL},m.updated_at,
       c.public_id AS conversation_public_id,c.title AS conversation_title,c.origin_label,
-      (SELECT substr(u.content, 1, 400) FROM conversation_messages u
-        WHERE u.conversation_id = m.conversation_id AND u.role = 'user' AND u.id < m.id
-        ORDER BY u.id DESC LIMIT 1) AS prompt,c.surface,
+      ${TASK_PROMPT_SQL} AS prompt,c.surface,
       c.legacy_chat_session_id,g.slug AS garden_slug,${FOLLOW_UP_SQL}
     ${NOTIFIABLE_MESSAGES_SQL}
       AND m.id IN (SELECT recent.id FROM conversation_message_reads recent
@@ -351,13 +376,40 @@ export function listRecentChatNotifications(database: Database.Database, userId:
     ORDER BY m.id DESC LIMIT 50
   `).all({userId}) as NotificationRow[];
   const seen = new Set<string>();
+  const names = botNotificationNames(database, userId);
   return rows.flatMap(row => {
     const identity = notificationIdentity(row);
     if (seen.has(identity)) return [];
     seen.add(identity);
-    const item = notificationFromRow(row);
+    const item = notificationFromRow(row, names);
     return item ? [item] : [];
   });
+}
+
+function ensureBaseline(
+  database: Database.Database,
+  userId: number,
+  table: "chat_notification_baselines" | "chat_unread_baselines",
+): BaselineRow {
+  const read = database.prepare(`SELECT updated_at, message_id FROM ${table} WHERE user_id = ?`);
+  const existing = read.get(userId) as BaselineRow | undefined;
+  if (existing) return existing;
+
+  const messages = table === "chat_notification_baselines" ? NOTIFIABLE_MESSAGES_SQL : READABLE_MESSAGES_SQL;
+  const candidate = database.prepare(`
+    SELECT m.id AS message_id, m.updated_at ${messages}
+    ORDER BY m.updated_at DESC, m.id DESC LIMIT 1
+  `).get({ userId }) as BaselineRow | undefined ?? { updated_at: "", message_id: 0 };
+  const inserted = database.prepare(`
+    INSERT OR IGNORE INTO ${table} (user_id, updated_at, message_id) VALUES (?, ?, ?)
+  `).run(userId, candidate.updated_at, candidate.message_id);
+  if (inserted.changes === 1) return candidate;
+
+  // A gateway and a window can initialize the same account concurrently.
+  // Read the winning cursor so a newly arrived answer isn't skipped.
+  const winner = read.get(userId) as BaselineRow | undefined;
+  if (!winner) throw new Error("Chat baseline was not saved.");
+  return winner;
 }
 
 /**
@@ -370,25 +422,7 @@ export function ensureChatNotificationBaseline(
   database: Database.Database,
   userId: number,
 ): BaselineRow {
-  const existing = database.prepare(`
-    SELECT updated_at, message_id FROM chat_notification_baselines WHERE user_id = ?
-  `).get(userId) as BaselineRow | undefined;
-  if (existing) return existing;
-
-  const latest = database.prepare(`
-    SELECT m.id AS message_id, m.updated_at
-    ${NOTIFIABLE_MESSAGES_SQL}
-    ORDER BY m.updated_at DESC, m.id DESC
-    LIMIT 1
-  `).get({ userId }) as { message_id: number; updated_at: string } | undefined;
-  const baseline: BaselineRow = latest
-    ? { updated_at: latest.updated_at, message_id: latest.message_id }
-    : { updated_at: "", message_id: 0 };
-  database.prepare(`
-    INSERT OR IGNORE INTO chat_notification_baselines (user_id, updated_at, message_id)
-    VALUES (?, ?, ?)
-  `).run(userId, baseline.updated_at, baseline.message_id);
-  return baseline;
+  return ensureBaseline(database, userId, "chat_notification_baselines");
 }
 
 // Each database connection can reuse the two large polling queries. All
@@ -406,32 +440,55 @@ function pollQuery(sql: string) {
   };
 }
 
-const pendingQuery = pollQuery(`
+// The phone drains a queue, whereas the on-screen inbox shows the newest
+// replies. Filter each channel's receipts and settings before applying the
+// page size. Otherwise 24 newer messages (even already delivered ones) could
+// permanently hide a completed task further down the list.
+const PHONE_PENDING_SQL = `
+      AND NOT (c.origin_label IS 'Primary' AND m.status = 'complete')
+      AND COALESCE(json_extract(${MESSAGE_METADATA_SQL}, '$.externalMessagingChannel'), '') NOT IN ('telegram','whatsapp')
+      AND unixepoch(m.updated_at, 'subsec') * 1000 >= @enabledAt
+      AND (m.status = 'failed' OR json_extract(${MESSAGE_METADATA_SQL}, '$.externalAgentOutcome') = 'failed'
+        OR (c.scheduled_chat_job_id IS NOT NULL AND m.client_message_id LIKE 'schedule-%')
+        OR unixepoch(m.updated_at, 'subsec') * 1000 >= @chatCompletionsSince)
+      AND NOT EXISTS (
+        SELECT 1 FROM messaging_notification_deliveries sent
+        WHERE sent.user_id = @userId AND sent.channel = @channel
+          AND sent.notification_id = COALESCE(
+            c.public_id || ':inline-selection:' || NULLIF(trim(${INLINE_REQUEST_ID}), ''),
+            'message:' || m.id)
+          AND (sent.state IN ('sent','skipped') OR (sent.state='retry' AND sent.attempts >= 3))
+      )`;
+
+const pendingMessages = (phone: boolean) => pollQuery(`
+    ${pollCandidates(phone ? "phone" : "desktop")}
     SELECT m.id AS message_id, m.client_message_id, m.content, m.status, ${NOTIFICATION_FIELDS_SQL}, m.updated_at,
            c.public_id AS conversation_public_id,
            c.title AS conversation_title,
            c.origin_label,
-      (SELECT substr(u.content, 1, 400) FROM conversation_messages u
-        WHERE u.conversation_id = m.conversation_id AND u.role = 'user' AND u.id < m.id
-        ORDER BY u.id DESC LIMIT 1) AS prompt,
+           ${TASK_PROMPT_SQL} AS prompt,
            c.surface,
            c.legacy_chat_session_id,
            g.slug AS garden_slug,${FOLLOW_UP_SQL}
-    ${NOTIFIABLE_MESSAGES_SQL}${UNDISMISSED_ANSWER_SQL}
-      AND (m.updated_at > @afterAt OR (m.updated_at = @afterAt AND m.id > @afterId))
+    ${POLL_MESSAGES_SQL}${RETRIED_FAILURE_SQL}
       ${UNDISMISSED_EQUIVALENT_SQL}
-    ORDER BY m.updated_at DESC, m.id DESC
+      ${phone ? PHONE_PENDING_SQL : ""}
+    ORDER BY ${phone ? "m.updated_at ASC, m.id ASC" : "candidate.updated_at DESC, candidate.id DESC"}
     LIMIT @candidateLimit
   `);
+const pendingQuery = pendingMessages(false);
+const phonePendingQuery = pendingMessages(true);
 
 /** Every notice the account has not yet dismissed, oldest first. */
 export function listPendingChatNotifications(
   database: Database.Database,
   userId: number,
+  phone?: { channel: string; enabledAt: number; chatCompletionsSince: number | null },
 ): ChatNotificationRecord[] {
   const baseline = ensureChatNotificationBaseline(database, userId);
-  const rows = pendingQuery(database).iterate({
+  const rows = (phone ? phonePendingQuery : pendingQuery)(database).iterate({
     userId,
+    ...phone,
     afterAt: baseline.updated_at,
     afterId: baseline.message_id,
     // Reconciliation normally creates at most two copies. Leave extra room so
@@ -441,15 +498,16 @@ export function listPendingChatNotifications(
 
   const seen = new Set<string>();
   const notifications: ChatNotificationRecord[] = [];
+  let names: Map<string, string> | undefined;
   for (const row of rows) {
     const identity = notificationIdentity(row);
     if (seen.has(identity)) continue;
     seen.add(identity);
-    const record = notificationFromRow(row);
+    const record = notificationFromRow(row, names ??= botNotificationNames(database, userId));
     if (record) notifications.push(record);
     if (notifications.length === MAX_PENDING_CHAT_NOTIFICATIONS) break;
   }
-  return notifications.reverse();
+  return phone ? notifications : notifications.reverse();
 }
 
 /** Dismiss specific notices. Ids that do not belong to the account are ignored. */
@@ -536,48 +594,72 @@ export function dismissChatNotificationsForTarget(
 }
 
 const unreadQuery = pollQuery(`
-    SELECT m.id AS message_id, m.client_message_id, ${NOTIFICATION_KEYS_SQL}, c.public_id, c.legacy_chat_session_id, g.slug AS garden_slug
-    ${READABLE_MESSAGES_SQL}${UNDISMISSED_ANSWER_SQL}
-      AND (
-        m.updated_at > @afterAt OR (m.updated_at = @afterAt AND m.id > @afterId)
-        OR (1 = 1 ${NOTIFIABLE_SOURCES_SQL}
-          AND (m.updated_at > @notificationAfterAt OR (m.updated_at = @notificationAfterAt AND m.id > @notificationAfterId)))
-      )
+    ${pollCandidates("unread")}
+    SELECT m.id AS message_id, m.client_message_id, ${NOTIFICATION_KEYS_SQL}, c.public_id, c.legacy_chat_session_id, g.slug AS garden_slug,
+           CASE WHEN ${waitingForCompanion} THEN COALESCE(NOT (${withinCompanionWait}), 0) END AS companion_ready
+    ${readableMessages(POLL_SOURCE, true)}
       ${UNDISMISSED_EQUIVALENT_SQL}
+    ORDER BY m.status, m.id
   `);
 
 /** Unread indicators are not capped by the number of corner notification cards. */
-export function listUnreadChatMessages(database: Database.Database, userId: number): UnreadChatRecord[] {
+function unreadSnapshot(database: Database.Database, userId: number) {
   const notificationBaseline = ensureChatNotificationBaseline(database, userId);
-  let baseline = database.prepare(
-    "SELECT updated_at, message_id FROM chat_unread_baselines WHERE user_id = ?",
-  ).get(userId) as BaselineRow | undefined;
-  if (!baseline) {
-    // Newly covered surfaces have no prior read receipts. Baseline their old
-    // history, while retaining existing corner-inbox answers in the query below.
-    baseline = database.prepare(`
-      SELECT m.updated_at, m.id AS message_id ${READABLE_MESSAGES_SQL}
-      ORDER BY m.updated_at DESC, m.id DESC LIMIT 1
-    `).get({ userId }) as BaselineRow | undefined ?? { updated_at: "", message_id: 0 };
-    database.prepare("INSERT OR IGNORE INTO chat_unread_baselines (user_id, updated_at, message_id) VALUES (?, ?, ?)")
-      .run(userId, baseline.updated_at, baseline.message_id);
-  }
+  // Newly covered surfaces start from their own cursor. The query also
+  // retains existing corner-inbox answers from the notification cursor.
+  const baseline = ensureBaseline(database, userId, "chat_unread_baselines");
   const rows = unreadQuery(database).all({ userId, afterAt: baseline.updated_at, afterId: baseline.message_id,
     notificationAfterAt: notificationBaseline.updated_at, notificationAfterId: notificationBaseline.message_id }) as Array<
     Pick<NotificationRow, "message_id" | "client_message_id" | "inline_request_id" | "popup_id" | "document_entry_id"> & {
     public_id: string; legacy_chat_session_id: number | null; garden_slug: string | null;
+    companion_ready: number | null;
   }>;
-  return rows.map(row => {
+  let timed = false;
+  const messages: UnreadChatRecord[] = [];
+  for (const row of rows) {
+    if (row.companion_ready !== null) {
+      timed = true;
+      if (!row.companion_ready) continue;
+    }
     const inlineSelectionId = viewingSelectionId(row);
-    return {
+    messages.push({
       id: `msg_${row.message_id}`,
       messageKeys: messageKeys(row),
       ...(inlineSelectionId ? { inlineSelectionId } : {}),
       target: row.legacy_chat_session_id !== null && row.garden_slug
         ? { surface: "garden_chat", chatId: String(row.legacy_chat_session_id), gardenSlug: row.garden_slug, conversationId: row.public_id }
         : { surface: "dashboard_terminal", chatId: row.public_id },
-    };
-  });
+    });
+  }
+  return { messages, timed };
+}
+
+export function listUnreadChatMessages(database: Database.Database, userId: number): UnreadChatRecord[] {
+  return unreadSnapshot(database, userId).messages;
+}
+
+// Keep one digest per connection, never the replies. data_version observes
+// writes by other connections. total_changes observes writes through this
+// connection, including receipt and baseline changes. Sample before scanning
+// so a racing commit always forces another validation on the next read.
+const unreadRevision = pollQuery("SELECT total_changes() AS own, data_version AS external FROM pragma_data_version");
+type Revision = { own: number; external: number };
+const lastUnread = new WeakMap<Database.Database, Revision & { userId: number; etag: string }>();
+
+export function readUnreadInbox(database: Database.Database, userId: number, known?: string) {
+  const version = database.inTransaction ? undefined : unreadRevision(database).get() as Revision | undefined;
+  const last = lastUnread.get(database);
+  if (version && known && last?.userId === userId && known === last.etag &&
+      last.own === version.own && last.external === version.external) {
+    return { kind: "unread" as const, etag: last.etag, rows: null };
+  }
+  const { messages: rows, timed } = unreadSnapshot(database, userId);
+  const digest = createHash("sha256").update(String(userId)).update("\n").update(JSON.stringify(rows)).digest("base64url");
+  const etag = `"unread-${digest}"`;
+  // A time-dependent row must be re-evaluated even when it is hidden.
+  if (version && !timed) lastUnread.set(database, { ...version, userId, etag });
+  else lastUnread.delete(database);
+  return { kind: "unread" as const, etag, rows: known === etag ? null : rows };
 }
 
 /** Reading state also covers chat surfaces that deliberately do not send toasts. */

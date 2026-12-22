@@ -40,9 +40,11 @@ const RUNTIME_READY_POLL_MS = 500;
 export async function probeVlmOcrServer(
   config: VlmOcrConfig,
   timeoutMs = PROBE_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<VlmOcrProbe> {
   try {
-    const models = await listVlmOcrModels(config, AbortSignal.timeout(timeoutMs));
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const models = await listVlmOcrModels(config, signal ? AbortSignal.any([signal, timeout]) : timeout);
     return { ok: true, models };
   } catch (error) {
     let detail = "not reachable";
@@ -99,6 +101,7 @@ export function buildVlmOcrServerArgs(config: VlmOcrConfig): string[] {
     args.push("--n-gpu-layers", String(config.gpuLayers));
   }
 
+  if (config.modelPath && config.mmprojPath) args.push("--sleep-idle-seconds", "300");
   return args;
 }
 
@@ -120,8 +123,19 @@ function externalEndpointHint(config: VlmOcrConfig): string {
   );
 }
 
-function delay(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+function delay(milliseconds: number, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    }, milliseconds);
+    signal?.addEventListener("abort", abort, { once: true });
+  });
 }
 
 /**
@@ -137,11 +151,23 @@ export async function ensureVlmOcrServer(
   config: VlmOcrConfig,
   onProgress?: (step: string) => void,
   env: VlmOcrEnv = process.env,
+  signal?: AbortSignal,
 ): Promise<void> {
+  signal?.throwIfAborted();
   if (!config.enabled) throw new VlmOcrDisabledError();
 
-  const first = await probeVlmOcrServer(config);
-  if (first.ok) return;
+  // Charge the initial request, retries and slow response bodies to one
+  // monotonic deadline. A clock adjustment must not renew this allowance.
+  const deadline = performance.now() + config.startupTimeoutMs;
+  const probe = async () => {
+    signal?.throwIfAborted();
+    const remaining = Math.ceil(deadline - performance.now());
+    if (remaining <= 0) return false;
+    const result = await probeVlmOcrServer(config, Math.min(remaining, PROBE_TIMEOUT_MS), signal);
+    signal?.throwIfAborted();
+    return result.ok;
+  };
+  if (await probe()) return;
 
   if (!vlmOcrRuntimeManaged(env)) {
     throw new VlmOcrUnavailableError(
@@ -151,12 +177,16 @@ export async function ensureVlmOcrServer(
   }
 
   onProgress?.("Waiting for the local OCR model server.");
-  const waitMs = config.startupTimeoutMs;
-  const deadline = Date.now() + waitMs;
-  while (Date.now() < deadline) {
-    await delay(Math.min(RUNTIME_READY_POLL_MS, deadline - Date.now()));
-    const probe = await probeVlmOcrServer(config);
-    if (probe.ok) {
+  let firstRetry = true;
+  while (performance.now() < deadline) {
+    const remaining = deadline - performance.now();
+    // A replacement may have just bound its port. If the remaining budget
+    // is shorter than one polling interval, make one immediate attempt.
+    if (!firstRetry || remaining > RUNTIME_READY_POLL_MS) {
+      await delay(Math.min(RUNTIME_READY_POLL_MS, remaining), signal);
+    }
+    firstRetry = false;
+    if (await probe()) {
       onProgress?.("Local OCR model server is ready.");
       return;
     }

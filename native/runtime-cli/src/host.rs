@@ -232,7 +232,7 @@ impl RuntimeEngine for AuthoritativeRuntimeEngine {
             Arc::clone(shutdown),
         )
         .map_err(|error| {
-            eprintln!("breadboard-runtime: service engine preparation detail: {error}");
+            breadboard_runtime_core::runtime_log!("breadboard-runtime: service engine preparation detail: {error}");
             HostError::Engine("service engine preparation failed")
         })?;
         Ok(Box::new(engine))
@@ -329,6 +329,8 @@ fn run_after_bootstrap(
         return Err(HostError::ParentDisconnected);
     }
     let runtime_data = paths.prepare_data_directory(RUNTIME_DATA_DIRECTORY)?;
+    #[cfg(not(test))]
+    breadboard_runtime_core::runtime_fault::arm(&paths);
     let database_path =
         paths.resolve_data(&format!("{RUNTIME_DATA_DIRECTORY}/{RUNTIME_DATABASE_NAME}"))?;
     let database_pin = paths.pin_data_file_for_update(&database_path)?;

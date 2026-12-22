@@ -33,6 +33,7 @@ async function withProvider(turns, work) {
     const events = turns[requests.length];
     requests.push({ body: JSON.parse(init.body), signal: init.signal });
     assert.ok(events, "must not send an unexpected extra generation request");
+    if (typeof events === "function") return events(init.signal);
     return new Response(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n\n", {
       headers: { "content-type": "text/event-stream" },
     });
@@ -41,6 +42,109 @@ async function withProvider(turns, work) {
 }
 
 const input = { baseURL: "http://image-provider.test/v1", prompt: "A seaside villa" };
+
+test("completion releases a still-open provider after fragmented Unicode, CRLF and image events", async () => {
+  const bytes = randomBytes(256 * 1024 + 1);
+  const output = image(bytes);
+  output.item.revised_prompt = "海辺の石";
+  const stream = Buffer.from([output, completed].map(event =>
+    `event: ${event.type}\r\ndata: ${JSON.stringify(event)}\r\n\r\n`).join(""));
+  let closed = false, timer;
+  const provider = () => new Response(new ReadableStream({
+    start(controller) {
+      const last = stream.length - 160;
+      for (let at = 0; at < last; at += 4093) controller.enqueue(stream.subarray(at, Math.min(at + 4093, last)));
+      for (let at = last; at < stream.length; at++) controller.enqueue(stream.subarray(at, at + 1));
+      timer = setTimeout(() => controller.close(), 750);
+    },
+    cancel() { closed = true; clearTimeout(timer); },
+  }), { headers: { "content-type": "text/event-stream" } });
+  await withProvider([provider], async requests => {
+    const result = await generateArtifactImage(input);
+    assert.deepEqual(result.buffer, bytes);
+    assert.deepEqual(result.usage, completed.response.usage);
+    assert.equal(requests.length, 1);
+    assert.equal(closed, true);
+  });
+});
+
+test("the end sentinel also closes a provider that omits response.completed", async () => {
+  const bytes = Buffer.from("final");
+  let closed = false, timer;
+  const provider = () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(Buffer.from("data: " + JSON.stringify(image(bytes)) + "\n\ndata: [DO"));
+      controller.enqueue(Buffer.from("NE]\n\n"));
+      timer = setTimeout(() => controller.close(), 750);
+    },
+    cancel() { closed = true; clearTimeout(timer); },
+  }), { headers: { "content-type": "text/event-stream" } });
+  await withProvider([provider], async requests => {
+    assert.deepEqual((await generateArtifactImage(input)).buffer, bytes);
+    assert.equal(requests.length, 1);
+    assert.equal(closed, true);
+  });
+});
+
+test("an image stream that stalls mid-event observes the generation deadline", async t => {
+  const deadline = new AbortController();
+  const timeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, "timeout", ms => ms === 360_000 ? deadline.signal : timeout(ms));
+  let cancelled = false;
+  const provider = () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(Buffer.from("data: {"));
+      setTimeout(() => deadline.abort(new DOMException("timeout", "TimeoutError")), 30);
+    },
+    cancel() { cancelled = true; },
+  }), { headers: { "content-type": "text/event-stream" } });
+  await withProvider([provider], async requests => {
+    await assert.rejects(generateArtifactImage(input), { code: "image_generation_timeout", status: 504 });
+    assert.equal(requests.length, 1);
+    assert.equal(cancelled, true);
+  });
+});
+
+test("an unterminated image event is bounded before parsing and the provider sees cancellation", async () => {
+  const block = Buffer.alloc(1024 * 1024, 65);
+  let blocks = 0, cancelled = false;
+  const provider = () => new Response(new ReadableStream({
+    pull(controller) {
+      if (++blocks > 50) return controller.close();
+      controller.enqueue(block);
+    },
+    cancel() { cancelled = true; },
+  }), { headers: { "content-type": "text/event-stream" } });
+  await withProvider([provider], async requests => {
+    await assert.rejects(generateArtifactImage(input), { code: "image_generation_invalid_size" });
+    assert.equal(requests.length, 1);
+    assert.ok(blocks < 50);
+    assert.equal(cancelled, true);
+  });
+});
+
+test("a partial image is never saved as a finished generation after a refusal or interruption", async () => {
+  const partial = { type: "response.image_generation_call.partial_image", partial_image_b64: "YQ==" };
+  for (const events of [[partial, failure("Rate limit reached")], [partial], [partial, {
+    type: "response.incomplete", response: { incomplete_details: { reason: "max_output_tokens" } },
+  }]]) {
+    await withProvider([events], async requests => {
+      await assert.rejects(generateArtifactImage(input), { code: "image_generation_empty" });
+      assert.equal(requests.length, 1);
+    });
+  }
+});
+
+test("invalid base64 padding or a truncated last block cannot silently decode to a shorter image", async () => {
+  for (const encoded of ["YQ=", "YWJjZ", "YWJj=="]) {
+    const invalid = image(Buffer.from("fixture"));
+    invalid.item.result = encoded;
+    await withProvider([[invalid, completed]], async requests => {
+      await assert.rejects(generateArtifactImage(input), { code: "image_generation_invalid_result" });
+      assert.equal(requests.length, 1);
+    });
+  }
+});
 
 test("a large streamed image with Unicode metadata and base64 padding decodes without a retry", async () => {
   const bytes = randomBytes(6 * 1024 * 1024 + 1);

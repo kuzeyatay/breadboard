@@ -518,6 +518,7 @@ export default function MarkdownArtifactEditor({
           </div>
           <div className="shrink-0 p-3">
             <AssistantComposer
+              supportsDecisions={false}
               suggestionPageTitle={artifact.title}
               documentConversationId={artifact.conversationId}
               suggestionMessages={chat.map(entry=>({role:entry.role,content:entry.text}))}

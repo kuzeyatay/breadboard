@@ -115,9 +115,11 @@ void main() {
     outColor = vec4(field(p), 1.0);
     return;
   }
-  vec3 c = rings(texture(uFieldMap, uv).rgb, p, .32 * uViewport.x / uSize.x);
+  // The saved picture contains only the lights. Keep the live rings at full
+  // contrast in the wallpaper and in every lens throughout the color fade.
+  vec3 c = texture(uFieldMap, uv).rgb;
   if (uFade > 0.0) c = mix(c, texture(uPrev, uv).rgb, uFade);
-  outColor = vec4(c, 1.0);
+  outColor = vec4(rings(c, p, .32 * uViewport.x / uSize.x), 1.0);
 }`;
 
 const colorCache = new Map<string, [number, number, number, number]>();
@@ -220,7 +222,6 @@ function createPainter(canvas: HTMLCanvasElement, motion: MediaQueryList, invali
   let cancelRead = () => {};
   // How much of the old picture still shows (1 → 0), and when it last went down.
   let fade = 0;
-  let fadeAt = 0;
   let bootAt = 0;
   let hadSource = false;
   const inv = new Float32Array(MAX_LIGHTS * 4);
@@ -274,7 +275,7 @@ function createPainter(canvas: HTMLCanvasElement, motion: MediaQueryList, invali
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.activeTexture(gl.TEXTURE1);
       fade = 1;
-      bootAt = fadeAt = performance.now();
+      bootAt = performance.now();
     },
     thumbnail(ready) {
       // Queue a tiny read, then return to the compositor. Reading the full
@@ -346,8 +347,10 @@ function createPainter(canvas: HTMLCanvasElement, motion: MediaQueryList, invali
       // Preserve thin line detail at Windows 125% and 150% scaling. Bound the
       // full-window pass and the shared mip chain on high-resolution monitors.
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5, Math.sqrt(3_200_000 / (box.width * box.height)));
-      const width = Math.max(1, Math.round(box.width * dpr));
-      const height = Math.max(1, Math.round(box.height * dpr));
+      // Glass filters the fine lines through the first mip level. Give each
+      // texel an exact 2×2 source block, even at fractional display scales.
+      const width = Math.max(2, 2 * Math.round(box.width * dpr / 2));
+      const height = Math.max(2, 2 * Math.round(box.height * dpr / 2));
 
       // The light field, read from the wallpaper's own (governor-sampled) styles.
       let count = 0;
@@ -363,17 +366,10 @@ function createPainter(canvas: HTMLCanvasElement, motion: MediaQueryList, invali
       }
       let fading = opacity > 0 && opacity < 1;
       signature.push(opacity, +dark, field.width, field.height);
-      // By frames drawn, at most one frame's worth each: a page busy just after it is
-      // shown (it often is) must not use the fade up unseen and then cut.
+      // A slow startup or throttled guest may draw only a few frames. Use
+      // elapsed time so a 64×40 boot image cannot linger over the live scene.
       if (fade > 0) {
-        const now = performance.now();
-        // A prewarmed document can spend minutes parked on its first frame.
-        // While starting, let the first source arrive before fading to paper.
-        if (motion.matches || now - fadeAt > 2000) fade = 0;
-        else if (opacity > 0 || now - bootAt > FADE_MS) {
-          fade = Math.max(0, fade - Math.min(now - fadeAt, 1000 / FOREGROUND_AMBIENT_FPS) / FADE_MS);
-        }
-        fadeAt = now;
+        fade = motion.matches ? 0 : Math.max(0, 1 - (performance.now() - bootAt) / FADE_MS);
       }
       signature.push(fade);
       fading ||= fade > 0;

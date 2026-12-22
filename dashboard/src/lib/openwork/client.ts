@@ -6,6 +6,8 @@
 // starts the turn itself. One call is therefore the whole trigger, and the
 // transcript is read back from the messages endpoint afterwards.
 
+import { readRuntimeResponseBytes, readRuntimeResponseJson, RuntimeResponseFormatError } from "../runtime-response-json.ts";
+
 export interface OpenworkConnection {
   serverUrl: string;
   token: string;
@@ -78,30 +80,13 @@ async function request<T>(
   const maximumBytes = response.ok
     ? options.maximumBytes ?? MAX_JSON_RESPONSE_BYTES
     : MAX_ERROR_BYTES;
-  const declared = response.headers.get("content-length");
-  if (declared !== null && (!/^\d+$/u.test(declared) || Number(declared) > maximumBytes)) {
-    await response.body?.cancel().catch(() => undefined);
-    throw new OpenworkApiError("response exceeded its bound", 502);
+  let text: string;
+  try {
+    text = new TextDecoder().decode(await readRuntimeResponseBytes(response, maximumBytes, "OpenWork"));
+  } catch (error) {
+    if (error instanceof RuntimeResponseFormatError) throw new OpenworkApiError("response exceeded its bound", 502);
+    throw error;
   }
-  const reader = response.body?.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  if (reader) {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maximumBytes) {
-        await reader.cancel().catch(() => undefined);
-        throw new OpenworkApiError("response exceeded its bound", 502);
-      }
-      chunks.push(value);
-    }
-  }
-  const text = Buffer.concat(
-    chunks.map((chunk) => Buffer.from(chunk)),
-    total,
-  ).toString("utf8");
   if (!response.ok) {
     // The server answers errors as {error, message}; fall back to the body so a
     // proxy's HTML error page is still readable in a chat event.
@@ -255,7 +240,7 @@ export async function openArtifact(
     },
   );
   if (!response.ok) {
-    await response.body?.cancel().catch(() => undefined);
+    void response.body?.cancel().catch(() => undefined);
     throw new OpenworkApiError(`artifact could not be read (${response.status})`, response.status);
   }
   const declared = response.headers.get("content-length");
@@ -265,7 +250,7 @@ export async function openArtifact(
     (declared !== null && declaredSize === null) ||
     (declaredSize !== null && declaredSize > options.maximumBytes)
   ) {
-    await response.body?.cancel().catch(() => undefined);
+    void response.body?.cancel().catch(() => undefined);
     throw new OpenworkApiError("artifact exceeded its bound", 502);
   }
   return {
@@ -284,8 +269,13 @@ export async function health(
     const response = await fetch(new URL("/health", serverUrl), {
       signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
     });
-    if (!response.ok) return { ok: false };
-    const body = (await response.json()) as { version?: unknown; opencodeVersion?: unknown };
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined);
+      return { ok: false };
+    }
+    const body = await readRuntimeResponseJson(response, MAX_JSON_RESPONSE_BYTES, "OpenWork") as {
+      version?: unknown; opencodeVersion?: unknown;
+    };
     return {
       ok: true,
       ...(typeof body.version === "string" ? { version: body.version } : {}),

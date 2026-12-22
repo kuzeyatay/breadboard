@@ -48,6 +48,16 @@ export default defineConfig({
       testMatch: /packaged\/.*\.spec\.ts/,
     },
     {
+      name: "packaged-session",
+      testMatch: /packaged-session\/.*\.spec\.ts/,
+      timeout: 90 * 60_000,
+    },
+    {
+      name: "repo-session",
+      testMatch: /packaged-session\/.*\.spec\.ts/,
+      timeout: 90 * 60_000,
+    },
+    {
       // One sealed package, one production-required profile, and the complete
       // frozen inventory. The observation contract supplies the stricter
       // twelve-hour freshness ceiling; the spec stops at eleven hours so an

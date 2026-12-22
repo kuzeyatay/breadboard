@@ -53,6 +53,7 @@ async function withQueuePage(check) {
             },
           });
           window.queue = queue.queueFollowUp; window.busy = setBusy; window.chat = setChat;
+          window.steerNext = queue.steerNext;
           return <div><main><IntermediateTurn live={busy} notes={[]} answer="" corrections={queue.pendingSteers} renderPanel={()=>null}/></main>{queue.headerContent}<textarea aria-label="Message draft"/><input aria-label="Search"/></div>;
         }
         createRoot(document.getElementById('root')).render(<App/>);`,
@@ -296,6 +297,10 @@ test("Steer pressed before the turn can take it is held, shown as waiting, and n
     await page.evaluate(() => { window.external(true); window.queue("For after the run"); });
     await page.getByRole("button", { name: "Steer the active response with: For after the run", exact: true }).click();
     await page.getByRole("button", { name: "Waiting for the run to finish: For after the run", exact: true }).waitFor();
+    await page.evaluate(() => window.steerNext());
+    await page.getByRole("button", { name: "Waiting for the run to finish: Earlier follow-up", exact: true }).waitFor();
+    await page.evaluate(() => window.steerNext());
+    assert.equal(await page.locator("[data-steer-held]").count(), 2, "advancing never withdraws a waiting steer");
     assert.doesNotMatch(await page.locator("body").innerText(), /cannot|could not|moved on|failed/i);
   });
 });

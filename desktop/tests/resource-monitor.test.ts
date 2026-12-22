@@ -184,6 +184,67 @@ test("a failing provider surfaces the error and takes no action", async () => {
   monitor.stop();
 });
 
+for (const replacementPid of [77, 78]) {
+  test("a sample from the previous registration cannot stop a replacement at pid " + replacementPid, async t => {
+    const { breaches, onBreach } = collector();
+    const monitor = new ResourceMonitor({
+      provider: { async sample([pid]) {
+        return new Map([[pid!, { pid: pid!, sampledAt: Date.now(), descendantCount: 0, treePrivateBytes: 300 * MB }]]);
+      } },
+      onBreach,
+    });
+    t.after(() => monitor.stop());
+    const limit = budget({ consecutiveSamplesBeforeAction: 1 });
+    monitor.watch("restarting", 77, limit);
+    const previous = monitor.tick();
+    monitor.watch("restarting", replacementPid, limit);
+    await previous;
+    assert.equal(breaches.length, 0);
+    assert.deepEqual(monitor.watchedServiceIds(), ["restarting"]);
+    await monitor.tick();
+    assert.equal(breaches[0]?.sample.pid, replacementPid);
+    assert.deepEqual(monitor.watchedServiceIds(), []);
+  });
+}
+
+test("a mislabelled sample cannot stop a service", async t => {
+  const { breaches, onBreach } = collector();
+  const monitor = new ResourceMonitor({
+    provider: { async sample() {
+      return new Map([[11, { pid: 12, sampledAt: Date.now(), descendantCount: 0, treePrivateBytes: 300 * MB }]]);
+    } },
+    onBreach,
+  });
+  t.after(() => monitor.stop());
+  monitor.watch("active", 11, budget({ consecutiveSamplesBeforeAction: 1 }));
+  await monitor.tick();
+  assert.deepEqual(breaches, []);
+  assert.deepEqual(monitor.watchedServiceIds(), ["active"]);
+});
+
+test("an unavailable logger and a failed listener do not reject the timer or hide other services", async t => {
+  const seen: string[] = [];
+  let first = true;
+  const monitor = new ResourceMonitor({
+    provider: { async sample(pids) {
+      if (first) { first = false; throw new Error("provider unavailable"); }
+      return new Map(pids.map(pid => [pid, { pid, sampledAt: Date.now(), descendantCount: 0, treePrivateBytes: 300 * MB }]));
+    } },
+    onBreach(event) {
+      seen.push(event.serviceId);
+      if (event.serviceId === "one") throw new Error("listener closed");
+    },
+    onError() { throw new Error("logger closed"); },
+  });
+  t.after(() => monitor.stop());
+  monitor.watch("one", 1, budget({ consecutiveSamplesBeforeAction: 1 }));
+  monitor.watch("two", 2, budget({ consecutiveSamplesBeforeAction: 1 }));
+  await monitor.tick();
+  assert.deepEqual(seen, []);
+  await monitor.tick();
+  assert.deepEqual(seen, ["one", "two"]);
+});
+
 test("unwatch and stop release every timer and reference", async () => {
   const { onBreach } = collector();
   const monitor = new ResourceMonitor({

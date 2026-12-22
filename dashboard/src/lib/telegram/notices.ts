@@ -67,10 +67,10 @@ export function noticeNote(notice: ChatNotificationRecord): OwnerNote {
     const description = oneLine(notice.approval.description);
     return {
       event:
-        "You need their approval before continuing in another chat. Name the task and the exact action you are waiting to take. Make clear it has not happened yet.",
+        "You need their approval before continuing in another chat. Name the task and the exact action you are waiting to take. Make clear it has not happened yet. Ask them to review the request in Breadboard on their computer. A chat reply cannot grant this approval.",
       facts: { chat: subject, wantsTo: description },
-      mustInclude: [subject, gist(description, 160)],
-      fallback: `I need your approval before I continue in ${chat}.\n\n${description}`,
+      mustInclude: [subject, gist(description, 160), "Breadboard"],
+      fallback: `I need your approval before I continue in ${chat}.\n\n${description}\n\nOpen Breadboard on your computer to review the request.`,
       maxChars: 1_200,
     };
   }
@@ -101,10 +101,11 @@ export function noticeNote(notice: ChatNotificationRecord): OwnerNote {
   const hasMore = plainAnswer(answer) !== summary;
   return {
     event:
-      "You finished a reply in another chat. Lead with the actual answer, name the subject naturally and keep the detail that matters to them. A finished reply alone doesn't prove the task succeeded. Do not paste the whole answer or give a status report. Only offer to share more here if you left out useful detail.",
-    facts: { chat: subject, answer: answer.slice(0, ANSWER_FACT_CHARS) },
+      "You finished a reply in another chat. Give the actual answer in the context of what they asked. A bot's name alone doesn't identify the task. For a short answer like 'yes', say what it means for their question in the same sentence. A finished reply alone doesn't prove the task succeeded. Do not paste the whole answer or give a status report. Only offer to share more here if you left out useful detail.",
+    facts: { chat: subject, ...(task ? { task } : {}), answer: answer.slice(0, ANSWER_FACT_CHARS) },
     mustInclude: [subject],
-    fallback: hasMore ? `${summary}\n\nWant the rest of my answer from ${chat} here?`
+    fallback: task ? `You asked “${task}” in ${chat}.\n\n${summary}${hasMore ? "\n\nWant the rest of the answer here?" : ""}`
+      : hasMore ? `${summary}\n\nWant the rest of my answer from ${chat} here?`
       : [summary, `I left my reply in ${chat}.`].filter(Boolean).join("\n\n"),
   };
 }

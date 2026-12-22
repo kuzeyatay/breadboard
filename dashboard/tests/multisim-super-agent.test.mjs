@@ -41,10 +41,20 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
   }
   return nextResolve(specifier, context);
 } });
-const { loadSuperAgentInventory, renderSuperAgentDirective } = await import("../src/lib/hermes/super-agent.ts");
+const { loadSuperAgentInventory, renderSuperAgentDirective, renderSuperAgentTurnFocus } = await import("../src/lib/hermes/super-agent.ts");
 hooks.deregister();
 
 for (const surface of ["dashboard_terminal", "garden_chat"]) {
+  test(`irrelevant skills stay discoverable without filling an ordinary ${surface} question`, async () => {
+    const inventory = request => loadSuperAgentInventory({ userId: 3, surface, request });
+    const unrelated = await inventory("Why did this happen?");
+    const match = await inventory("Build a Multisim circuit with a low noise amplifier");
+    assert.equal(renderSuperAgentTurnFocus(unrelated),"");
+    assert.match(renderSuperAgentTurnFocus(match), /multisim-agent/);
+    assert.doesNotMatch(renderSuperAgentTurnFocus(match),/a-document-\d/);
+    assert.equal(renderSuperAgentDirective(unrelated),renderSuperAgentDirective(match));
+    for (const slug of match.skillSlugs) assert.ok(renderSuperAgentDirective(unrelated).includes(slug),slug);
+  });
   test(`Super Agent discovers Multisim and grants its native tool on ${surface}`, async () => {
     const request = "Create a low noise amplifier with 20dB gain";
     const skill = listApprovedSkills(surface).find((entry) => entry.slug === "multisim-agent");

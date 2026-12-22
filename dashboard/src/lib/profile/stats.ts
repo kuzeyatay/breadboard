@@ -236,7 +236,7 @@ export type AuditKind = "agent_run" | "artifact" | "memory" | "scheduled_chat";
 
 export interface AuditEntry {
   kind: AuditKind;
-  /** Local-time stamp, already normalized to ISO-ish for sorting. */
+  /** Source timestamp, either SQLite UTC or an ISO date with an offset. */
   at: string;
   title: string;
   detail: string | null;

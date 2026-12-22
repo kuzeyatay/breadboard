@@ -35,9 +35,9 @@ export function googleSignInDestination(url: string, currentPage?: string): stri
 /** Leave Google's refusal page for the system browser. A refusal Google shows
  * without a cancellable navigation is still handed off, once per page. */
 export function attachGoogleSignInHandoff(contents: WebContents, open: (url: string) => void,
-  currentPage: () => string = () => contents.getURL()): void {
+  currentPage: () => string = () => contents.getURL(), enabled: () => boolean = () => true): void {
   const handoff = (event: Electron.Event | null, url: string) => {
-    if (event?.defaultPrevented || contents.isDestroyed()) return;
+    if (event?.defaultPrevented || contents.isDestroyed() || !enabled()) return;
     const target = googleSignInDestination(url, currentPage());
     if (!target) return;
     event?.preventDefault();

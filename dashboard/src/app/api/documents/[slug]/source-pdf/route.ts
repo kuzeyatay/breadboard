@@ -1,6 +1,7 @@
 import { externalRuntimePath as path } from "@/lib/external-runtime-path";
 import { NextResponse } from "next/server";
 import { fileContentResponse } from "@/lib/file-content-response";
+import { streamOwnedBytes } from "@/lib/node-stream-to-web";
 import {
   externalRuntimeFilesystem as fs,
   externalRuntimeStat,
@@ -235,13 +236,13 @@ function savedPdfResponse(
     const slice = request.method === "HEAD" ? null : db.prepare(
       "SELECT substr(pdf_data, ?, ?) FROM pdf_document_edits WHERE id = ?",
     ).pluck().get(start + 1, length, savedPdf.id) as Buffer<ArrayBuffer>;
-    return new Response(slice, { status: 206, headers });
+    return new Response(streamOwnedBytes(slice), { status: 206, headers });
   }
   headers.set("Content-Length", String(size));
   const body = request.method === "HEAD" ? null : db.prepare(
     "SELECT pdf_data FROM pdf_document_edits WHERE id = ?",
   ).pluck().get(savedPdf.id) as Buffer<ArrayBuffer>;
-  return new Response(body, { headers });
+  return new Response(streamOwnedBytes(body), { headers });
 }
 
 /** The stored document, streamed rather than read whole into memory. */

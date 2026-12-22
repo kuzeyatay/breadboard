@@ -2,9 +2,32 @@
 
 import json
 from types import SimpleNamespace
+import pytest
 
 import plugins.breadboard as breadboard
 from plugins.breadboard.garden_revision_reads import GardenRevisionReads
+
+
+def test_next_read_preserves_page_identity_and_exact_revision_receipt():
+    reads = GardenRevisionReads()
+    session = ("study", "main")
+    first = {"slug": "lesson"}
+    full = {"gardenId": "lab", "relPath": "notes/lesson.md", "totalChars": 6}
+    tail = {"gardenId": "lab", "slug": "notes/lesson.md", "offset": 3}
+    initial = reads.remember(session, first, {**full, "content": "𝑎=", "offset": 0, "next": tail})
+    assert "revisionBodyReadId" not in initial
+    for changed in [{"gardenId": "elsewhere"}, {"relPath": "more/lesson.md"}]:
+        partial = reads.remember(session, first, {**full, **changed, "content": "bad", "offset": 3})
+        assert "revisionBodyReadId" not in partial
+    final = reads.remember(session, initial["next"], {**full, "content": "3 m", "offset": 3})
+    args = {"gardenId": "lab", "pageSlug": "notes/lesson", "originalBodyReadId": final["revisionBodyReadId"]}
+    assert reads.resolve(session, args)["originalText"] == "𝑎=3 m"
+    assert reads.resolve(session, {"pageSlug": "lesson", "originalBodyReadId": args["originalBodyReadId"]})["originalText"] == "𝑎=3 m"
+    for changed in [{"gardenId": "elsewhere"}, {"pageSlug": "more/lesson.md"}]:
+        with pytest.raises(ValueError):
+            reads.resolve(session, {**args, **changed})
+    with pytest.raises(ValueError):
+        reads.resolve(("study", "another"), args)
 
 
 def test_cross_garden_search_forwards_scope_and_citations(monkeypatch):

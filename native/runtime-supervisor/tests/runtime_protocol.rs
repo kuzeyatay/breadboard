@@ -478,6 +478,117 @@ mod windows {
     }
 
     #[test]
+    #[ignore = "private child invoked by the Windows console shutdown tests"]
+    fn service_signal_target() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use windows_sys::Win32::System::Console::{SetConsoleCtrlHandler, CTRL_C_EVENT};
+        static STOP: AtomicBool = AtomicBool::new(false);
+        unsafe extern "system" fn stop(signal: u32) -> i32 {
+            if signal != CTRL_C_EVENT {
+                return 0;
+            }
+            STOP.store(true, Ordering::Release);
+            1
+        }
+        // Only run inside a marked disposable service directory, even if a
+        // caller chooses to run all ignored tests. No real service or camera.
+        let Ok(profile) = fs::read_to_string("private-signal-test") else {
+            return;
+        };
+        assert!(matches!(profile.as_str(), "recall" | "comfyui"));
+        assert_ne!(unsafe { SetConsoleCtrlHandler(Some(stop), 1) }, 0);
+        let launcher = profile == "comfyui" && std::env::var_os("QA_INTERPRETER_CHILD").is_none();
+        let interpreter = if launcher {
+            // A Windows virtual environment launcher waits on the real
+            // interpreter, which inherits the service console and job.
+            Some(
+                std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--ignored", "--exact", "windows::service_signal_target"])
+                    .env("QA_INTERPRETER_CHILD", "1")
+                    .spawn()
+                    .unwrap(),
+            )
+        } else {
+            fs::write("target-ready", b"ready").unwrap();
+            None
+        };
+        let start = Instant::now();
+        while !STOP.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(12) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(STOP.load(Ordering::Acquire));
+        if let Some(mut child) = interpreter {
+            assert!(child.wait().unwrap().success());
+            fs::write("launcher-closed", b"closed").unwrap();
+        } else {
+            fs::write("closed-cleanly", b"closed").unwrap();
+        }
+    }
+
+    #[test]
+    fn recall_stops_via_its_own_console() {
+        check_private_console_stop("recall");
+    }
+
+    #[test]
+    fn managed_python_stops_both_the_launcher_and_interpreter() {
+        check_private_console_stop("comfyui");
+    }
+
+    fn check_private_console_stop(profile: &str) {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("private-signal-test"), profile).unwrap();
+        let mut child = helper()
+            .creation_flags(CREATE_NO_WINDOW)
+            .args([
+                "--environment-profile",
+                profile,
+                "--graceful-timeout-ms",
+                "2500",
+                "--cwd",
+            ])
+            .arg(dir.path())
+            .arg("--")
+            .arg(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "windows::service_signal_target"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        activate(&mut child);
+        let start = Instant::now();
+        while !dir.path().join("target-ready").exists() {
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "test target could not start"
+            );
+            assert!(start.elapsed() < Duration::from_secs(15));
+            thread::sleep(Duration::from_millis(20));
+        }
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(b"{\"type\":\"stop\",\"force\":false}\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        let events = events(&output.stdout);
+        let exit = events.iter().find(|event| event["type"] == "exit").unwrap();
+        assert_eq!(exit["stopOutcome"], "graceful");
+        assert_eq!(exit["targetExitCode"], 0);
+        assert_eq!(
+            fs::read(dir.path().join("closed-cleanly")).unwrap(),
+            b"closed"
+        );
+        assert_eq!(
+            dir.path().join("launcher-closed").exists(),
+            profile == "comfyui"
+        );
+    }
+
+    #[test]
     fn graceful_stop_is_forwarded_to_the_target_before_forcing() {
         let script = "$line = [Console]::In.ReadLine(); if ($line -eq '{\"type\":\"stop\",\"force\":false}') { [Console]::Out.WriteLine('graceful-stop-received'); exit 0 }; exit 9";
         let mut child = helper()

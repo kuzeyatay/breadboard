@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import BreadboardLoader from "./breadboard-loader";
 import { releaseCanvasPixels } from "./canvas-resource";
+import { createThumbnailCache, type Thumbnail } from "./attachment-thumbnail-cache";
 import AttachmentPreviewDialog, {
   type AttachmentPreviewSource,
 } from "@/app/components/attachment-preview-dialog";
@@ -158,13 +160,7 @@ export function FileKindIcon({
 /* Thumbnails                                                                */
 /* ------------------------------------------------------------------------ */
 
-type Thumbnail =
-  | { kind: "image"; src: string }
-  | { kind: "sheet"; rows: string[][]; bold: boolean[][]; numeric: boolean[][] }
-  | { kind: "lines"; lines: { text: string; heading: boolean }[]; mono: boolean }
-  | { kind: "none" };
-
-const thumbnailCache = new Map<string, Promise<Thumbnail>>();
+const acquireThumbnail = createThumbnailCache();
 
 type PdfJsModule = typeof import("pdfjs-dist");
 let pdfjsPromise: Promise<PdfJsModule> | null = null;
@@ -401,20 +397,13 @@ function useThumbnail(source: AttachmentPreviewSource | null): Thumbnail | null 
   useEffect(() => {
     if (!source) return;
     let cancelled = false;
-    let pending = thumbnailCache.get(key);
-    if (!pending) {
-      pending = buildThumbnail(source).catch((): Thumbnail => {
-        // A failed read may succeed later (the upload may still be landing).
-        thumbnailCache.delete(key);
-        return { kind: "none" };
-      });
-      thumbnailCache.set(key, pending);
-    }
-    void pending.then((value) => {
+    const preview = acquireThumbnail(key, () => buildThumbnail(source));
+    void preview.promise.then((value) => {
       if (!cancelled) setState({ key, value });
     });
     return () => {
       cancelled = true;
+      preview.release();
     };
     // `source` is identified by `key`; a new object with the same key is the same file.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -510,7 +499,7 @@ export function ComposerDocumentCard({
   source,
   title,
   onRemove,
-  removeDisabled,
+  pending = false,
 }: {
   name: string;
   format?: string;
@@ -520,15 +509,21 @@ export function ComposerDocumentCard({
   source: AttachmentPreviewSource | null;
   title?: string;
   onRemove?: () => void;
-  removeDisabled?: boolean;
+  pending?: boolean;
 }) {
   const kind = kindOverride ?? attachmentFileKind(name, format);
   const thumbnail = useThumbnail(source);
   const body = (
     <>
-      <span className="absolute inset-0">
-        <ThumbnailBody thumbnail={source ? thumbnail : { kind: "none" }} kind={kind} />
-      </span>
+      {pending ? (
+        <span className="absolute inset-x-0 top-0 bottom-9 grid place-items-center bg-[var(--paper-raised)]">
+          <BreadboardLoader className="h-8 w-8" label={`Uploading ${name}`} />
+        </span>
+      ) : (
+        <span className="absolute inset-0">
+          <ThumbnailBody thumbnail={source ? thumbnail : { kind: "none" }} kind={kind} />
+        </span>
+      )}
       <span className="absolute inset-x-0 bottom-0 flex h-9 items-center gap-1.5 border-t border-[var(--line)] bg-[var(--paper-surface)] px-2">
         <FileKindIcon kind={kind} className="h-4 w-4" />
         <span className="min-w-0 flex-1 truncate text-left text-xs text-[var(--ink)]">{name}</span>
@@ -537,7 +532,7 @@ export function ComposerDocumentCard({
   );
   const frame = `relative block ${COMPOSER_ATTACHMENT_TILE_SIZE} overflow-hidden rounded-2xl border border-[var(--line)] bg-white`;
   return (
-    <div className="group relative shrink-0" data-testid="composer-document-card">
+    <div className="group relative shrink-0" data-testid="composer-document-card" aria-busy={pending || undefined}>
       {source ? (
         <AttachmentPreviewDialog
           source={source}
@@ -555,7 +550,6 @@ export function ComposerDocumentCard({
         <button
           type="button"
           onClick={onRemove}
-          disabled={removeDisabled}
           className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--paper-raised)] text-[var(--ink)] opacity-0 shadow-[var(--neu-soft-shadow)] transition hover:bg-[var(--paper-strong)] focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[var(--botanical)] group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
           aria-label={`Remove ${name}`}
         >

@@ -11,6 +11,7 @@ import {
 } from 'react';
 import Link from 'next/link';
 import { RefreshCw } from 'lucide-react';
+import { presentedInterval } from '@/lib/presented-work';
 import LinkContextMenu from './link-context-menu';
 import RailDivider from './hermes/rail-divider';
 import ThoughtTopologyLoadingDots from './thought-topology-loading-dots';
@@ -426,22 +427,17 @@ function KnowledgeGraph({
       }
     };
 
-    const checkWhenVisible = () => {
-      if (document.visibilityState === 'visible') void checkFreshness();
-    };
     refreshTopologyRef.current = checkFreshness;
     void checkFreshness();
-    const timer = window.setInterval(checkFreshness, MAP_PREVIEW_FRESHNESS_POLL_MS);
-    window.addEventListener('focus', checkFreshness);
+    const poll = presentedInterval(checkFreshness, MAP_PREVIEW_FRESHNESS_POLL_MS, {
+      deferCovered: true, focus: true,
+    });
     window.addEventListener('online', checkFreshness);
-    document.addEventListener('visibilitychange', checkWhenVisible);
     return () => {
       disposed = true;
       controller.abort();
-      window.clearInterval(timer);
-      window.removeEventListener('focus', checkFreshness);
+      poll.stop();
       window.removeEventListener('online', checkFreshness);
-      document.removeEventListener('visibilitychange', checkWhenVisible);
     };
   }, [clusterSlug, showInternalConceptGraph, refreshKey, sidebarOpen]);
 

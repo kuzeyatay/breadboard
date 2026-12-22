@@ -9,6 +9,7 @@ import { preserveInlineQuestionMessages } from "@/lib/conversations/garden-inlin
 import { readGardenResponseData } from "@/lib/hermes/garden-response-stream";
 import { loadHermesSessionDetail } from "@/lib/hermes/session-client";
 import { isAgentModeEnabled, isSuperAgentEnabled } from "../use-agent-mode";
+import { DECISIONS_MODEL } from "@/lib/ai-models";
 import { isYoloModeEnabled } from "../use-yolo-mode";
 import { isDirectModeEnabled } from "../use-direct-mode";
 import { isPersonalizeEnabled } from "../use-personalize";
@@ -125,7 +126,7 @@ export function useInlineAgentQuestions(input: {
         : selection.sourceUrl ? await currentBrowserTerminalAccess() : undefined;
       signal.throwIfAborted();
       Object.assign(user, { attachments: chatMessageAttachments(attachments), attachmentNames: attachments.map(item => item.name) });
-      const agentMode = isAgentModeEnabled();
+      const agentMode = options.model !== DECISIONS_MODEL && isAgentModeEnabled();
       run.dispatched = true;
       publish();
       // Do not abort dispatch mid-reservation. Stop is repeated once it settles.

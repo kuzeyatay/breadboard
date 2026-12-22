@@ -32,6 +32,14 @@ export const PRE_DISPATCH_STREAM_TIMEOUT_MS = 120_000;
 export const SILENT_STREAM_TIMEOUT_MS = 120_000;
 
 /**
+ * The same bound for a pump that adopted a run whose owner went away. The
+ * runtime re-reports a turn it is still running every ten seconds, so silence
+ * this long means it lost the turn (it restarted with Breadboard). Waiting the
+ * full first-output window only delayed the retry (2026-12-16).
+ */
+export const TAKEN_OVER_SILENT_TIMEOUT_MS = 45_000;
+
+/**
  * How long a turn that has already streamed may go completely quiet.
  *
  * The Hermes adapter polls the durable turn result whenever the live stream is
@@ -124,6 +132,8 @@ export function streamSupervisorDecision(input: {
   awaitingPermission?: boolean;
   /** Age of the durable run, used only while its prompt is still unsubmitted. */
   runAgeMs?: number;
+  /** This pump adopted the run after its owner went away. */
+  takenOver?: boolean;
 }): StreamSupervisorDecision | null {
   if (input.finalized) return null;
 
@@ -152,6 +162,7 @@ export function streamSupervisorDecision(input: {
     return quietFor < bound ? null : { kind: "inactivity_timeout" };
   }
 
-  if (input.elapsedMs < SILENT_STREAM_TIMEOUT_MS) return null;
+  const silentBound = input.takenOver ? TAKEN_OVER_SILENT_TIMEOUT_MS : SILENT_STREAM_TIMEOUT_MS;
+  if (input.elapsedMs < silentBound) return null;
   return { kind: "silent_timeout" };
 }

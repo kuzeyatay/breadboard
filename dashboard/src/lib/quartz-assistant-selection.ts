@@ -1,4 +1,4 @@
-import { SELECTED_TEXT_SCOPE_PROMPT, chatTextSelectionQuestionPrompt, earlierQuestionContext, type ChatTextSelectionReference, type EarlierQuestion } from "./chat-text-selection.ts";
+import { SELECTED_TEXT_SCOPE_PROMPT, chatTextSelectionQuestionPrompt, earlierQuestionContext, selectionPrefix, selectionResponseExcerpt, type ChatTextSelectionReference, type EarlierQuestion } from "./chat-text-selection.ts";
 import { normalizeChatMessageAttachments, reusableChatAttachments, type ChatAttachment } from "./chat-attachments.ts";
 
 export type QuartzAssistantSelectionMode = "chat" | "inline";
@@ -65,7 +65,7 @@ export function normalizeQuartzAssistantSelection(
       : requestId;
   const mode = record.mode === "inline" ? "inline" : "chat";
   const text = boundedText(record.text, MAX_SELECTION_CHARS)?.trim() ?? "";
-  const prefix = boundedText(record.prefix, MAX_CONTEXT_CHARS);
+  const prefix = selectionPrefix(record.prefix, MAX_CONTEXT_CHARS);
   const suffix = boundedText(record.suffix, MAX_CONTEXT_CHARS);
   const pageSlug = boundedText(record.pageSlug, 400)?.trim();
   const question = boundedText(record.question, 8_000)?.trim();
@@ -166,11 +166,19 @@ export function quartzAssistantSelectionQuestionPrompt(
   value: unknown,
   textSelection?: ChatTextSelectionReference | null,
   earlierQuestion?: EarlierQuestion,
+  selectedSource?: string,
 ): string {
   // A whole-message reply keeps the Terminal quote, even beyond the reader's excerpt limit.
   if (textSelection?.wholeMessage) return chatTextSelectionQuestionPrompt(question, textSelection, undefined, [], earlierQuestion);
-  const context = quartzAssistantSelectionPromptContext(value, textSelection?.mode === "inline" ? earlierQuestion : undefined);
-  if (!context && textSelection) return chatTextSelectionQuestionPrompt(question, textSelection, undefined, [], earlierQuestion);
+  // The client's preview starts at the top of the answer and stops at 20k
+  // characters. A later selection needs its actual neighbours. The caller
+  // supplies the published answer only on a scoped, reopenable local turn.
+  const preview = selectedSource && textSelection ? normalizeQuartzAssistantSelection(value) : null;
+  const local = preview && textSelection && selectedSource && preview.sourceMessageId === textSelection.sourceMessageId &&
+    preview.text === textSelection.quote
+    ? { ...preview, sourceResponse: selectionResponseExcerpt(selectedSource, textSelection) } : value;
+  const context = quartzAssistantSelectionPromptContext(local, textSelection?.mode === "inline" ? earlierQuestion : undefined);
+  if (!context && textSelection) return chatTextSelectionQuestionPrompt(question, textSelection, selectedSource, [], earlierQuestion);
   if (!context) return question;
   return [
     context,

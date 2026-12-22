@@ -12,6 +12,8 @@ import { externalRuntimeFilesystem as fs } from "../external-runtime-filesystem.
 import { dashboardDataDir } from "../runtime-paths.ts";
 
 const MAX_GENERATED_IMAGE_BYTES = 32 * 1024 * 1024;
+// One base64 image plus its event envelope, prompt and provider metadata.
+const MAX_IMAGE_EVENT_BYTES = 4 * Math.ceil(MAX_GENERATED_IMAGE_BYTES / 3) + 1024 * 1024;
 const IMAGE_GENERATION_TIMEOUT_MS = 6 * 60_000;
 
 export class ArtifactImageServiceError extends Error {
@@ -42,12 +44,14 @@ function describeReset(resetsInSeconds: unknown): string {
  * upstream message rather than being flattened into "unavailable".
  */
 function imageProviderError(error: unknown): ArtifactImageServiceError {
+  if (error instanceof ArtifactImageServiceError) return error;
   const record = (error ?? {}) as {
     status?: unknown;
     message?: unknown;
     error?: { message?: unknown; type?: unknown; resets_in_seconds?: unknown };
   };
-  const status = typeof record.status === "number" ? record.status : 502;
+  const status = typeof record.status === "number" && Number.isInteger(record.status) &&
+    record.status >= 400 && record.status <= 599 ? record.status : 502;
   const upstream =
     typeof record.error?.message === "string" && record.error.message.trim()
       ? record.error.message.trim()
@@ -127,6 +131,91 @@ function imageResultFromOutput(output: unknown): {
   return null;
 }
 
+function invalidImageSize() {
+  return new ArtifactImageServiceError(
+    502,
+    "image_generation_invalid_size",
+    "The image provider returned an image with an unsupported size.",
+  );
+}
+
+// The SDK concatenates and rescans the entire incomplete event on each
+// network read. Hand it a whole event at a time, retaining the original bytes
+// (including UTF-8 split across reads). The SDK still parses the SSE and JSON.
+function imageEvents(body: ReadableStream<Uint8Array>, signal?: AbortSignal) {
+  const reader = body.getReader();
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    signal?.removeEventListener("abort", stop);
+    void reader.cancel().catch(() => undefined);
+  };
+  if (signal?.aborted) stop();
+  else signal?.addEventListener("abort", stop, { once: true });
+  let chunk: Uint8Array = new Uint8Array(0);
+  let start = 0;
+  let pending = new Uint8Array(0);
+  let used = 0;
+  let tail = 0;
+  function append(part: Uint8Array) {
+    const needed = used + part.length;
+    if (needed > MAX_IMAGE_EVENT_BYTES) throw invalidImageSize();
+    if (needed > pending.length) {
+      const grown = new Uint8Array(Math.min(MAX_IMAGE_EVENT_BYTES, Math.max(needed, 4096, pending.length * 2)));
+      grown.set(pending.subarray(0, used));
+      pending = grown;
+    }
+    pending.set(part, used);
+    used = needed;
+  }
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        while (!stopped) {
+          if (start === chunk.length) {
+            const read = await reader.read();
+            if (read.done) break;
+            chunk = read.value;
+            start = 0;
+          }
+          for (let i = start; i < chunk.length; i++) {
+            tail = (tail << 8) | chunk[i]!;
+            // Match the SDK's LF LF, CR CR and CRLF CRLF event delimiters.
+            if ((tail & 0xffff) !== 0x0a0a && (tail & 0xffff) !== 0x0d0d && tail !== 0x0d0a0d0a) continue;
+            let event = chunk.subarray(start, i + 1);
+            start = i + 1;
+            tail = 0;
+            if (used) {
+              append(event);
+              event = pending.subarray(0, used);
+              pending = new Uint8Array(0);
+              used = 0;
+            }
+            if (event.length > MAX_IMAGE_EVENT_BYTES) throw invalidImageSize();
+            // The final tool item can be followed by only this sentinel.
+            // Close even if the provider leaves the socket open.
+            if (event.length <= 64 && /^data:\s*\[DONE\]\s*$/.test(new TextDecoder().decode(event))) {
+              stop();
+              controller.close();
+            } else controller.enqueue(event);
+            return;
+          }
+          append(chunk.subarray(start));
+          start = chunk.length;
+        }
+        if (!stopped && used) controller.enqueue(pending.subarray(0, used));
+        stop();
+        controller.close();
+      } catch (error) {
+        stop();
+        throw error;
+      }
+    },
+    cancel: stop,
+  }, { highWaterMark: 0 });
+}
+
 function decodeGeneratedImage(value: string): Buffer {
   const encoded = value.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, "").replace(/\s+/g, "");
   // A whole-string quantified match can exhaust V8's regexp stack on the
@@ -134,22 +223,16 @@ function decodeGeneratedImage(value: string): Buffer {
   // character instead; neither this scan nor the bounded padding match needs
   // a backtracking stack proportional to the image size.
   const payload = encoded.replace(/={1,2}$/, "");
-  if (!payload || /[^a-z0-9+/]/i.test(payload)) {
+  if (!payload || payload.length % 4 === 1 ||
+      (payload.length !== encoded.length && encoded.length % 4 !== 0) || /[^a-z0-9+/]/i.test(payload)) {
     throw new ArtifactImageServiceError(
       502,
       "image_generation_invalid_result",
       "The image provider returned an invalid image.",
     );
   }
-  const buffer = Buffer.from(encoded, "base64");
-  if (buffer.byteLength === 0 || buffer.byteLength > MAX_GENERATED_IMAGE_BYTES) {
-    throw new ArtifactImageServiceError(
-      502,
-      "image_generation_invalid_size",
-      "The image provider returned an image with an unsupported size.",
-    );
-  }
-  return buffer;
+  if (Math.floor(payload.length * 3 / 4) > MAX_GENERATED_IMAGE_BYTES) throw invalidImageSize();
+  return Buffer.from(encoded, "base64");
 }
 
 /**
@@ -181,19 +264,24 @@ interface GenerateArtifactImageInput {
 }
 
 export async function generateArtifactImage(input: GenerateArtifactImageInput): Promise<ImageGenerationResult> {
+  const deadline = AbortSignal.timeout(IMAGE_GENERATION_TIMEOUT_MS);
   const signal = AbortSignal.any([
-    AbortSignal.timeout(IMAGE_GENERATION_TIMEOUT_MS),
+    deadline,
     ...(input.signal ? [input.signal] : []),
   ]);
   // The image tool can fail inside an otherwise successful Responses stream.
   // The SDK cannot retry that event. Retry this transient upstream failure once
   // before the caller switches providers; never retry decoding or persistence.
   for (let attempt = 0; ; attempt++) {
-    signal.throwIfAborted();
     try {
+      signal.throwIfAborted();
       return await generateArtifactImageAttempt({ ...input, signal });
     } catch (error) {
-      signal.throwIfAborted();
+      input.signal?.throwIfAborted();
+      if (deadline.aborted) {
+        throw new ArtifactImageServiceError(504, "image_generation_timeout",
+          "The image provider didn’t finish within six minutes. Try generating the image again.");
+      }
       if (attempt === 0 && error instanceof ArtifactImageServiceError &&
           error.code === "image_generation_upstream_internal_error") continue;
       throw error;
@@ -225,6 +313,12 @@ async function generateArtifactImageAttempt(input: GenerateArtifactImageInput): 
   const client = new OpenAI({
     baseURL: input.baseURL,
     apiKey: process.env.OPENAI_API_KEY || "local",
+    logLevel: "off",
+    fetch: async (url, init) => {
+      const response = await fetch(url, init);
+      if (!response.ok || !response.body) return response;
+      return new Response(imageEvents(response.body, input.signal), response);
+    },
   });
 
   let stream;
@@ -257,56 +351,40 @@ async function generateArtifactImageAttempt(input: GenerateArtifactImageInput): 
   }
 
   let generated: { result: string; id: string | null } | null = null;
-  // Kept only as a last resort: a partial frame is a real image, so a stream
-  // that dies after the last partial still beats failing the request.
-  let partial: { result: string; id: string | null } | null = null;
+  // A preview can precede a refusal. Only a final tool result is an image
+  // that Spaces or a chat artifact can publish.
   let refusal: string | null = null;
   let usage: unknown;
   try {
     for await (const event of stream) {
-      // Token accounting arrives with the completed response, which is normally
-      // after the image itself — so it is read before the early exit below.
-      if (event.type === "response.completed" && event.response.usage) {
+      if (event.type === "response.completed") {
         usage = event.response.usage;
+        generated ??= imageResultFromOutput(event.response.output);
+        break;
       }
-      if (generated) continue;
-      if (event.type === "response.output_item.done") {
+      if (event.type === "response.output_item.done" && !generated) {
         generated = imageResultFromItem(event.item);
-      } else if (event.type === "response.completed") {
-        generated = imageResultFromOutput(event.response.output);
+      } else if (event.type === "response.incomplete") {
+        refusal = "Image generation stopped before the image was complete. Try generating it again.";
+        break;
       } else if (event.type === "response.failed" || event.type === "error") {
         const record = event as unknown as Record<string, unknown>;
         const response = record.response as { error?: { message?: unknown } } | undefined;
         const message = response?.error?.message ?? record.message;
         if (typeof message === "string" && message.trim()) refusal = message.trim();
         break;
-      } else if (event.type === "response.image_generation_call.partial_image") {
-        const record = event as unknown as Record<string, unknown>;
-        if (typeof record.partial_image_b64 === "string" && record.partial_image_b64.trim()) {
-          partial = {
-            result: record.partial_image_b64.trim(),
-            id: typeof record.item_id === "string" ? record.item_id : null,
-          };
-        }
       }
     }
   } catch (error) {
     input.signal?.throwIfAborted();
-    const providerError = imageProviderError(error);
-    if (!generated && providerError.code === "image_generation_upstream_internal_error") {
-      throw providerError;
-    }
-    if (!generated && !partial) {
-      throw providerError;
-    }
+    if (!generated) throw imageProviderError(error);
   }
 
   input.signal?.throwIfAborted();
   if (!generated && refusal && /maximum call stack size exceeded/i.test(refusal)) {
     throw new ArtifactImageServiceError(502, "image_generation_upstream_internal_error", refusal);
   }
-  const image = generated ?? partial;
-  if (!image) {
+  if (!generated) {
     throw new ArtifactImageServiceError(
       502,
       "image_generation_empty",
@@ -314,8 +392,8 @@ async function generateArtifactImageAttempt(input: GenerateArtifactImageInput): 
     );
   }
   return {
-    buffer: decodeGeneratedImage(image.result),
-    providerItemId: image.id,
+    buffer: decodeGeneratedImage(generated.result),
+    providerItemId: generated.id,
     ...(usage ? { usage } : {}),
   };
 }

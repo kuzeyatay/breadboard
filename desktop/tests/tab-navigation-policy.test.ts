@@ -14,6 +14,7 @@ test("anchoring keeps navigation within a screen, including its subpages and sta
     ["/plan", "/plan/calendar"],
     ["/buzz/channels/one", "/buzz/channels/two"],
     ["/", "/dashboard"],
+    ["/new-tab", "/terminal?terminalChat=one"],
     ["/gardens/circuits/pdf/paper", "/attachments/other/pdf#page=2"],
     ["/browser", "/browser?settings=1"],
   ]) assert.equal(isSameTabScreen(at(from!), at(to!)), true, `${from} -> ${to}`);

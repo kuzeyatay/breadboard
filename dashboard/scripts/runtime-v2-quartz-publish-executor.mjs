@@ -81,7 +81,7 @@ function hasExactKeys(value, keys) {
   );
 }
 
-function readBoundedJson(filePath, maximumBytes, label) {
+function boundedJsonSize(filePath, maximumBytes, label) {
   const metadata = fs.lstatSync(filePath);
   if (!metadata.isFile() || metadata.isSymbolicLink()) {
     fail(`${label} is not a direct regular file.`);
@@ -89,8 +89,13 @@ function readBoundedJson(filePath, maximumBytes, label) {
   if (metadata.size < 1 || metadata.size > maximumBytes) {
     fail(`${label} is outside its bounded size.`);
   }
+  return metadata.size;
+}
+
+function readBoundedJson(filePath, maximumBytes, label) {
+  const size = boundedJsonSize(filePath, maximumBytes, label);
   const bytes = fs.readFileSync(filePath);
-  if (bytes.byteLength !== metadata.size || bytes.byteLength > maximumBytes) {
+  if (bytes.byteLength !== size || bytes.byteLength > maximumBytes) {
     fail(`${label} changed while it was being read.`);
   }
   try {
@@ -1085,15 +1090,94 @@ async function overlayPreviousDirectory({
   }
 }
 
-function readContentIndex(filePath) {
-  if (!fs.existsSync(filePath)) return {};
-  const value = readBoundedJson(
-    filePath,
-    MAX_CONTENT_INDEX_BYTES,
-    "The Quartz content index",
-  );
-  if (!isRecord(value)) fail("The Quartz content index is invalid.");
-  return value;
+// Read the compact Quartz index a batch at a time. Only JSON.parse decides
+// whether a prefix is a complete group of members. A candidate boundary in
+// a nested value or a string is ignored. Large single entries and older
+// formatting remain valid. Double the retry interval after a failed parse.
+function readContentIndex(filePath, entries, excluded) {
+  if (!fs.existsSync(filePath)) return;
+  const label = "The Quartz content index";
+  const size = boundedJsonSize(filePath, MAX_CONTENT_INDEX_BYTES, label);
+  let buffer = Buffer.allocUnsafe(Math.min(size, 2 * 1024 * 1024));
+  const add = (batch) => {
+    if (!isRecord(batch)) fail(`${label} is invalid.`);
+    for (const [slug, value] of Object.entries(batch)) {
+      if (excluded && scopeContains(excluded, slug)) continue;
+      entries[slug] = value;
+    }
+  };
+  const file = fs.openSync(filePath, "r");
+  try {
+    let used = 0;
+    let read = 0;
+    while (read < size) {
+      const n = fs.readSync(file, buffer, used, buffer.length - used, null);
+      if (!n || read + n > size) fail(`${label} changed while it was being read.`);
+      read += n;
+      used += n;
+      if (read === size || used < buffer.length) continue;
+      const split = buffer.lastIndexOf('},"');
+      if (split >= 0) {
+        const comma = split + 1;
+        // Reuse the comma byte so V8 can parse a contiguous UTF-8 batch
+        // without concatenating a second string the size of the batch.
+        buffer[comma] = "}".charCodeAt(0);
+        let batch;
+        try {
+          batch = JSON.parse(buffer.toString("utf8", 0, comma + 1));
+        } catch {
+          buffer[comma] = ",".charCodeAt(0);
+        }
+        if (batch !== undefined) {
+          add(batch);
+          buffer[comma] = "{".charCodeAt(0);
+          buffer.copyWithin(0, comma, used);
+          used -= comma;
+          continue;
+        }
+      }
+      const larger = Buffer.allocUnsafe(Math.min(used * 2, used + size - read));
+      buffer.copy(larger);
+      buffer = larger;
+    }
+    let last;
+    try {
+      last = JSON.parse(buffer.toString("utf8", 0, used));
+    } catch {
+      fail(`${label} is not valid JSON.`);
+    }
+    if (fs.readSync(file, buffer, 0, 1, null)) fail(`${label} changed while it was being read.`);
+    add(last);
+  } finally {
+    fs.closeSync(file);
+  }
+}
+
+// Scope overlays run inside the worker which started Quartz. Do not retain
+// a second library-sized JSON string and UTF-8 output buffer there. Flush
+// only complete entries, so a surrogate pair cannot straddle two writes.
+function writeContentIndex(filePath, entries, slugs, metadataOnly) {
+  const file = fs.openSync(filePath, "w");
+  try {
+    let batch = "{";
+    let comma = "";
+    for (const slug of slugs) {
+      let value = entries[slug];
+      if (metadataOnly) {
+        const { content: _text, richContent: _html, ...details } = value;
+        value = { ...details, content: "" };
+      }
+      batch += comma + JSON.stringify(slug) + ":" + JSON.stringify(value);
+      comma = ",";
+      if (batch.length >= 128 * 1024) {
+        fs.writeFileSync(file, batch, "utf8");
+        batch = "";
+      }
+    }
+    fs.writeFileSync(file, batch + "}", "utf8");
+  } finally {
+    fs.closeSync(file);
+  }
 }
 
 /**
@@ -1103,25 +1187,18 @@ function readContentIndex(filePath) {
  * used to describe those roots.
  */
 function mergeContentIndex({ publicPath, stagePath, scope }) {
-  const previous = readContentIndex(path.join(publicPath, CONTENT_INDEX_RELATIVE_PATH));
   const stagedPath = path.join(stagePath, CONTENT_INDEX_RELATIVE_PATH);
-  const staged = readContentIndex(stagedPath);
-  const merged = {};
-  for (const [slug, details] of Object.entries(previous)) {
-    if (!scopeContains(scope, slug)) merged[slug] = details;
-  }
-  Object.assign(merged, staged);
+  const merged = Object.create(null);
+  readContentIndex(path.join(publicPath, CONTENT_INDEX_RELATIVE_PATH), merged, scope);
+  readContentIndex(stagedPath, merged);
   fs.mkdirSync(path.dirname(stagedPath), { recursive: true });
-  fs.writeFileSync(stagedPath, JSON.stringify(merged));
+  const slugs = Object.keys(merged);
+  writeContentIndex(stagedPath, merged, slugs, false);
   // The staged metadata initially covers only the rebuilt roots. Regenerate
   // it from the complete merged index so other Gardens remain navigable, and
   // never overwrite a hard link into the previous publication.
-  const metadata = Object.fromEntries(Object.entries(merged).map(
-    ([slug, { content: _text, richContent: _html, ...details }]) =>
-      [slug, { ...details, content: "" }],
-  ));
-  fs.writeFileSync(path.join(stagePath, CONTENT_METADATA_RELATIVE_PATH), JSON.stringify(metadata));
-  return Object.keys(merged).length;
+  writeContentIndex(path.join(stagePath, CONTENT_METADATA_RELATIVE_PATH), merged, slugs, true);
+  return slugs.length;
 }
 
 /**

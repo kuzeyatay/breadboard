@@ -4,7 +4,7 @@
 export function authReturnPath(
   value: string | null | undefined,
   origin: string,
-  fallback = "/dashboard",
+  fallback = "/terminal",
 ): string {
   try {
     const url = new URL(value || fallback, origin);

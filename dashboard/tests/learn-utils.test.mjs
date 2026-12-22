@@ -362,10 +362,9 @@ describe("learn route and council wiring", () => {
     // page for a reason the repair only half clears, and two attempts left
     // pages failing that a third or fourth pass carried.
     assert.match(learnSource, /envPositiveInt\("LEARN_MAX_PAGE_ATTEMPTS", 4\)/);
-    assert.match(learnSource, /Final-prose rules \(hard requirements\)/);
     assert.match(learnSource, /placeholderFailure/);
     assert.match(learnSource, /unfinished author-facing wording/);
-    assert.match(learnSource, /diagnostic material from the rejected draft/);
+    assert.match(learnSource, /Return a self-contained final lesson/);
     assert.match(learnSource, /Turn every unfinished or author-facing line into a self-contained learner explanation/);
   });
 
@@ -459,7 +458,7 @@ describe("learn route and council wiring", () => {
     assert.match(learnSource, /requiresReplan: Boolean\(row\.requires_replan \?\? 0\)/);
     assert.match(
       learnSource,
-      /return rethrowAfterBestEffortLearnFailureCleanup\(error, async \(\) => \{[\s\S]*?requiresReplan = learnFailureRequiresReplan\(error\);[\s\S]*?updateLearnJob\(job\.id, \{[\s\S]*?status: restorePending \? "writing_quartz" : "failed"[\s\S]*?requiresReplan,[\s\S]*?\}\);[\s\S]*?\}\);/,
+      /return (?:await )?rethrowAfterBestEffortLearnFailureCleanup\(error, async \(\) => \{[\s\S]*?requiresReplan = learnFailureRequiresReplan\(error\);[\s\S]*?updateLearnJob\(job\.id, \{[\s\S]*?status: restorePending \? "writing_quartz" : "failed"[\s\S]*?requiresReplan,[\s\S]*?\}\);[\s\S]*?\}\);/,
     );
     assert.match(
       learnSource,

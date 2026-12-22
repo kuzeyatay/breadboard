@@ -20,7 +20,7 @@ export default async function SpacesPage() {
   return <div className="flex h-screen flex-col overflow-hidden">
     <header className="breadboard-flower-navbar relative z-10 flex shrink-0 items-center justify-between gap-4 border-b border-gray-800 px-6 py-3.5">
       <NavbarFlowerWind showFlowers={getNavbarFlowers(userId)} />
-      <NavbarPath backFallback={<BackLink iconOnly fallbackHref="/new-tab" fallbackLabel="Back to home" />} />
+      <NavbarPath backFallback={<BackLink iconOnly fallbackHref="/terminal" fallbackLabel="Back to home" />} />
     </header>
     <SpacesHome ownerKey={String(userId)} />
   </div>;

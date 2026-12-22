@@ -12,6 +12,7 @@ test("Terminal glass opens the dock without polling a hidden player or remeasuri
       import React from "react";
       import { createRoot } from "react-dom/client";
       import { BrowserDock } from "./src/app/browser/browser-home-widgets";
+      import BrowserHomeCalendar from "./src/app/browser/browser-home-calendar";
       import { SpotifyAmbientProvider } from "./src/app/components/spotify-ambient-context";
       import AmbientCanvas from "./src/app/components/ambient-canvas";
       import AmbientFrameGovernorRuntime from "./src/app/components/ambient-frame-governor-runtime";
@@ -32,7 +33,8 @@ test("Terminal glass opens the dock without polling a hidden player or remeasuri
             <div className={"browser-start-page "+home.rings} data-terminal-rings/>
             <AmbientCanvas/>
             <div className={home.accessories}>
-              <div/><BrowserDock openPanel={panel} setPanelOpen={setPanelOpen}/><div/>
+              <div/><BrowserDock openPanel={panel} setPanelOpen={setPanelOpen}/>
+              <BrowserHomeCalendar open={panel==="calendar"} onOpenChange={open=>setPanelOpen("calendar",open)}/>
             </div>
           </main>
         </TerminalGlassProvider></SpotifyAmbientProvider>;
@@ -56,6 +58,7 @@ test("Terminal glass opens the dock without polling a hidden player or remeasuri
   const first = { id: "0123456789abcdefghijAB", name: "First song", artist: "Test", album: "Album", durationMs: 200000,
     uri: "spotify:track:0123456789abcdefghijAB", imageUrl: "https://widgets.test/cover/first" };
   await page.addInitScript(track => {
+    window.process = { env: {} };
     window.EventSource = class { constructor() { window.events = this; } close() {} };
     const at = Date.now() - 1000;
     localStorage.setItem("breadboard:spotify-paused-display:local", JSON.stringify({
@@ -79,6 +82,7 @@ test("Terminal glass opens the dock without polling a hidden player or remeasuri
       return route.fulfill({ contentType: "image/svg+xml", body: `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="${next ? "#2060ce" : "#c02030"}"/></svg>` });
     }
     if (url.pathname === "/api/browser/spotify") return route.fulfill({ json: { connected: true, status: "connected", history: [], playback, engine } });
+    if (url.pathname === "/api/calendar/calendars") return route.fulfill({ json: { calendars: [] } });
     if (url.pathname.startsWith("/api/")) return route.fulfill({ json: {} });
     return route.fulfill({ contentType: "text/html", body: '<!doctype html><html data-theme="dark"><link rel="stylesheet" href="/style.css"><body><div id="root"></div><script src="/app.js"></script></body></html>' });
   });
@@ -103,6 +107,41 @@ test("Terminal glass opens the dock without polling a hidden player or remeasuri
   const wallpaper = page.locator("[data-ambient-canvas]");
   await expect(wallpaper).toHaveAttribute("data-drawing", "");
   await expect(page.locator("[data-spotify-background]")).toHaveAttribute("data-color-source", "spotify");
+  const calendar = page.locator(".browser-home-calendar");
+  const weather = page.locator(".browser-dock-weather");
+  // An ancestor may still have the outgoing theme's background on the first frame.
+  await calendar.evaluate(button => {
+    button.parentElement.style.backgroundColor = "black";
+    document.documentElement.dataset.theme = "light";
+  });
+  await expect(calendar).toHaveAttribute("data-glass-tone", "light");
+  await calendar.evaluate(button => {
+    button.parentElement.style.backgroundColor = "white";
+    document.documentElement.dataset.theme = "dark";
+  });
+  await expect(calendar).toHaveAttribute("data-glass-tone", "dark");
+  await calendar.evaluate(button => button.parentElement.style.removeProperty("background-color"));
+  await calendar.hover();
+  await expect(calendar).toHaveAttribute("data-glass-tone", "dark");
+  for (const [panel, trigger] of [
+    ["calendar", calendar], ["weather", weather],
+    ["battery", page.locator(".browser-battery")], ["network", page.locator(".browser-dock-network")],
+  ]) {
+    await trigger.click();
+    const popup = page.locator(`[data-panel="${panel}"]`);
+    await expect(popup).toHaveAttribute("data-motion", "true");
+    await expect(popup.locator("[data-glass-item]").first()).toHaveCSS("opacity", "1");
+    if (panel === "weather") await expect(weather).toHaveCSS("outline-style", "none");
+  }
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-panel="network"]')).toHaveCount(0);
+  await weather.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[data-panel="weather"]')).toHaveAttribute("data-motion", "false");
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-panel="weather"]')).toHaveCount(0);
+  await expect(weather).toBeFocused();
+  await expect(weather).toHaveCSS("outline-style", "solid");
   const firstColor = await dock.evaluate(async element => {
     await Promise.allSettled(element.getAnimations().map(animation => animation.finished));
     return element.style.getPropertyValue("--browser-spotify-surface");

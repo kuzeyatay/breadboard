@@ -7,6 +7,7 @@ import { recoverPdfView } from "./pdf-sent-view.ts";
 
 export interface GardenPdfView {
   title: string;
+  documentSlug?: string;
   pageNumber: number;
   pageCount: number;
   containerRef: RefObject<HTMLElement | null>;
@@ -19,13 +20,15 @@ const frozenViews = new WeakMap<ChatAttachment, Promise<ChatAttachment[]>>();
 
 export function withGardenPdfView(view: GardenPdfView | null, attachments: readonly ChatAttachment[]): ChatAttachment[] {
   const previous = attachments.find(item => item.context === "pdf" && item.pdfPage);
-  if (!view || (previous && (frozenViews.has(previous) || previous.pdfPage?.title !== view.title))) return [...attachments];
+  if (!view || (previous && (frozenViews.has(previous) || previous.pdfPage?.title !== view.title
+    || (previous.pdfPage.documentSlug && previous.pdfPage.documentSlug !== view.documentSlug)))) return [...attachments];
   const { title, pageCount, containerRef, pdfDocumentRef } = view;
   const pageNumber = previous?.pdfPage?.pageNumber ?? view.pageNumber;
   const container = containerRef.current;
   const pdf = pdfDocumentRef.current;
   if (!container || !pdf) return [...attachments];
-  const page = { title, pageNumber, pageCount, pages: [pageNumber], text: "", documentAttached: "page-only" as const };
+  const page = { title, pageNumber, pageCount, pages: [pageNumber], text: "", documentAttached: "page-only" as const,
+    documentSlug: !pdf.annotationStorage?.size ? view.documentSlug : undefined };
   const marker = pdfViewContext(page);
   // Start the pixel copy synchronously. A stalled worker or annotation layer
   // must not hold up steering. Either source is still useful on its own.

@@ -87,7 +87,9 @@ async function copyNewest(
       if (!child.isFile()) continue;
       if (include && !include(path.relative(sourceDir, file))) continue;
       const stat = await optionalSource(fs.promises.lstat(file));
-      if (stat?.isFile() && stat.size <= budget && now - stat.mtimeMs <= maxAgeMs) entries.push({ file, stat });
+      if (stat?.isFile() && stat.nlink === 1 && stat.size <= budget && now - stat.mtimeMs <= maxAgeMs) {
+        entries.push({ file, stat });
+      }
     }
   }
   entries.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
@@ -96,7 +98,7 @@ async function copyNewest(
   for (const { file, stat } of entries) {
     if (stat.size > budget) continue;
     const target = path.join(targetDir, path.relative(sourceDir, file));
-    const written = await copySnapshot(file, target, stat, buffer);
+    const written = await copySnapshot(file, target, stat, buffer, file.toLowerCase().endsWith(".dmp"));
     if (written === undefined) continue;
     budget -= written;
     files++;
@@ -104,12 +106,15 @@ async function copyNewest(
   return files;
 }
 
-async function copySnapshot(file: string, target: string, expected: fs.Stats, buffer: Buffer): Promise<number | undefined> {
-  const source = await optionalSource(fs.promises.open(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK));
+async function copySnapshot(file: string, target: string, expected: fs.Stats, buffer: Buffer,
+    isDump: boolean): Promise<number | undefined> {
+  const source = await optionalSource(fs.promises.open(file,
+    fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | (fs.constants.O_NOFOLLOW ?? 0)));
   if (!source) return;
   try {
     const opened = await optionalSource(source.stat());
-    if (!opened?.isFile() || opened.dev !== expected.dev || opened.ino !== expected.ino) return;
+    if (!opened?.isFile() || opened.nlink !== 1 || opened.dev !== expected.dev || opened.ino !== expected.ino) return;
+    if (isDump && (!opened.size || opened.size !== expected.size || opened.mtimeMs !== expected.mtimeMs)) return;
     await fs.promises.mkdir(path.dirname(target), { recursive: true });
     const destination = await fs.promises.open(target, "wx");
     let copied = 0;
@@ -117,12 +122,17 @@ async function copySnapshot(file: string, target: string, expected: fs.Stats, bu
       // An active log can grow during export. Copy at most its enumerated size.
       while (copied < expected.size) {
         const read = await optionalSource(source.read(buffer, 0, Math.min(buffer.length, expected.size - copied), copied));
-        if (!read) break;
-        if (!read.bytesRead) return copied;
+        if (!read || !read.bytesRead) break;
         await destination.writeFile(buffer.subarray(0, read.bytesRead));
         copied += read.bytesRead;
       }
-      if (copied === expected.size) return copied;
+      // A growing log has a usable prefix. A partial minidump is misleading
+      // evidence and may point beyond the end of the exported file.
+      if (copied === expected.size) {
+        const after = await optionalSource(source.stat());
+        if (after?.nlink === 1 && (!isDump ||
+            (after.size === expected.size && after.mtimeMs === expected.mtimeMs))) return copied;
+      }
     } finally { await destination.close(); }
     await fs.promises.unlink(target);
     return undefined;

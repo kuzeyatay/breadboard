@@ -1213,7 +1213,11 @@ test("development Learn workers are detached, IPC-gated, and load the same sourc
   assert.match(hook, /registerHooks/);
   assert.match(hook, /specifier\.startsWith\("@\/"\)/);
   assert.equal(dashboardPackage.engines.node, "^22.15.0 || >=23.5.0");
-  assert.match(repositoryReadme, /Node\.js 22\.15\+, 23\.5\+, or 24\+/);
+  // The README no longer lists versions; the worker states the requirement itself.
+  assert.match(
+    fs.readFileSync(path.join(dashboardRoot, "src", "lib", "learn-background.ts"), "utf8"),
+    /Node\.js 22\.15\+, 23\.5\+, or 24\+/,
+  );
 });
 
 test("detached planning requires an explicit selection and preserves a nullable syllabus", () => {

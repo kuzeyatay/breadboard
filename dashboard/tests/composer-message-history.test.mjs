@@ -95,7 +95,8 @@ test("the composer spends the key on the walk before anything else reads it", ()
   // person is looking at — and a host's own handler is asked before us.
   assert.match(
     composer,
-    /if \(slashCommandMenuRef\.current\?\.handleKeyDown\(event\)\) return;\s*\n\s*if \(commandHubRef\.current\?\.handleKeyDown\(event\)\) return;\s*\n\s*onKeyDown\?\.\(event\);\s*\n\s*if \(event\.defaultPrevented\) return;\s*\n\s*if \(walkMessageHistory\(event\)\) return;/,
+    // (The @-mention menu and an open menu search are lists too.)
+    /if \(slashCommandMenuRef\.current\?\.handleKeyDown\(event\)\) return;\s*\n\s*(?:if \(botMentionMenuRef\.current\?\.handleKeyDown\(event\)\) return;\s*\n\s*)?if \(commandHubRef\.current\?\.handleKeyDown\(event\)\) return;\s*\n\s*(?:if \(menuSearch\) \{[^}]*\}\s*\n\s*)?onKeyDown\?\.\(event\);\s*\n\s*if \(event\.defaultPrevented\) return;\s*\n\s*if \(walkMessageHistory\(event\)\) return;/,
   );
 
   // A modifier makes the arrow mean selection or a jump, never recall.

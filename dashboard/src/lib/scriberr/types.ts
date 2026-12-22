@@ -205,7 +205,7 @@ export interface PublicVideoTranscriptionJob {
 }
 
 export function publicVideoTranscriptionJob(
-  job: VideoTranscriptionJob,
+  job: PublicVideoTranscriptionJob,
 ): PublicVideoTranscriptionJob {
   return {
     id: job.id,

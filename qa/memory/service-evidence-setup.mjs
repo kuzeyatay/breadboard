@@ -11,7 +11,33 @@ export function serviceNeedsSetup(id) {
 }
 
 // The caller obtains this loopback origin from its own freshly launched, PID-verified Runtime.
+// Each private dashboard allows one registration. If login or the capture
+// opt-out fails, a later service can retry with the same account. Never adopt
+// a pre-existing account or reuse a failed setup promise.
+export function createServiceSetupProfile(origin, signal) {
+  const account = { password: randomBytes(32).toString("base64url"), created: false };
+  let session;
+  return {
+    async open() {
+      signal.throwIfAborted();
+      session ??= openServiceSetupSession(origin, signal, account).catch(error => {
+        session = undefined;
+        throw error;
+      });
+      return session;
+    },
+    async close() {
+      const active = await session?.catch(() => undefined);
+      await active?.close();
+    },
+  };
+}
+
 export async function freshServiceSetupSession(origin, signal) {
+  return createServiceSetupProfile(origin, signal).open();
+}
+
+async function openServiceSetupSession(origin, signal, account) {
   const url = new URL(origin);
   if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || url.origin !== origin || !url.port) {
     throw new Error("Setup requires the private packaged dashboard origin.");
@@ -41,13 +67,16 @@ export async function freshServiceSetupSession(origin, signal) {
     await client.dispose();
   }
   try {
-    const password = randomBytes(32).toString("base64url");
-    const registration = await send("/api/register", { method: "POST", data: { name: "Service QA", password } });
-    if (registration.success !== true) throw new Error("The new QA account was not created.");
+    const { password } = account;
+    if (!account.created) {
+      const registration = await send("/api/register", { method: "POST", data: { name: "Service QA", password } });
+      if (registration.success !== true) throw new Error("The new QA account was not created.");
+      account.created = true;
+    }
     const { csrfToken } = await send("/api/auth/csrf");
     if (!csrfToken) throw new Error("The new QA account has no sign-in token.");
     const login = await client.post("/api/auth/callback/credentials", {
-      form: { csrfToken, password, json: "true", callbackUrl: origin + "/dashboard" }, maxRedirects: 0,
+      form: { csrfToken, password, json: "true", callbackUrl: origin + "/terminal" }, maxRedirects: 0,
     });
     try {
       if (login.status() >= 400) throw new Error(`QA sign-in returned HTTP ${login.status()}.`);

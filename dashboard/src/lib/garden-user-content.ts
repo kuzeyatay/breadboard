@@ -24,6 +24,18 @@ export function isGardenUserOrNavigationPath(relativePath: string): boolean {
 /** Validate the actual ancestors too: a user folder must not alias a source. */
 export function areGardenUserWritePaths(gardenDir: string, paths: readonly string[]): boolean {
   if (!paths.length || !paths.every(isGardenUserPath)) return false;
+  return hasDirectPaths(gardenDir, paths);
+}
+
+/** Only direct Markdown files can opt into parallel page replacement. */
+export function isGardenDocumentWritePath(gardenDir: string, relative: string): boolean {
+  const parts = relative.replace(/\\/g, "/").split("/");
+  if (parts.some(part => !part || part.startsWith(".") || /[:\0]|[. ]$/.test(part))) return false;
+  const name = parts[parts.length - 1];
+  return /\.md$/i.test(name) && !/^_?index\.md$/i.test(name) && hasDirectPaths(gardenDir, [relative]);
+}
+
+function hasDirectPaths(gardenDir: string, paths: readonly string[]): boolean {
   const root = path.resolve(gardenDir);
   if (fs.lstatSync(root, { throwIfNoEntry: false })?.isSymbolicLink()) return false;
   for (const relative of paths) {

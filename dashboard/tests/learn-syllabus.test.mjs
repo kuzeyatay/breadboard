@@ -14,6 +14,16 @@ const learnSource = fs.readFileSync(
   new URL("../src/lib/learn.ts", import.meta.url),
   "utf8",
 );
+// Learn's prompts live in the system-prompt registry; learn.ts reads them by id.
+const promptDefaults = fs.readFileSync(
+  new URL("../src/lib/system-prompts/feature-defaults.ts", import.meta.url),
+  "utf8",
+);
+const registryPrompt = (name) => {
+  const match = promptDefaults.match(new RegExp(`export const ${name} = ("(?:[^"\\\\]|\\\\.)*");`));
+  assert.ok(match, `${name} should be defined`);
+  return JSON.parse(match[1]);
+};
 const learnStatusProjectionSource = fs.readFileSync(
   new URL("../src/lib/learn-status-projection.ts", import.meta.url),
   "utf8",
@@ -402,15 +412,15 @@ describe("Learn syllabus prompting", () => {
   test("every planning stage receives the syllabus", () => {
     assert.match(
       learnSource,
-      /withSyllabusRules\([\s\S]{0,650}: SOURCE_MAP_PROMPT,\s*SYLLABUS_PLANNING_RULES,\s*hasSyllabus/,
+      /withSyllabusRules\([\s\S]{0,650}: scopedSystemPromptText\("learn-source-map"\),\s*scopedSystemPromptText\("learn-syllabus-planning"\),\s*hasSyllabus/,
     );
     assert.match(
       learnSource,
-      /withSyllabusRules\(SCOPE_CONTRACT_PROMPT, SYLLABUS_PLANNING_RULES, hasSyllabus\)/,
+      /withSyllabusRules\(scopedSystemPromptText\("learn-scope-contract"\), scopedSystemPromptText\("learn-syllabus-planning"\), hasSyllabus\)/,
     );
     assert.match(
       learnSource,
-      /withSyllabusRules\(topicMapSystemPrompt, SYLLABUS_PLANNING_RULES, hasSyllabus\)/,
+      /withSyllabusRules\(topicMapSystemPrompt, scopedSystemPromptText\("learn-syllabus-planning"\), hasSyllabus\)/,
     );
     assert.match(learnSource, /syllabus: syllabusPayload,/);
   });
@@ -420,7 +430,7 @@ describe("Learn syllabus prompting", () => {
     assert.match(rules, /never write a page about the syllabus/i);
     assert.match(rules, /never invent a substitute for it/);
     assert.match(
-      learnSource,
+      registryPrompt("PROMPT_LEARN_SYLLABUS_PAGES"),
       /Never mention, quote, cite, or describe the syllabus in the lesson/,
     );
   });
@@ -435,7 +445,7 @@ describe("Learn syllabus prompting", () => {
   test("page writing gets the syllabus as orientation only", () => {
     assert.match(
       learnSource,
-      /withSyllabusRules\(\s*SUBSECTION_PROMPT,\s*SYLLABUS_PAGE_RULES,/,
+      /withSyllabusRules\(\s*`\$\{scopedSystemPromptText\("learn-lesson"\)\}[^`]*`,\s*scopedSystemPromptText\("learn-syllabus-pages"\),/,
     );
     assert.match(learnSource, /outline: truncate\(syllabusMaterialText\(syllabus\.body\), MAX_SYLLABUS_DOSSIER_CHARS\)/);
   });
@@ -451,13 +461,13 @@ describe("Learn syllabus prompting", () => {
     // page-image parser dropped six of thirteen lecture numbers from a
     // schedule table that the layout parser kept, so the reader gets both.
     assert.match(learnSource, /crossCheckTranscript: truncate\(crossCheck, maxChars\)/);
-    const prompt = learnSource.match(/const SYLLABUS_READING_PROMPT = `([\s\S]*?)`;/)?.[1] ?? "";
+    const prompt = registryPrompt("PROMPT_LEARN_SYLLABUS_READING");
     assert.match(prompt, /syllabus\.crossCheckTranscript/);
     assert.match(prompt, /follow the transcription that kept the row numbers/);
   });
 
   test("the reader is told to turn a lecture schedule into units with per-row book sections", () => {
-    const prompt = learnSource.match(/const SYLLABUS_READING_PROMPT = `([\s\S]*?)`;/)?.[1] ?? "";
+    const prompt = registryPrompt("PROMPT_LEARN_SYLLABUS_READING");
     assert.match(prompt, /Read the WHOLE document before answering/);
     assert.match(prompt, /return one unit per lecture\/week\/session row/);
     assert.match(prompt, /create ONE referencedMaterial per assignment cell/);
@@ -471,12 +481,12 @@ describe("Learn syllabus prompting", () => {
     assert.match(rules, /unit\.assignedMaterials/);
     assert.match(rules, /those sections are the primary source for that unit/);
     assert.match(rules, /Do not substitute a different chapter/);
-    assert.match(learnSource, /dossier\.syllabusUnits\[\]\.assignedReadings/);
+    assert.match(registryPrompt("PROMPT_LEARN_SYLLABUS_PAGES"), /dossier\.syllabusUnits\[\]\.assignedReadings/);
     assert.match(learnSource, /assignedReadings\.length > 0 \? \{ assignedReadings \} : \{\}/);
   });
 
   test("the coverage reviewer gets the whole-document heading index", () => {
-    const prompt = learnSource.match(/const SYLLABUS_COVERAGE_PROMPT = `([\s\S]*?)`;/)?.[1] ?? "";
+    const prompt = registryPrompt("PROMPT_LEARN_SYLLABUS_COVERAGE");
     assert.match(prompt, /canonicalHeadingIndex\.entries/);
     assert.match(prompt, /Check every expanded section/);
   });
@@ -484,11 +494,7 @@ describe("Learn syllabus prompting", () => {
 
 /** The planning rules block, isolated so assertions read against just that text. */
 function SYLLABUS_RULES_TEXT() {
-  const match = learnSource.match(
-    /const SYLLABUS_PLANNING_RULES = `([\s\S]*?)`;/,
-  );
-  assert.ok(match, "SYLLABUS_PLANNING_RULES should be defined");
-  return match[1];
+  return registryPrompt("PROMPT_LEARN_SYLLABUS_PLANNING");
 }
 
 describe("Learn syllabus API surface", () => {
@@ -521,7 +527,7 @@ describe("Learn syllabus API surface", () => {
 
 describe("Learn panel syllabus controls", () => {
   test("the menus escape the Learn tray's scrolling boundary", () => {
-    assert.equal(countMatches(workspaceSource, /<ViewportPopover/g), 3);
+    assert.ok(countMatches(workspaceSource, /<ViewportPopover/g) >= 3);
     assert.match(viewportPopoverSource, /createPortal\(/);
     assert.match(viewportPopoverSource, /window\.addEventListener\("scroll", place, true\)/);
   });

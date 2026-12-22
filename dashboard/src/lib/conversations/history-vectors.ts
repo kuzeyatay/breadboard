@@ -65,6 +65,9 @@ export function defaultEmbed(): EmbedFunction {
 }
 
 function ensureTable(database: Database.Database): void {
+  // PRAGMA data_version advances for unrelated workers too. Two small
+  // counters count only committed vector writes, including older clients
+  // and SQL run on a different connection. They contain no account data.
   database.exec(`
     CREATE TABLE IF NOT EXISTS conversation_history_vectors (
       kind TEXT NOT NULL,
@@ -76,6 +79,23 @@ function ensureTable(database: Database.Database): void {
       PRIMARY KEY (kind, item_id)
     );
     CREATE INDEX IF NOT EXISTS conversation_history_vectors_user ON conversation_history_vectors(user_id, kind, model);
+    CREATE TABLE IF NOT EXISTS conversation_history_vector_versions (
+      kind TEXT PRIMARY KEY, version INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TRIGGER IF NOT EXISTS history_vector_insert AFTER INSERT ON conversation_history_vectors BEGIN
+      INSERT INTO conversation_history_vector_versions VALUES (NEW.kind, 1)
+        ON CONFLICT(kind) DO UPDATE SET version = version + 1;
+    END;
+    CREATE TRIGGER IF NOT EXISTS history_vector_delete AFTER DELETE ON conversation_history_vectors BEGIN
+      INSERT INTO conversation_history_vector_versions VALUES (OLD.kind, 1)
+        ON CONFLICT(kind) DO UPDATE SET version = version + 1;
+    END;
+    CREATE TRIGGER IF NOT EXISTS history_vector_update AFTER UPDATE ON conversation_history_vectors BEGIN
+      INSERT INTO conversation_history_vector_versions VALUES (OLD.kind, 1)
+        ON CONFLICT(kind) DO UPDATE SET version = version + 1;
+      INSERT INTO conversation_history_vector_versions SELECT NEW.kind, 1 WHERE NEW.kind <> OLD.kind
+        ON CONFLICT(kind) DO UPDATE SET version = version + 1;
+    END;
   `);
 }
 
@@ -152,7 +172,6 @@ export async function fillHistoryVectors(
       write.run(item.kind, item.id, userId, model, item.stamp, Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength));
     });
   })();
-  bump(database, userId);
   return items.length;
 }
 
@@ -189,45 +208,84 @@ export function scheduleHistoryVectors(userId: number): void {
   })();
 }
 
-// In-memory copy of each user's vectors, int8, rebuilt when rows change.
+// A query may still be awaiting its embedding when a newer search reads a
+// committed batch. Each entry owns its IDs and an immutable prefix of the
+// matrix. A later append may write past that prefix, never into it.
 interface Loaded {
+  model: string;
   version: number;
-  ids: Int32Array;
+  rows: number;
+  lastRowId: number;
+  ids: Float64Array;
   matrix: Int8Array;
   dimension: number;
 }
 const loaded = new WeakMap<Database.Database, Map<string, Loaded>>();
-const versions = new WeakMap<Database.Database, Map<number, number>>();
-
-function bump(database: Database.Database, userId: number): void {
-  const map = versions.get(database) ?? new Map<number, number>();
-  map.set(userId, (map.get(userId) ?? 0) + 1);
-  versions.set(database, map);
-}
-
-function load(database: Database.Database, userId: number, kind: VectorKind, model: string): Loaded | null {
-  const version = versions.get(database)?.get(userId) ?? 0;
+function load(
+  database: Database.Database, userId: number, kind: VectorKind, model: string, version: number, cacheable: boolean,
+): Loaded | null {
   const key = `${userId}:${kind}`;
-  const cached = loaded.get(database)?.get(key);
-  if (cached && cached.version === version) return cached.ids.length ? cached : null;
-  ensureTable(database);
-  const rows = database.prepare(
-    "SELECT item_id AS id, vector FROM conversation_history_vectors WHERE user_id = ? AND kind = ? AND model = ?",
-  ).all(userId, kind, model) as Array<{ id: number; vector: Buffer }>;
-  const dimension = rows[0] ? rows[0].vector.byteLength / 4 : 0;
-  const usable = rows.filter((row) => row.vector.byteLength === dimension * 4);
-  const ids = new Int32Array(usable.length);
-  const matrix = new Int8Array(usable.length * dimension);
-  usable.forEach((row, index) => {
-    ids[index] = row.id;
-    const vector = new Float32Array(row.vector.buffer.slice(row.vector.byteOffset, row.vector.byteOffset + row.vector.byteLength));
-    for (let d = 0; d < dimension; d += 1) matrix[index * dimension + d] = Math.round(vector[d]! * 127);
-  });
-  const entry = { version, ids, matrix, dimension };
-  const map = loaded.get(database) ?? new Map<string, Loaded>();
-  map.set(key, entry);
-  loaded.set(database, map);
-  return ids.length ? entry : null;
+  const cached = cacheable ? loaded.get(database)?.get(key) : undefined;
+  if (cached?.model === model && cached.version === version) return cached.ids.length ? cached : null;
+
+  const scope = "FROM conversation_history_vectors WHERE user_id = ? AND kind = ? AND model = ?";
+  const count = database.prepare("SELECT count(*) " + scope).pluck().get(userId, kind, model) as number;
+  // A single write can add at most one row to this scope. If the count grew
+  // by exactly the write count, every write added a row. A change to an old
+  // vector, a deletion or a write for another user forces a full refresh.
+  const append = cached?.model === model && count > cached.rows && Number.isSafeInteger(cached.lastRowId)
+    && Number.isSafeInteger(version) && count - cached.rows === version - cached.version;
+
+  function read(prior?: Loaded): Loaded {
+    // Stream one row at a time. Holding on to all the float blobs as well
+    // would cost four times the final matrix before per-row copies.
+    const ids = new Float64Array(count);
+    let dimension = prior?.dimension ?? 0;
+    let index = prior?.ids.length ?? 0;
+    let seen = prior?.rows ?? 0;
+    let lastRowId = prior?.lastRowId ?? 0;
+    let matrix = prior?.matrix ?? new Int8Array(0);
+    if (prior) {
+      ids.set(prior.ids);
+      if (count * dimension > matrix.length) {
+        // Only a growing matrix needs space for future background batches.
+        // Leave at most 1/8 extra, capped at 128 KiB per active index.
+        const spare = Math.min(Math.floor(count / 8), Math.floor(131_072 / dimension));
+        matrix = new Int8Array((count + spare) * dimension);
+        matrix.set(prior.matrix.subarray(0, index * dimension));
+      }
+    }
+    const sql = "SELECT item_id AS id, vector, rowid AS position " + scope
+      + (prior ? " AND rowid > ?" : "") + " ORDER BY rowid";
+    const rows = database.prepare(sql).iterate(userId, kind, model, ...(prior ? [prior.lastRowId] : []));
+    for (const { id, vector: blob, position } of rows as Iterable<{ id: number; vector: Buffer; position: number }>) {
+      seen++;
+      lastRowId = position;
+      if (!blob.byteLength || blob.byteLength % 4) continue;
+      if (!dimension) {
+        dimension = blob.byteLength / 4;
+        matrix = new Int8Array(count * dimension);
+      }
+      if (blob.byteLength !== dimension * 4) continue;
+      const vector = blob.byteOffset % 4 === 0
+        ? new Float32Array(blob.buffer, blob.byteOffset, dimension)
+        : new Float32Array(Uint8Array.from(blob).buffer);
+      ids[index] = id;
+      for (let d = 0; d < dimension; d++) matrix[index * dimension + d] = Math.round(vector[d]! * 127);
+      index++;
+    }
+    // An explicit older rowid or a move between scopes can insert before
+    // our cursor. Rebuild in row order to preserve exact tie breaking.
+    if (prior && seen !== count) return read();
+    return { model, version, rows: count, lastRowId, ids: ids.subarray(0, index), matrix, dimension };
+  }
+  const entry = read(append ? cached : undefined);
+  if (cacheable) {
+    const map = loaded.get(database) ?? new Map<string, Loaded>();
+    map.set(key, entry);
+    loaded.set(database, map);
+  }
+  return entry.ids.length ? entry : null;
 }
 
 function nearest(index: Loaded, probe: Float32Array, limit: number): number[] {
@@ -266,9 +324,20 @@ export async function vectorHistorySearch(
   const database = options.database ?? db;
   if (!options.embed && !historyVectorsEnabled()) return none;
   const model = options.model ?? vectorModel();
-  const indexes = (["note", "message"] as VectorKind[]).map((kind) => [kind, load(database, userId, kind, model)] as const)
-    .filter((entry): entry is readonly [VectorKind, Loaded] => entry[1] !== null);
-  if (!indexes.length || !query.trim()) return none;
+  if (!query.trim()) return none;
+  if (!loaded.has(database)) ensureTable(database);
+  // Keep the version, row count and both kinds in one committed snapshot.
+  // Never publish the contents of an outer transaction. If it rolls back,
+  // another write can reuse the same version number.
+  const cacheable = !database.inTransaction;
+  const indexes = database.transaction(() => {
+    const versions = database.prepare("SELECT kind, version FROM conversation_history_vector_versions")
+      .all() as { kind: VectorKind; version: number }[];
+    return (["note", "message"] as const).map(kind => [
+      kind, load(database, userId, kind, model, versions.find(row => row.kind === kind)?.version ?? 0, cacheable),
+    ] as const).filter((entry): entry is readonly [VectorKind, Loaded] => entry[1] !== null);
+  }).deferred();
+  if (!indexes.length) return none;
   const embed = options.embed ?? defaultEmbed();
   let raw: number[] | undefined;
   try {
@@ -306,5 +375,6 @@ export function purgeHistoryVectors(database: Database.Database = db): number {
 export function clearHistoryVectors(userId: number, database: Database.Database = db): void {
   ensureTable(database);
   database.prepare("DELETE FROM conversation_history_vectors WHERE user_id = ?").run(userId);
-  bump(database, userId);
+  loaded.get(database)?.delete(`${userId}:note`);
+  loaded.get(database)?.delete(`${userId}:message`);
 }

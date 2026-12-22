@@ -283,6 +283,235 @@ test("a memory wait streams progress and a missing OCR service has its own error
   assert.match(events[2].error, /VLM OCR/);
 });
 
+test("viewers of an unassigned upload share status, then replay and observe every checkpoint revision", async () => {
+  process.env.BREADBOARD_LEARN_SOURCE_ROOT = path.join(dashboardRoot, "src");
+  await import("../scripts/learn-worker-import-hook.mjs");
+  const { createRuntimeIngestSseResponse } = await import("../src/lib/runtime-v2/ingest-compatibility.ts");
+  const job = { jobId: "job_shared", state: "queued", stage: null, attempt: 0, lastWorkerSequence: 0 };
+  const identity = { jobId: job.jobId, attempt: 1, workerInstanceId: "worker_shared" };
+  const calls = { inspect: 0, wait: [], replay: [], output: [] };
+  const control = {
+    async inspect() {
+      const i = ++calls.inspect;
+      if (i < 3) return job;
+      if (i === 3) return { ...job, state: "admitted" };
+      return { ...job, ...identity, state: i < 6 ? "running" : "cancelled", lastWorkerSequence: 2 };
+    },
+    async wait(ms) { calls.wait.push(ms); },
+    async replay(_authority, _id, after) {
+      calls.replay.push([calls.inspect, after]);
+      return { terminal: calls.inspect >= 6, nextAfter: 2, hasMore: false, events: after ? [] : [{
+        ...identity, sequence: 2, workerSequence: 2, eventType: "worker-checkpoint",
+      }] };
+    },
+    async readOutput(_authority, _id, kind) {
+      calls.output.push(kind);
+      const revision = calls.output.length;
+      return { content: { protocolVersion: 1, identity, stage: "processing", step: "Page " + revision,
+        revision, updatedAt: revision, tokenUsage: null, failure: null } };
+    },
+  };
+  const observe = model => createRuntimeIngestSseResponse({
+    authority: { userId: 7, gardenId: "test", conversationId: null },
+    job, control, model, startedAt: Date.now(),
+  });
+  const models = ["one", "two", "three", "four"];
+  const streams = await Promise.all(models.map(model => ssePayloads(observe(model))));
+  assert.equal(calls.inspect, 6);
+  assert.deepEqual(calls.wait, Array(5).fill(200));
+  assert.deepEqual(calls.replay, [[4, 0], [6, 2]]);
+  assert.deepEqual(calls.output, Array(3).fill("checkpoint"));
+  for (const [index, frames] of streams.entries()) {
+    assert.equal(frames.pop(), "[DONE]");
+    const events = frames.map(frame => JSON.parse(frame));
+    const error = events.pop();
+    assert.equal(error.canceled, true);
+    assert.equal(error.tokenUsage.model, models[index]);
+    assert.deepEqual(events.map(event => event.step), [
+      "Queued for document processing", "Starting the document reader.", "Page 1", "Page 2", "Page 3",
+    ]);
+  }
+});
+
+test("canceling a viewer leaves other viewers live and never shares status across owners or jobs", async () => {
+  process.env.BREADBOARD_LEARN_SOURCE_ROOT = path.join(dashboardRoot, "src");
+  await import("../scripts/learn-worker-import-hook.mjs");
+  const { createRuntimeIngestSseResponse } = await import("../src/lib/runtime-v2/ingest-compatibility.ts");
+  const signalOwner = new AbortController();
+  const inputs = [];
+  let release;
+  const ready = new Promise(resolve => { release = resolve; });
+  const control = {
+    async inspect(scope, jobId) {
+      inputs.push([scope.userId, scope.gardenId, scope.conversationId, jobId]);
+      await ready;
+      return { state: "cancelled", jobId };
+    },
+    async replay() { return { terminal: true, nextAfter: 0, hasMore: false, events: [] }; },
+  };
+  const open = (signal, userId = 7, gardenId = "test", conversationId = null, jobId = "job_group") =>
+    ssePayloads(createRuntimeIngestSseResponse({
+      authority: { userId, gardenId, conversationId }, signal, control,
+      job: { jobId, state: "queued", stage: null, attempt: 0, lastWorkerSequence: 0 },
+      model: null, startedAt: Date.now(),
+    }));
+  const canceled = open(signalOwner.signal);
+  const rest = [open(), open(undefined, 8), open(undefined, 7, "other"),
+    open(undefined, 7, "test", "chat"), open(undefined, 7, "test", null, "job_other")];
+  signalOwner.abort();
+  assert.deepEqual(await canceled, []);
+  assert.deepEqual(await open(signalOwner.signal), []);
+  assert.equal(inputs.length, 5);
+  release();
+  for (const frames of await Promise.all(rest)) {
+    assert.equal(frames.at(-1), "[DONE]");
+    assert.equal(JSON.parse(frames[0]).canceled, true);
+  }
+  await open();
+  assert.equal(inputs.length, 6, "a settled status cannot answer a later request");
+});
+
+test("a worker checkpoint appearing after assignment is replayed on the first new sequence", async () => {
+  process.env.BREADBOARD_LEARN_SOURCE_ROOT = path.join(dashboardRoot, "src");
+  await import("../scripts/learn-worker-import-hook.mjs");
+  const { createRuntimeIngestSseResponse } = await import("../src/lib/runtime-v2/ingest-compatibility.ts");
+  const identity = { jobId: "job_sequence", attempt: 1, workerInstanceId: "worker_sequence" };
+  const job = { ...identity, state: "running", lastWorkerSequence: 1 };
+  let tick = 0;
+  const reads = [], history = [];
+  const response = createRuntimeIngestSseResponse({
+    authority: { userId: 7, gardenId: "test", conversationId: null },
+    job, model: null, startedAt: Date.now(),
+    control: {
+      async inspect() {
+        tick++;
+        return { ...job, lastWorkerSequence: tick < 3 ? 1 : 2, state: tick < 5 ? "running" : "cancelled" };
+      },
+      async wait() {},
+      async replay(_authority, _id, after) {
+        history.push([tick, after]);
+        const nextAfter = tick < 3 ? 1 : 2;
+        return { terminal: tick === 5, nextAfter, hasMore: false, events: nextAfter === after ? [] : [{
+          ...identity, sequence: nextAfter, workerSequence: nextAfter,
+          eventType: nextAfter === 1 ? "job-running" : "worker-checkpoint",
+        }] };
+      },
+      async readOutput() {
+        reads.push(tick);
+        return { content: { protocolVersion: 1, identity, stage: "processing", step: "Page " + tick,
+          revision: tick, updatedAt: tick, tokenUsage: null, failure: null } };
+      },
+    },
+  });
+  const frames = await ssePayloads(response);
+  assert.deepEqual(history, [[0, 0], [3, 1], [5, 2]]);
+  assert.deepEqual(reads, [3, 4, 5]);
+  assert.deepEqual(frames.slice(0, 3).map(frame => JSON.parse(frame).step), ["Page 3", "Page 4", "Page 5"]);
+  assert.equal(JSON.parse(frames.at(-2)).canceled, true);
+});
+
+test("a terminal upload reads its final checkpoint even if a live read is still in flight", async () => {
+  process.env.BREADBOARD_LEARN_SOURCE_ROOT = path.join(dashboardRoot, "src");
+  await import("../scripts/learn-worker-import-hook.mjs");
+  const { createRuntimeIngestSseResponse } = await import("../src/lib/runtime-v2/ingest-compatibility.ts");
+  const identity = { jobId: "job_late", attempt: 1, workerInstanceId: "worker_late" };
+  const job = { ...identity, state: "running", lastWorkerSequence: 1 };
+  let reads = 0;
+  let received, release;
+  const firstStarted = new Promise(resolve => { received = resolve; });
+  const held = new Promise(resolve => { release = resolve; });
+  const control = {
+    async inspect() { return reads === 0 ? job : { ...job, state: "cancelled" }; },
+    async replay(_authority, _id, after) {
+      return { terminal: reads > 0, nextAfter: 1, hasMore: false, events: after ? [] : [{
+        ...identity, sequence: 1, workerSequence: 1, eventType: "worker-checkpoint",
+      }] };
+    },
+    async readOutput() {
+      const revision = ++reads;
+      if (revision === 1) {
+        received();
+        await held;
+      }
+      return { content: { protocolVersion: 1, identity, stage: "processing", step: "Page " + revision,
+        revision, updatedAt: revision, tokenUsage: null, failure: null } };
+    },
+  };
+  const observe = signal => ssePayloads(createRuntimeIngestSseResponse({
+    authority: { userId: 7, gardenId: "test", conversationId: null },
+    job, control, model: null, startedAt: Date.now(), signal,
+  }));
+  const abort = new AbortController();
+  const live = observe(abort.signal);
+  await firstStarted;
+  const terminal = observe();
+  await new Promise(resolve => setImmediate(resolve));
+  abort.abort();
+  release();
+  assert.deepEqual(await live, []);
+  const frames = await terminal;
+  assert.equal(reads, 2);
+  assert.equal(JSON.parse(frames[0]).step, "Page 2");
+  assert.equal(JSON.parse(frames[1]).canceled, true);
+  assert.equal(frames[2], "[DONE]");
+});
+
+test("a queue check only confirms the exact idle row, and falls back on a lock or first worker change", async (t) => {
+  const { tmpdir } = await import("node:os");
+  const { default: Database } = await import("better-sqlite3");
+  const home = fs.mkdtempSync(path.join(tmpdir(), "ingest-poll-"));
+  const file = path.join(home, "queue.sqlite3");
+  const db = new Database(file);
+  const old = process.env.BREADBOARD_RUNTIME_V2_DATABASE;
+  process.env.BREADBOARD_RUNTIME_V2_DATABASE = file;
+  t.after(() => {
+    if (old === undefined) delete process.env.BREADBOARD_RUNTIME_V2_DATABASE;
+    else process.env.BREADBOARD_RUNTIME_V2_DATABASE = old;
+    db.close();
+    fs.unlinkSync(file);
+    fs.rmdirSync(home);
+  });
+  db.exec(`
+    CREATE TABLE runtime_jobs(
+      job_id TEXT PRIMARY KEY, owner_principal, user_id, garden_id, conversation_id, job_type, worker_kind,
+      state, stage, created_at, updated_at, attempt, worker_instance_id, last_worker_sequence, cancellation_requested
+    );
+    INSERT INTO runtime_jobs VALUES
+      ('job_1', 'user:7', 7, 'garden', NULL, 'document-ingestion', 'document-ingestion-node',
+       'queued', NULL, 11, 12, 0, NULL, 0, 0);
+  `);
+  process.env.BREADBOARD_LEARN_SOURCE_ROOT = path.join(dashboardRoot, "src");
+  await import("../scripts/learn-worker-import-hook.mjs");
+  const { waitForQueueCheck } = await import("../src/lib/runtime-v2/ingest-queue.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const authority = { userId: 7, gardenId: "garden", conversationId: null };
+  const job = { jobId: "job_1", state: "queued", stage: null, createdAt: 11, updatedAt: 12 };
+  const poll = (scope, row) => waitForQueueCheck({ ...authority, ...scope }, { ...job, ...row });
+  const batch = Promise.all([
+    poll(), poll({ userId: 8 }), poll({ gardenId: "other" }), poll({ conversationId: "other" }),
+    poll({}, { jobId: "job_2" }), poll({}, { updatedAt: 11 }), poll({}, { state: "admitted" }),
+    poll({}, { stage: "waiting-memory" }), poll(),
+  ]);
+  t.mock.timers.tick(200);
+  assert.deepEqual(await batch, [true, false, false, false, false, false, false, false, true]);
+  for (const change of [
+    "BEGIN EXCLUSIVE", "UPDATE runtime_jobs SET attempt=1", "UPDATE runtime_jobs SET worker_instance_id='worker'",
+    "UPDATE runtime_jobs SET last_worker_sequence=1", "UPDATE runtime_jobs SET cancellation_requested=1",
+    "UPDATE runtime_jobs SET owner_principal='user:2'", "UPDATE runtime_jobs SET stage='waiting-memory'",
+    "UPDATE runtime_jobs SET state='cancelled'", "DROP TABLE runtime_jobs",
+  ]) {
+    const next = poll();
+    db.exec(change);
+    t.mock.timers.tick(200);
+    assert.equal(await next, false, change);
+    if (db.inTransaction) db.exec("ROLLBACK");
+    else if (!change.startsWith("DROP")) db.exec(
+      "UPDATE runtime_jobs SET attempt=0, worker_instance_id=NULL, last_worker_sequence=0, cancellation_requested=0, " +
+      "owner_principal='user:7', stage=NULL, state='queued'",
+    );
+  }
+});
+
 test("an arbitrary worker failure checkpoint cannot disclose internal details", async () => {
   process.env.BREADBOARD_LEARN_SOURCE_ROOT = path.join(dashboardRoot, "src");
   await import("../scripts/learn-worker-import-hook.mjs");

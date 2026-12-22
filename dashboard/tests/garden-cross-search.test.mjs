@@ -60,6 +60,24 @@ test("Garden workspace searches and reads other authorized Gardens", async (t) =
   const rawToken = issueCapabilityToken(scope);
   const call = (tool, args, token = rawToken) => executeGardenTool({ rawToken: token, tool, args });
 
+  await t.test("the converted source view stays inside the same authorized reader", async () => {
+    const slug = "sources/converted.md";
+    for (const name of ["beta","private"]) fs.writeFileSync(path.join(root,"content",name,slug),
+      `## Summary\nGenerated overview.\n\n## Source material\n## Page 1\nFirst\n## Page 2\n${name} text\n`);
+    const args = {gardenId:"beta", slug, view:"markdown", pdfPage:2};
+    const read = await call("garden_get_source_excerpt",args);
+    assert.ok(read.ok,JSON.stringify(read));
+    assert.equal(read.data.content.trim(), "## Page 2\nbeta text");
+    assert.equal(read.data.gardenId, "beta");
+    assert.equal(read.data.excerpt, undefined);
+    const raw = await call("garden_get_page",args);
+    assert.match(raw.data.content,/Generated overview/);
+    assert.match(raw.data.content,/First/);
+    const inaccessible = await call("garden_get_source_excerpt",{...args, gardenId:"private"});
+    assert.equal(inaccessible.ok,false);
+    assert.doesNotMatch(JSON.stringify(inaccessible),/private text/);
+  });
+
   await t.test("canceling an image search releases the reader for the next authorized search", async () => {
     const tool = "garden_get_source_figure";
     for (const args of [{ scope: "all" }, { gardenId: "beta" }]) {

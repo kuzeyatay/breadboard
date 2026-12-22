@@ -8,6 +8,7 @@ import type {
   BrowserHistorySnapshot,
   BrowserDownloadCommand,
   BrowserDownloadsSnapshot,
+  BrowserDownloadsView,
   MemorySaverState,
   DownloadSettingsState,
   DownloadSettingsResult,
@@ -71,6 +72,7 @@ export const PRELOAD_IPC_CHANNELS = {
   setBrowserNavigation: "breadboard:set-browser-navigation",
   getBrowserBookmarks: "breadboard:get-browser-bookmarks",
   setBrowserBookmarks: "breadboard:set-browser-bookmarks",
+  browserBookmarksChanged: "breadboard:browser-bookmarks-changed",
   getBrowserShortcuts: "breadboard:get-browser-shortcuts",
   setBrowserShortcuts: "breadboard:set-browser-shortcuts",
   getBrowserRecentSearches: "breadboard:get-browser-recent-searches",
@@ -89,6 +91,9 @@ export const PRELOAD_IPC_CHANNELS = {
   openLocalPath: "breadboard:open-local-path",
   gestureControl: "breadboard:gesture-control",
   codeDock: "breadboard:code-dock",
+  // Main asks a trusted page's preload for its renderer heap; the page never sees it.
+  heapUsageRequest: "breadboard:heap-usage-request",
+  heapUsage: "breadboard:heap-usage",
 } as const;
 
 export interface StartupServiceView {
@@ -140,6 +145,10 @@ export function createDesktopApi(ipcRenderer: IpcRendererLike) {
   ipcRenderer.on(PRELOAD_IPC_CHANNELS.browserInlineAnswerState, (_event, state) => { for (const listener of inlineStateListeners) listener(state); });
   ipcRenderer.on(PRELOAD_IPC_CHANNELS.browserInlineAnswerAction, (_event, action) => { for (const listener of inlineActionListeners) listener(action); });
   const historyListeners = new Set<() => void>();
+  ipcRenderer.on(PRELOAD_IPC_CHANNELS.browserBookmarksChanged, (_event, owner) => {
+    if (typeof owner !== "string") return;
+    window.dispatchEvent(new StorageEvent("storage", { key: "breadboard:browser-bookmarks:" + owner }));
+  });
   ipcRenderer.on(PRELOAD_IPC_CHANNELS.browserHistoryChanged, () => {
     for (const listener of historyListeners) listener();
   });
@@ -399,8 +408,8 @@ export function createDesktopApi(ipcRenderer: IpcRendererLike) {
       ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.setBrowserShortcuts, ownerKey, shortcuts) as Promise<boolean>,
     getBrowserRecentSearches: (ownerKey: string): Promise<string[] | null> =>
       ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.getBrowserRecentSearches, ownerKey) as Promise<string[] | null>,
-    getBrowserHistory: (): Promise<BrowserHistorySnapshot> =>
-      ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.getBrowserHistory) as Promise<BrowserHistorySnapshot>,
+    getBrowserHistory: (scope?: "suggestions"): Promise<BrowserHistorySnapshot> =>
+      ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.getBrowserHistory, ...(scope === "suggestions" ? [scope] : [])) as Promise<BrowserHistorySnapshot>,
     browserHistoryCommand: (command: BrowserHistoryCommand): Promise<boolean> =>
       ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.browserHistoryCommand, command) as Promise<boolean>,
     onBrowserHistoryChanged: (listener: () => void): (() => void) => {
@@ -409,8 +418,9 @@ export function createDesktopApi(ipcRenderer: IpcRendererLike) {
     },
     setBrowserRecentSearches: (ownerKey: string, searches: string[]): Promise<boolean> =>
       ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.setBrowserRecentSearches, ownerKey, searches) as Promise<boolean>,
-    getBrowserDownloads: (): Promise<BrowserDownloadsSnapshot> =>
-      ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.getBrowserDownloads) as Promise<BrowserDownloadsSnapshot>,
+    getBrowserDownloads: (view?: BrowserDownloadsView): Promise<BrowserDownloadsSnapshot> =>
+      ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.getBrowserDownloads,
+        ...(view === "toolbar" || view === "popover" ? [view] : [])) as Promise<BrowserDownloadsSnapshot>,
     browserDownloadCommand: (command: BrowserDownloadCommand): Promise<{ ok: boolean; error?: string }> =>
       ipcRenderer.invoke(PRELOAD_IPC_CHANNELS.browserDownloadCommand, command) as Promise<{ ok: boolean; error?: string }>,
     savePdfDownload: (request: SavePdfDownloadRequest): Promise<SavePdfDownloadResult> =>
@@ -562,6 +572,14 @@ if (typeof process !== "undefined" && typeof process.versions.electron === "stri
       getPathForFile: (file: File) => electron.webUtils.getPathForFile(file),
     },
   );
+  if (!isStartup) {
+    // The idle sweep asks how full this renderer's V8 heap is (every page in
+    // the process shares it). Answered here, so page scripts never see it.
+    electron.ipcRenderer.on(PRELOAD_IPC_CHANNELS.heapUsageRequest, (_event, token: unknown) => {
+      const heap = process.getHeapStatistics();
+      electron.ipcRenderer.send(PRELOAD_IPC_CHANNELS.heapUsage, token, { usedKiB: heap.usedHeapSize, limitKiB: heap.heapSizeLimit });
+    });
+  }
   void electron.webFrame.executeJavaScript(`(${installBackgroundReadPriority.toString()})()`)
     .catch(() => { /* A document replaced during preload needs no installation. */ });
   const installCadHint = () => {

@@ -60,11 +60,12 @@ const CHIME_NOTE_LENGTH_S = 0.36;
  * announces can be read, replied to or retired within the same half second,
  * and cutting the sound there is heard as a click, not as a notification.
  */
-function playChime(shouldStart: () => boolean): () => void {
+function playChime(shouldStart: () => boolean, signal?: AbortSignal): () => void {
   let context: AudioContext | undefined;
   let timeout: number | undefined;
   let started = false;
   const close = () => {
+    signal?.removeEventListener('abort', close);
     window.clearTimeout(timeout);
     void context?.close().catch(() => undefined);
   };
@@ -74,12 +75,14 @@ function playChime(shouldStart: () => boolean): () => void {
     // Also closes suspended contexts: blocked autoplay must never queue a
     // surprise sound for the next click or leave audio resources behind.
     timeout = window.setTimeout(close, CHIME_START_DEADLINE_MS);
+    signal?.addEventListener('abort', close, { once: true });
     void audio.resume().then(() => {
       if (audio.state !== 'running' || !getNotificationSoundEnabled() || !shouldStart()) {
         close();
         return;
       }
       started = true;
+      signal?.removeEventListener('abort', close);
       window.clearTimeout(timeout);
       const start = audio.currentTime + 0.01;
       CHIME_NOTES.forEach((frequency, index) => {
@@ -112,13 +115,14 @@ function playChime(shouldStart: () => boolean): () => void {
 export function chimeForNotifications(
   ids: readonly string[],
   isVisible: (id: string) => boolean,
+  signal?: AbortSignal,
 ): () => void {
   let cancelled = false;
   let stop: (() => void) | undefined;
   const cancel = () => { cancelled = true; stop?.(); };
   if (!ids.length || typeof window === 'undefined') return cancel;
   const deliver = () => {
-    if (cancelled) return;
+    if (cancelled || signal?.aborted) return;
     const known = notificationDeliveryReceipts();
     const fresh = ids.filter(id => !known.has(id) && isVisible(id));
     if (!fresh.length) return;
@@ -126,7 +130,7 @@ export function chimeForNotifications(
     // Muted notices are consumed too, so enabling sound never plays a backlog.
     if (!getNotificationSoundEnabled() || Date.now() - lastPlayedAt < 1_000) return;
     lastPlayedAt = Date.now();
-    stop = playChime(() => !cancelled && fresh.some(isVisible));
+    stop = playChime(() => !cancelled && !signal?.aborted && fresh.some(isVisible), signal);
   };
   // Every desktop window has an overlay; claim each delivery only once.
   if (navigator.locks) void navigator.locks.request(RECEIPTS_KEY, deliver).catch(() => undefined);

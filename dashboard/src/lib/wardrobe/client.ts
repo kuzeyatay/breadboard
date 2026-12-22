@@ -6,7 +6,11 @@
 // validated beyond what the caller has to branch on, because the server on the
 // other end is the one Breadboard just started.
 
+import { readRuntimeResponseBytes, readRuntimeResponseJson, RuntimeResponseFormatError } from "../runtime-response-json.ts";
+
 const REQUEST_TIMEOUT_MS = 20_000;
+const MAX_JOB_BYTES = 8 * 1024 * 1024;
+const MAX_ASSET_BYTES = 40 * 1024 * 1024;
 const MAX_ERROR_BYTES = 16 * 1024;
 
 export type StageName = "crop" | "garment" | "modeled";
@@ -80,30 +84,22 @@ export class WardrobeApiError extends Error {
 }
 
 async function errorDetail(response: Response): Promise<string | null> {
-  const reader = response.body?.getReader();
-  if (!reader) return null;
-  const chunks: Uint8Array[] = [];
-  let total = 0;
   try {
-    if (Number(response.headers.get("content-length")) <= MAX_ERROR_BYTES) {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) {
-          const parsed = JSON.parse(Buffer.concat(chunks, total).toString("utf8"));
-          return typeof parsed?.error === "string" ? parsed.error : null;
-        }
-        total += value.byteLength;
-        if (total > MAX_ERROR_BYTES) break;
-        chunks.push(value);
-      }
-    }
-    void reader.cancel().catch(() => undefined);
+    const parsed = await readRuntimeResponseJson(response, MAX_ERROR_BYTES, "Wardrobe") as { error?: unknown };
+    return typeof parsed?.error === "string" ? parsed.error : null;
   } catch {
-    // The upstream HTTP status still identifies a failed or incomplete error reply.
-  } finally {
-    reader.releaseLock();
+    // The HTTP status still identifies a failed or incomplete error reply.
+    return null;
   }
-  return null;
+}
+
+async function replyBytes(response: Response, maximumBytes: number): Promise<Uint8Array> {
+  try {
+    return await readRuntimeResponseBytes(response, maximumBytes, "Wardrobe");
+  } catch (error) {
+    if (error instanceof RuntimeResponseFormatError) throw new WardrobeApiError(502, error.message);
+    throw error;
+  }
 }
 
 async function call<T>(
@@ -131,8 +127,9 @@ async function call<T>(
       const message = (await errorDetail(response)) ?? `Wardrobe request failed (${response.status})`;
       throw new WardrobeApiError(response.status, message);
     }
-    const text = await response.text();
+    const bytes = await replyBytes(response, MAX_JOB_BYTES);
     try {
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       return (text ? JSON.parse(text) : null) as T;
     } catch {
       throw new WardrobeApiError(502, "Wardrobe returned invalid JSON.");
@@ -269,7 +266,8 @@ export async function fetchAsset(
         `Could not read ${assetPath}.`,
       );
     }
-    return Buffer.from(await response.arrayBuffer());
+    const bytes = await replyBytes(response, MAX_ASSET_BYTES);
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", abort);

@@ -29,7 +29,11 @@ export function useLoadingTextReveal(loading: boolean) {
 }
 
 /** Keep this slot mounted while a reply is pending so only its first text fades. */
-export function ReplyText({ children, className }: { children: ReactNode; className?: string }) {
+export function ReplyText({ children, className, notificationMessage }: {
+  children: ReactNode;
+  className?: string;
+  notificationMessage?: string;
+}) {
   const reveal = useLoadingTextReveal(!children);
-  return children ? <div ref={reveal} className={className}>{children}</div> : null;
+  return children ? <div ref={reveal} className={className} data-notification-message={notificationMessage}>{children}</div> : null;
 }

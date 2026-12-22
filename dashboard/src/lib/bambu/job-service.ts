@@ -21,6 +21,25 @@ function editable(job: PrintJob) {
   if (isActive(job.state) || TERMINAL_STATES.includes(job.state)) fail("This job cannot be edited. Create a new draft for another print.", "job_immutable");
 }
 
+// Hash the approved length in chunks. A growing or replaced file must not
+// cause the dashboard to load an arbitrary amount of data before rejecting it.
+async function matchesStagedFile(filePath: string, snapshot: ExecutionSnapshot): Promise<boolean> {
+  const size = snapshot.fileSize;
+  if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_FILE_BYTES) return false;
+  const file = await fs.open(filePath, "r");
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.size !== size) return false;
+    const hash = createHash("sha256");
+    let read = 0;
+    for await (const chunk of file.createReadStream({ start: 0, end: size - 1, autoClose: false })) {
+      read += chunk.length;
+      hash.update(chunk);
+    }
+    return read === size && (await file.stat()).size === size && hash.digest("hex") === snapshot.fileSha256;
+  } finally { await file.close(); }
+}
+
 /** Durable state machine. The only service allowed to dispatch to the private adapter. */
 export class BambuJobService {
   private ticking: Promise<void> | null = null;
@@ -149,16 +168,24 @@ export class BambuJobService {
     try {
       const printer = this.store.printer(job.review!.printerId, job.scope.userId), access = await this.credentials(printer), snapshot = this.validateSnapshot(job, printer);
       this.readiness(await this.adapter.observe(access, true), snapshot, printer);
-      const filePath = this.artifactPath(snapshot.fileId), bytes = await fs.readFile(filePath);
-      if (bytes.length !== snapshot.fileSize || createHash("sha256").update(bytes).digest("hex") !== snapshot.fileSha256) fail("The staged file changed. Select the file again.", "staged_file_changed");
+      const filePath = this.artifactPath(snapshot.fileId);
+      if (!await matchesStagedFile(filePath, snapshot).catch(() => false)) {
+        fail("The staged file is unavailable or changed. Select the file again.", "staged_file_changed");
+      }
+      const beforeUpload = this.store.get(id);
+      if (beforeUpload.state !== "uploading" || beforeUpload.attempt?.id !== job.attempt!.id) {
+        fail("Upload cancelled before transfer.", "upload_cancelled");
+      }
       const upload = await this.adapter.upload(access, { attemptId: job.attempt!.id, remoteFilename: job.attempt!.remoteFilename, localPath: filePath, sha256: snapshot.fileSha256, size: snapshot.fileSize });
       const current = this.store.get(id);
-      if (current.state !== "uploading") fail("Upload was cancelled. No start command was sent.", "upload_cancelled");
+      if (current.state !== "uploading" || current.attempt?.id !== job.attempt!.id) fail("Upload was cancelled. No start command was sent.", "upload_cancelled");
+      if (upload?.verified !== "size") fail("Remote file size was not confirmed. No start command was sent.", "upload_unverified");
       const freshPrinter = this.store.printer(printer.config.id);
       this.validateSnapshot(current, freshPrinter);
       this.readiness(await this.adapter.observe(access, true), snapshot, freshPrinter);
       this.store.transaction(() => {
-        const j = this.store.get(id); if (j.state !== "uploading") fail("Upload cancelled before start.", "upload_cancelled");
+        const j = this.store.get(id);
+        if (j.state !== "uploading" || j.attempt?.id !== job.attempt!.id) fail("Upload cancelled before start.", "upload_cancelled");
         j.uploadVerified = upload.verified; j.uploadBytes = snapshot.fileSize;
         j.attempt!.startIntentAt = now(); j.state = "start_requested";
         this.store.save(j, "start_intent_persisted");
@@ -166,10 +193,11 @@ export class BambuJobService {
       // This protocol is nontransactional: one invocation only, never an automatic retry.
       await this.adapter.start(access, { remoteFilename: job.attempt!.remoteFilename, attemptId: job.attempt!.id, snapshot });
       const sent = this.store.get(id);
-      if (sent.state === "start_requested") { sent.state = "start_unconfirmed"; sent.message = "Start sent. Waiting for telemetry that identifies this job."; this.store.save(sent, "start_sent_unconfirmed"); }
+      if (sent.state === "start_requested" && sent.attempt?.id === job.attempt!.id) { sent.state = "start_unconfirmed"; sent.message = "Start sent. Waiting for telemetry that identifies this job."; this.store.save(sent, "start_sent_unconfirmed"); }
     } catch (error) {
       this.store.transaction(() => {
         const current = this.store.get(id);
+        if (current.attempt?.id !== job.attempt!.id) return;
         if (TERMINAL_STATES.includes(current.state)) { this.store.unlock(id); return; }
         if (current.attempt?.startIntentAt) {
           current.state = "start_unconfirmed"; current.message = "The start outcome is unconfirmed. The printer may be running. Inspect it; Breadboard will not resend this command.";

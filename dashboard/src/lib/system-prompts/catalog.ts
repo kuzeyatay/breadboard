@@ -30,6 +30,7 @@ const files: Array<[string, string, string, string]> = [
   ["garden-image-replies", "Garden images", "Tools", "Using figures and images from Garden sources."],
   ["weather-results", "Weather", "Tools", "Retrieving and displaying weather forecasts."],
   ["product-search", "Product search", "Tools", "Finding and comparing products."],
+  ["book-archive", "Book archive", "Tools", "Searching the offline book catalog by title and author."],
   ["chat-search", "Chat search", "Tools", "Finding and reading previous conversations."],
   ["chat-coordination", "Chat coordination", "Tools", "Working with other chats and their ongoing tasks."],
   ["notifications", "Notifications", "Tools", "Reading and summarizing notifications."],

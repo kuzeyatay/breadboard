@@ -6,15 +6,17 @@ use crate::service_engine::{
 use crate::shutdown::ShutdownCoordinator;
 use breadboard_runtime_core::{
     AdmissionGovernor, AuthoritativeProcessOwner, ClaimedWorkerProcess,
-    CurrentGenerationMembership, JobAdmissionResult, JobStore, OwnedWorkerEvent, ProcessOwnerError,
+    CurrentGenerationMembership, JobAdmissionResult, JobStore, OwnedWorkerEvent, PathError, ProcessOwnerError,
     ProcessOwnerEvent, ProcessTreeExit, Registry, RegistryError, ResidentWorkerProcess,
     RuntimePaths, StoreError, TrustedWorkerEnvironmentSet, WorkerClaimOutcome,
     WorkerCompletionProof, WorkerLaunchNotCreated, WorkerLaunchNotCreatedCleanup,
     WorkerLaunchOutcome, WorkerLaunchUncertain, WorkerResidencyAuthority,
     WorkerServiceDependencyFailure, WorkerServiceDependencyFailureDisposition,
-    WorkerTreeExitAuthority, MAX_DISPATCH_CANDIDATES,
+    WorkerTreeExitAuthority, MAX_BUFFERED_PROCESS_OWNER_EVENTS, MAX_DISPATCH_CANDIDATES,
 };
-use breadboard_runtime_protocol::{JobState, RuntimeMode, WorkerDefinition, WorkerEvent, WorkerIdentity};
+use breadboard_runtime_protocol::{
+    JobState, RuntimeMode, WorkerDefinition, WorkerEvent, WorkerIdentity,
+};
 use std::io;
 use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
@@ -201,6 +203,9 @@ impl DispatchLoopError {
     /// is reported separately at the site that discards it.
     fn describe(&self) -> String {
         match self {
+            Self::Fatal(WorkerDispatcherError::Store(error)) => {
+                format!("scheduler: {}", error.diagnostic_category())
+            }
             Self::Fatal(error) => error_chain(error),
             Self::Authority(authority) => format!(
                 "retained {} authority",
@@ -224,7 +229,8 @@ impl DispatchLoopError {
 fn error_chain(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
     let mut source = error.source();
-    while let Some(cause) = source {
+    for _ in 0..16 {
+        let Some(cause) = source else { break };
         text.push_str(" | caused by: ");
         text.push_str(&cause.to_string());
         source = cause.source();
@@ -236,7 +242,8 @@ fn error_chain(error: &dyn std::error::Error) -> String {
 /// left was the host's generic exit line. This goes to the private supervisor
 /// log (stderr), never to a control-plane payload.
 fn report_dispatch_failure(stage: &str, detail: &str) {
-    eprintln!("[worker-dispatcher] {stage}: {detail}");
+    breadboard_runtime_core::runtime_log!("[worker-dispatcher] {stage}: {detail}");
+    breadboard_runtime_core::runtime_fault::RuntimeFault::WorkerDispatcher.capture();
 }
 
 fn report_owner_error(stage: &str, error: &dyn std::error::Error) {
@@ -333,6 +340,12 @@ fn run_dispatch_loop(config: &WorkerDispatcherConfig) -> Result<(), DispatchLoop
                     &config.paths,
                     ONLINE_EXPIRED_UPLOAD_CLEANUP_BATCH,
                 )
+                .and_then(|_| {
+                    config.store.retry_deferred_job_input_cleanup_online(
+                        &config.paths,
+                        ONLINE_EXPIRED_UPLOAD_CLEANUP_BATCH,
+                    )
+                })
                 .map_err(WorkerDispatcherError::Store)
             {
                 failures.push(error.into());
@@ -427,7 +440,7 @@ fn admit_one(
     active_lanes: &[ActiveWorkerLane],
 ) -> Result<bool, WorkerDispatcherError> {
     let candidates = store
-        .queued_admission_candidates(MAX_DISPATCH_CANDIDATES)
+        .queued_admission_candidates_for_registry(MAX_DISPATCH_CANDIDATES, registry)
         .map_err(WorkerDispatcherError::Store)?;
     for candidate in candidates {
         let admission = registry
@@ -440,9 +453,18 @@ fn admit_one(
         ) {
             continue;
         }
-        let result = AdmissionGovernor::for_runtime_mode(store, mode)
+        let result = match AdmissionGovernor::for_runtime_mode(store, mode)
             .try_admit_job(candidate.job_id(), &admission)
-            .map_err(WorkerDispatcherError::Store)?;
+        {
+            Ok(result) => result,
+            // Enumeration is advisory. A concurrent cancellation has already
+            // settled this job and owns any cleanup. No reservation was made.
+            Err(error) if cancelled_before_admission(&error) => continue,
+            // No launch authority has been granted. Re-read the durable
+            // queue on the next tick instead of stopping all running lanes.
+            Err(error) if error.is_database_busy() => return Ok(false),
+            Err(error) => return Err(WorkerDispatcherError::Store(error)),
+        };
         if let JobAdmissionResult::Denied(denial) = result {
             if denial.is_runtime_shutdown_gate() {
                 return Ok(false);
@@ -457,6 +479,27 @@ fn admit_one(
         return Ok(true);
     }
     Ok(false)
+}
+
+fn cancelled_before_admission(error: &StoreError) -> bool {
+    matches!(error, StoreError::Transition(transition)
+        if transition.from == JobState::Cancelled && transition.to == JobState::Admitted)
+}
+
+fn unavailable_worker_file(error: &RegistryError) -> bool {
+    // The registry has not granted launch authority. Never run an unpinned
+    // worker. A missing, locked or replaced file is local to this job; root,
+    // scope and registry invariant failures still fail closed at host level.
+    matches!(
+        error,
+        RegistryError::Path(
+            PathError::Io(_)
+                | PathError::NotRegularFile
+                | PathError::FileChanged
+                | PathError::MultipleHardLinks
+                | PathError::ReparsePoint
+        )
+    )
 }
 
 fn definition_has_capacity<'a>(
@@ -496,6 +539,28 @@ enum DispatchOneOutcome {
     Spawned(ActiveWorkerLane),
 }
 
+fn finish_unassigned_failure(
+    store: &JobStore,
+    paths: &RuntimePaths,
+    job_id: &str,
+    resource_exhausted: bool,
+    dependencies: &WorkerServiceDependencyControl,
+    leases: Vec<WorkerServiceDependencyLease>,
+) -> Result<DispatchOneOutcome, DispatchLoopError> {
+    // No claim, worker identity or process exists. The attempt-zero finalizer
+    // alone may release this reservation. Even on a ledger error the caller
+    // still owns and must return its service leases.
+    let result = store.worker_start_failed_before_assignment(job_id, resource_exhausted);
+    release_worker_dependencies(dependencies, leases)?;
+    let job = result.map_err(WorkerDispatcherError::Store)?;
+    if job.state != JobState::Cancelled {
+        store
+            .cleanup_unstarted_terminal_job_inputs(paths, job_id)
+            .map_err(WorkerDispatcherError::Store)?;
+    }
+    Ok(DispatchOneOutcome::Handled)
+}
+
 fn dispatch_one(
     registry: &Registry,
     store: Arc<JobStore>,
@@ -512,10 +577,21 @@ fn dispatch_one(
         return Ok(DispatchOneOutcome::Idle);
     };
 
-    let definition = registry
-        .worker(candidate.worker_kind())
+    let Some(definition) = registry
+        .worker_for_dispatch(&candidate)
         .map_err(WorkerDispatcherError::Registry)?
-        .clone();
+        .cloned()
+    else {
+        // An upgrade changed or retired this definition. No worker identity
+        // exists. Require the exact pending hold before releasing anything.
+        let outcome = finish_unassigned_failure(
+            &store, &paths, candidate.job_id(), false, &service_dependencies, Vec::new(),
+        )?;
+        breadboard_runtime_core::runtime_log!(
+            "[worker-dispatcher] assignment refused: worker definition changed"
+        );
+        return Ok(outcome);
+    };
     let worker_instance_id = fresh_worker_instance_id()?;
     let required_services = registry
         .required_service_dependency_admissions_for_job(
@@ -571,20 +647,38 @@ fn dispatch_one(
     let request = match registry.prepare_worker_launch(&paths, &definition.kind, environment) {
         Ok(request) => request,
         Err(error) => {
-            // No claim or process identity exists yet, so the attempt-zero
-            // finalizer is the exact safe authority for releasing this hold.
-            store
-                .worker_start_failed_before_assignment(candidate.job_id(), false)
-                .map_err(WorkerDispatcherError::Store)?;
-            store
-                .cleanup_unstarted_terminal_job_inputs(&paths, candidate.job_id())
-                .map_err(WorkerDispatcherError::Store)?;
-            release_worker_dependencies(&service_dependencies, dependency_leases)?;
+            let outcome = finish_unassigned_failure(
+                &store, &paths, candidate.job_id(), false, &service_dependencies, dependency_leases,
+            )?;
+            if unavailable_worker_file(&error) {
+                breadboard_runtime_core::runtime_log!(
+                    "[worker-dispatcher] {} launch refused before assignment: worker file unavailable",
+                    definition.kind
+                );
+                return Ok(outcome);
+            }
             return Err(WorkerDispatcherError::Registry(error).into());
         }
     };
     let standby = match start_standby_worker_lane(&definition.kind, Arc::clone(&shutdown)) {
         Ok(standby) => standby,
+        Err(WorkerDispatcherError::ThreadStart(error)) => {
+            breadboard_runtime_core::runtime_log!(
+                "[worker-dispatcher] {} owner thread unavailable before assignment: {:?}",
+                definition.kind,
+                error.kind()
+            );
+            let outcome = finish_unassigned_failure(
+                &store,
+                &paths,
+                candidate.job_id(),
+                error.kind() == io::ErrorKind::OutOfMemory,
+                &service_dependencies,
+                dependency_leases,
+            )?;
+            shutdown.wait_for_dispatch_tick(DISPATCH_POLL_INTERVAL);
+            return Ok(outcome);
+        }
         Err(error) => {
             release_worker_dependencies(&service_dependencies, dependency_leases)?;
             return Err(error.into());
@@ -624,7 +718,9 @@ fn dispatch_one(
     let Some(launch) = launch else {
         cancel_standby_worker_lane(standby);
         release_worker_dependencies(&service_dependencies, dependency_leases)?;
-        return Ok(DispatchOneOutcome::Handled);
+        // A writer may have prevented the claim. Avoid spinning up another
+        // standby thread immediately for the exact same admitted candidate.
+        return Ok(DispatchOneOutcome::Idle);
     };
 
     match launch {
@@ -632,10 +728,13 @@ fn dispatch_one(
             cancel_standby_worker_lane(standby);
             match store.finish_worker_not_created(authority) {
                 Ok((_job, cleanup)) => {
-                    if store
-                        .cleanup_job_inputs_after_worker_not_created(&paths, &cleanup)
-                        .is_err()
+                    if let Err(error) =
+                        store.cleanup_job_inputs_after_worker_not_created(&paths, &cleanup)
                     {
+                        report_dispatch_failure(
+                            "unlaunched input cleanup",
+                            error.diagnostic_category(),
+                        );
                         Err(DispatchLoopError::Authority(
                             FatalDispatchAuthority::NotCreatedCleanup(Box::new(cleanup)),
                         ))
@@ -804,6 +903,7 @@ struct AttemptRuntime {
     failed_event_persisted: bool,
     terminal_event_deadline: Option<Instant>,
     stop: Option<StopProgress>,
+    deadline_polls: usize,
 }
 
 impl AttemptRuntime {
@@ -827,12 +927,16 @@ impl AttemptRuntime {
             failed_event_persisted: false,
             terminal_event_deadline: None,
             stop: None,
+            deadline_polls: 0,
         })
     }
 
     fn observe_worker_event(&mut self, event: &WorkerEvent) {
         let now = Instant::now();
         self.last_activity = now;
+        if self.stop.is_none() {
+            self.deadline_polls = 0;
+        }
         match event {
             WorkerEvent::Ready { .. } => self.ready = true,
             WorkerEvent::Complete { .. } | WorkerEvent::Failed { .. } => {
@@ -882,9 +986,14 @@ struct StopProgress {
 trait DispatchProcessControl {
     fn request_dispatch_stop(&mut self, force: bool) -> Result<(), ProcessOwnerError>;
     fn dispatch_stop_wait(&self, force: bool) -> Result<Duration, ProcessOwnerError>;
+    fn poll_dispatch_event(&mut self) -> Result<ProcessOwnerEvent, ProcessOwnerError>;
 }
 
 impl DispatchProcessControl for ClaimedWorkerProcess {
+    fn poll_dispatch_event(&mut self) -> Result<ProcessOwnerEvent, ProcessOwnerError> {
+        self.read_event(Duration::ZERO)
+    }
+
     fn request_dispatch_stop(&mut self, force: bool) -> Result<(), ProcessOwnerError> {
         self.request_stop(force)
     }
@@ -895,12 +1004,35 @@ impl DispatchProcessControl for ClaimedWorkerProcess {
 }
 
 impl DispatchProcessControl for ResidentWorkerProcess {
+    fn poll_dispatch_event(&mut self) -> Result<ProcessOwnerEvent, ProcessOwnerError> {
+        self.read_event(Duration::ZERO)
+    }
+
     fn request_dispatch_stop(&mut self, force: bool) -> Result<(), ProcessOwnerError> {
         self.request_stop(force)
     }
 
     fn dispatch_stop_wait(&self, force: bool) -> Result<Duration, ProcessOwnerError> {
         self.stop_terminal_wait_timeout(force)
+    }
+}
+
+// The dispatcher itself can be descheduled while the supervisor queues a
+// ready, heartbeat or exit record. Give those records their usual validation
+// path before acting on missing evidence. A flood of unrelated lifecycle
+// records cannot extend a deadline indefinitely.
+fn poll_at_deadline<P: DispatchProcessControl>(
+    process: &mut P,
+    runtime: &mut AttemptRuntime,
+) -> Result<Option<ProcessOwnerEvent>, WorkerDispatcherError> {
+    if runtime.deadline_polls >= MAX_BUFFERED_PROCESS_OWNER_EVENTS {
+        return Ok(None);
+    }
+    runtime.deadline_polls += 1;
+    match process.poll_dispatch_event() {
+        Ok(event) => Ok(Some(event)),
+        Err(ProcessOwnerError::EventWaitTimeout) => Ok(None),
+        Err(error) => Err(WorkerDispatcherError::Process(error)),
     }
 }
 
@@ -926,21 +1058,25 @@ fn begin_stop<P: DispatchProcessControl>(
         force_sent: false,
         deadline,
     });
+    runtime.deadline_polls = 0;
     Ok(())
 }
 
 fn advance_stop<P: DispatchProcessControl>(
     process: &mut P,
     runtime: &mut AttemptRuntime,
-) -> Result<(), WorkerDispatcherError> {
+) -> Result<Option<ProcessOwnerEvent>, WorkerDispatcherError> {
     let Some(stop) = runtime.stop.as_mut() else {
-        return Ok(());
+        return Ok(None);
     };
     if Instant::now() < stop.deadline {
-        return Ok(());
+        return Ok(None);
     }
     if stop.force_sent {
-        return Err(WorkerDispatcherError::ForcedCleanupTimeout);
+        return match poll_at_deadline(process, runtime)? {
+            Some(event) => Ok(Some(event)),
+            None => Err(WorkerDispatcherError::ForcedCleanupTimeout),
+        };
     }
     process
         .request_dispatch_stop(true)
@@ -952,7 +1088,7 @@ fn advance_stop<P: DispatchProcessControl>(
     stop.deadline = Instant::now()
         .checked_add(timeout)
         .ok_or(WorkerDispatcherError::InvalidWorkerLimits)?;
-    Ok(())
+    Ok(None)
 }
 
 fn drive_claimed_process(
@@ -972,15 +1108,20 @@ fn drive_claimed_process(
         }
     };
     loop {
-        if let Err(error) =
-            apply_stop_policy(&mut process, &mut runtime, store, &identity, shutdown)
-        {
-            report_owner_error("claimed worker stop policy failed", &error);
-            return Err(DispatchLoopError::Authority(
-                FatalDispatchAuthority::Claimed(Box::new(process)),
-            ));
-        }
-        match process.read_event(DISPATCH_POLL_INTERVAL) {
+        let next = match apply_stop_policy(&mut process, &mut runtime, store, &identity, shutdown) {
+            Ok(Some(event)) => Ok(event),
+            Ok(None) => process.read_event(DISPATCH_POLL_INTERVAL),
+            Err(WorkerDispatcherError::Process(
+                error @ ProcessOwnerError::MissingTerminalReceipt,
+            )) => Err(error),
+            Err(error) => {
+                report_owner_error("claimed worker stop policy failed", &error);
+                return Err(DispatchLoopError::Authority(
+                    FatalDispatchAuthority::Claimed(Box::new(process)),
+                ));
+            }
+        };
+        match next {
             Ok(ProcessOwnerEvent::Lifecycle(_)) if process.root_pid().is_some() => {
                 let residency = match process.into_residency() {
                     Ok(residency) => residency,
@@ -1012,8 +1153,14 @@ fn drive_claimed_process(
                 );
             }
             Ok(ProcessOwnerEvent::Lifecycle(_)) => {}
-            Ok(ProcessOwnerEvent::Terminal(terminal)) => {
-                let exit = match process.confirm_exit(&terminal) {
+            outcome @ (Ok(ProcessOwnerEvent::Terminal(_))
+            | Err(ProcessOwnerError::MissingTerminalReceipt)) => {
+                let proof = if let Ok(ProcessOwnerEvent::Terminal(terminal)) = outcome {
+                    process.confirm_exit(&terminal)
+                } else {
+                    process.confirm_supervision_lost()
+                };
+                let exit = match proof {
                     Ok(exit) => exit,
                     Err(error) => {
                         let (process, source) = error.into_parts();
@@ -1087,13 +1234,20 @@ fn drive_resident_process(
     shutdown: &ShutdownCoordinator,
 ) -> Result<(), DispatchLoopError> {
     loop {
-        if let Err(error) = apply_stop_policy(&mut process, runtime, store, identity, shutdown) {
-            report_owner_error("resident worker stop policy failed", &error);
-            return Err(DispatchLoopError::Authority(
-                FatalDispatchAuthority::Resident(Box::new(process)),
-            ));
-        }
-        match process.read_event(DISPATCH_POLL_INTERVAL) {
+        let next = match apply_stop_policy(&mut process, runtime, store, identity, shutdown) {
+            Ok(Some(event)) => Ok(event),
+            Ok(None) => process.read_event(DISPATCH_POLL_INTERVAL),
+            Err(WorkerDispatcherError::Process(
+                error @ ProcessOwnerError::MissingTerminalReceipt,
+            )) => Err(error),
+            Err(error) => {
+                report_owner_error("resident worker stop policy failed", &error);
+                return Err(DispatchLoopError::Authority(
+                    FatalDispatchAuthority::Resident(Box::new(process)),
+                ));
+            }
+        };
+        match next {
             Ok(ProcessOwnerEvent::Lifecycle(_)) => {}
             Ok(ProcessOwnerEvent::Worker(event)) => {
                 match store.apply_owned_worker_event(&event) {
@@ -1120,11 +1274,12 @@ fn drive_resident_process(
                             ));
                         }
                     }
-                    Err(_) => {
+                    Err(error) => {
                         // Database/fence/invariant ambiguity retains both the
                         // exact live process owner and the parsed event.
                         // The generation now exits instead of reading ahead or
                         // guessing whether persistence committed.
+                        report_dispatch_failure("event persistence", error.diagnostic_category());
                         return Err(DispatchLoopError::Authority(
                             FatalDispatchAuthority::PendingWorkerEvent {
                                 process: Box::new(process),
@@ -1147,8 +1302,14 @@ fn drive_resident_process(
                     ));
                 }
             }
-            Ok(ProcessOwnerEvent::Terminal(terminal)) => {
-                let tree_exit = match process.confirm_exit(&terminal) {
+            outcome @ (Ok(ProcessOwnerEvent::Terminal(_))
+            | Err(ProcessOwnerError::MissingTerminalReceipt)) => {
+                let proof = if let Ok(ProcessOwnerEvent::Terminal(terminal)) = outcome {
+                    process.confirm_exit(&terminal)
+                } else {
+                    process.confirm_supervision_lost()
+                };
+                let tree_exit = match proof {
                     Ok(tree_exit) => tree_exit,
                     Err(error) => {
                         let (process, source) = error.into_parts();
@@ -1183,7 +1344,7 @@ fn apply_stop_policy<P: DispatchProcessControl>(
     store: &JobStore,
     identity: &WorkerIdentity,
     shutdown: &ShutdownCoordinator,
-) -> Result<(), WorkerDispatcherError> {
+) -> Result<Option<ProcessOwnerEvent>, WorkerDispatcherError> {
     if runtime.stop.is_none() {
         let snapshot = store
             .worker_dispatch_snapshot(identity)
@@ -1196,10 +1357,27 @@ fn apply_stop_policy<P: DispatchProcessControl>(
             runtime.automatic_stop_reason(Instant::now())
         };
         if let Some(reason) = reason {
-            begin_stop(process, runtime, reason)?;
+            return stop_or_poll(process, runtime, reason);
         }
     }
     advance_stop(process, runtime)
+}
+
+fn stop_or_poll<P: DispatchProcessControl>(
+    process: &mut P,
+    runtime: &mut AttemptRuntime,
+    reason: StopReason,
+) -> Result<Option<ProcessOwnerEvent>, WorkerDispatcherError> {
+    if matches!(
+        reason,
+        StopReason::ReadyTimeout | StopReason::HeartbeatTimeout
+    ) {
+        if let Some(event) = poll_at_deadline(process, runtime)? {
+            return Ok(Some(event));
+        }
+    }
+    begin_stop(process, runtime, reason)?;
+    Ok(None)
 }
 
 fn finish_resident_attempt(
@@ -1211,14 +1389,16 @@ fn finish_resident_attempt(
 ) -> Result<(), DispatchLoopError> {
     let snapshot = match store.worker_dispatch_snapshot(identity) {
         Ok(snapshot) => snapshot,
-        Err(_) => {
+        Err(error) => {
+            report_dispatch_failure("exit snapshot", error.diagnostic_category());
             return Err(DispatchLoopError::Authority(
                 FatalDispatchAuthority::TreeExit(Box::new(tree_exit)),
-            ))
+            ));
         }
     };
     if snapshot.cancellation_requested() {
-        if store.confirm_cancelled(&tree_exit).is_err() {
+        if let Err(error) = store.confirm_cancelled(&tree_exit) {
+            report_dispatch_failure("cancellation", error.diagnostic_category());
             return Err(DispatchLoopError::Authority(
                 FatalDispatchAuthority::TreeExit(Box::new(tree_exit)),
             ));
@@ -1226,10 +1406,8 @@ fn finish_resident_attempt(
         return cleanup_terminal_job_inputs(store, paths, tree_exit);
     }
     if failed_event_persisted {
-        if store
-            .finalize_reported_worker_failure_after_tree_exit(&tree_exit)
-            .is_err()
-        {
+        if let Err(error) = store.finalize_reported_worker_failure_after_tree_exit(&tree_exit) {
+            report_dispatch_failure("failure finalization", error.diagnostic_category());
             return Err(DispatchLoopError::Authority(
                 FatalDispatchAuthority::TreeExit(Box::new(tree_exit)),
             ));
@@ -1239,26 +1417,31 @@ fn finish_resident_attempt(
 
     let completion_intent = match store.worker_completion_intent(identity) {
         Ok(intent) => intent,
-        Err(_) => {
+        Err(error) => {
+            report_dispatch_failure("completion lookup", error.diagnostic_category());
             return Err(DispatchLoopError::Authority(
                 FatalDispatchAuthority::TreeExit(Box::new(tree_exit)),
-            ))
+            ));
         }
     };
     let Some(intent) = completion_intent else {
         return match store.worker_exited_without_terminal(&tree_exit) {
             Ok(job) if job.state == JobState::Queued => Ok(()),
             Ok(_) => cleanup_terminal_job_inputs(store, paths, tree_exit),
-            Err(_) => Err(DispatchLoopError::Authority(
-                FatalDispatchAuthority::TreeExit(Box::new(tree_exit)),
-            )),
+            Err(error) => {
+                report_dispatch_failure("unexpected exit", error.diagnostic_category());
+                Err(DispatchLoopError::Authority(
+                    FatalDispatchAuthority::TreeExit(Box::new(tree_exit)),
+                ))
+            }
         };
     };
 
     match tree_exit.into_completion_authority() {
         Ok(owner) => match owner.prove_completion_after_tree_exit(paths, &intent) {
             Ok(proof) => {
-                if store.confirm_worker_completion(&proof).is_err() {
+                if let Err(error) = store.confirm_worker_completion(&proof) {
+                    report_dispatch_failure("completion confirmation", error.diagnostic_category());
                     Err(DispatchLoopError::Authority(
                         FatalDispatchAuthority::Completion {
                             owner: Box::new(owner),
@@ -1272,10 +1455,8 @@ fn finish_resident_attempt(
             }
             Err(_) => {
                 let release = owner.into_zero_resident_release();
-                if store
-                    .reject_worker_completion_after_tree_exit(&release)
-                    .is_err()
-                {
+                if let Err(error) = store.reject_worker_completion_after_tree_exit(&release) {
+                    report_dispatch_failure("completion rejection", error.diagnostic_category());
                     Err(DispatchLoopError::Authority(
                         FatalDispatchAuthority::TreeExit(Box::new(release)),
                     ))
@@ -1285,10 +1466,8 @@ fn finish_resident_attempt(
             }
         },
         Err(release) => {
-            if store
-                .reject_worker_completion_after_tree_exit(&release)
-                .is_err()
-            {
+            if let Err(error) = store.reject_worker_completion_after_tree_exit(&release) {
+                report_dispatch_failure("completion rejection", error.diagnostic_category());
                 Err(DispatchLoopError::Authority(
                     FatalDispatchAuthority::TreeExit(release),
                 ))
@@ -1304,10 +1483,8 @@ fn cleanup_terminal_job_inputs(
     paths: &RuntimePaths,
     tree_exit: ProcessTreeExit,
 ) -> Result<(), DispatchLoopError> {
-    if store
-        .cleanup_job_inputs_after_worker_exit(paths, &tree_exit)
-        .is_err()
-    {
+    if let Err(error) = store.cleanup_job_inputs_after_worker_exit(paths, &tree_exit) {
+        report_dispatch_failure("input cleanup", error.diagnostic_category());
         Err(DispatchLoopError::Authority(
             FatalDispatchAuthority::TreeExit(Box::new(tree_exit)),
         ))
@@ -1319,6 +1496,44 @@ fn cleanup_terminal_job_inputs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_cancelled_queue_entry_is_skipped_during_admission() {
+        let transition = |from, to| StoreError::Transition(
+            breadboard_runtime_core::StateTransitionError { from, to },
+        );
+        assert!(cancelled_before_admission(&transition(JobState::Cancelled, JobState::Admitted)));
+        assert!(!cancelled_before_admission(&transition(JobState::Running, JobState::Admitted)));
+        assert!(!cancelled_before_admission(&transition(JobState::Cancelled, JobState::Starting)));
+        assert!(!cancelled_before_admission(&StoreError::CorruptState("job".into())));
+    }
+
+    #[test]
+    fn unavailable_worker_files_are_local_but_root_and_registry_failures_are_fatal() {
+        for error in [
+            PathError::Io(io::ErrorKind::NotFound.into()),
+            PathError::Io(io::ErrorKind::PermissionDenied.into()),
+            PathError::ReparsePoint,
+            PathError::MultipleHardLinks,
+        ] {
+            assert!(unavailable_worker_file(&RegistryError::Path(error)));
+        }
+        assert!(!unavailable_worker_file(&RegistryError::Path(PathError::RootChanged("app"))));
+        assert!(!unavailable_worker_file(&RegistryError::Path(PathError::EscapedRoot("app"))));
+        assert!(!unavailable_worker_file(&RegistryError::UnknownWorker("unknown".into())));
+    }
+
+    #[test]
+    fn scheduler_crash_evidence_excludes_identifiers_and_messages() {
+        let error = DispatchLoopError::Fatal(WorkerDispatcherError::Store(
+            StoreError::StaleWorker("private-job".into()),
+        ));
+        assert_eq!(error.describe(), "scheduler: stale worker");
+        assert_eq!(
+            StoreError::InvalidInput("private-data".into()).diagnostic_category(),
+            "store error"
+        );
+    }
 
     #[test]
     fn capacity_is_per_definition_instead_of_global() {
@@ -1380,8 +1595,7 @@ mod tests {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'));
     }
 
-    #[test]
-    fn ready_heartbeat_runtime_and_terminal_exit_deadlines_are_distinct() {
+    fn deadline_runtime() -> AttemptRuntime {
         let definition = WorkerDefinition {
             kind: "deadline-worker".into(),
             job_types: vec!["deadline-job".into()],
@@ -1407,7 +1621,97 @@ mod tests {
             maximum_runtime_ms: 10_000,
             exit_after_job: true,
         };
-        let mut runtime = AttemptRuntime::new(&definition).unwrap();
+        AttemptRuntime::new(&definition).unwrap()
+    }
+
+    #[derive(Default)]
+    struct PausedProcess {
+        queued: usize,
+        stops: Vec<bool>,
+    }
+
+    impl DispatchProcessControl for PausedProcess {
+        fn request_dispatch_stop(&mut self, force: bool) -> Result<(), ProcessOwnerError> {
+            self.stops.push(force);
+            Ok(())
+        }
+
+        fn dispatch_stop_wait(&self, _: bool) -> Result<Duration, ProcessOwnerError> {
+            Ok(Duration::ZERO)
+        }
+
+        fn poll_dispatch_event(&mut self) -> Result<ProcessOwnerEvent, ProcessOwnerError> {
+            if self.queued == 0 {
+                return Err(ProcessOwnerError::EventWaitTimeout);
+            }
+            self.queued -= 1;
+            Ok(ProcessOwnerEvent::Lifecycle(
+                serde_json::json!({"type": "memory"}),
+            ))
+        }
+    }
+
+    #[test]
+    fn overdue_liveness_polls_are_bounded_and_do_not_delay_explicit_stops() {
+        for reason in [StopReason::ReadyTimeout, StopReason::HeartbeatTimeout] {
+            let mut runtime = deadline_runtime();
+            let mut process = PausedProcess {
+                queued: MAX_BUFFERED_PROCESS_OWNER_EVENTS + 1,
+                ..Default::default()
+            };
+            for _ in 0..MAX_BUFFERED_PROCESS_OWNER_EVENTS {
+                assert!(stop_or_poll(&mut process, &mut runtime, reason)
+                    .unwrap()
+                    .is_some());
+            }
+            assert!(process.stops.is_empty());
+            assert!(stop_or_poll(&mut process, &mut runtime, reason)
+                .unwrap()
+                .is_none());
+            assert_eq!(process.stops, [false]);
+            assert_eq!(process.queued, 1);
+        }
+        for reason in [
+            StopReason::Cancellation,
+            StopReason::RuntimeShutdown,
+            StopReason::MaximumRuntime,
+            StopReason::TerminalExitTimeout,
+        ] {
+            let mut runtime = deadline_runtime();
+            let mut process = PausedProcess {
+                queued: 1,
+                ..Default::default()
+            };
+            assert!(stop_or_poll(&mut process, &mut runtime, reason)
+                .unwrap()
+                .is_none());
+            assert_eq!(process.stops, [false]);
+            assert_eq!(process.queued, 1);
+        }
+    }
+
+    #[test]
+    fn forced_cleanup_drains_queued_events_but_never_invents_exit_proof() {
+        let mut runtime = deadline_runtime();
+        let mut process = PausedProcess::default();
+        assert!(
+            stop_or_poll(&mut process, &mut runtime, StopReason::ReadyTimeout)
+                .unwrap()
+                .is_none()
+        );
+        assert!(advance_stop(&mut process, &mut runtime).unwrap().is_none());
+        assert_eq!(process.stops, [false, true]);
+        process.queued = 1;
+        assert!(advance_stop(&mut process, &mut runtime).unwrap().is_some());
+        assert!(matches!(
+            advance_stop(&mut process, &mut runtime),
+            Err(WorkerDispatcherError::ForcedCleanupTimeout)
+        ));
+    }
+
+    #[test]
+    fn ready_heartbeat_runtime_and_terminal_exit_deadlines_are_distinct() {
+        let mut runtime = deadline_runtime();
         assert_eq!(
             runtime.automatic_stop_reason(runtime.ready_deadline),
             Some(StopReason::ReadyTimeout)

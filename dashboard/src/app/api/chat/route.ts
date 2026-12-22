@@ -8,7 +8,7 @@ import type {
   ResponseCreateParamsStreaming,
   ResponseStreamEvent,
 } from 'openai/resources/responses/responses';
-import { DEFAULT_MODEL } from '@/lib/ai-models';
+import { DECISIONS_MODEL, DEFAULT_MODEL } from '@/lib/ai-models';
 import {
   normalizeAssistantReasoningEffort,
   toOpenAiReasoningEffort,
@@ -38,7 +38,7 @@ import { apiErrorResponse } from '@/lib/hermes/route-helpers.ts';
 import { recordAuditEvent } from '@/lib/hermes/runtime-store.ts';
 import { systemPromptText } from '@/lib/system-prompts/service.ts';
 import { chatCorePrompt } from '@/lib/hermes/system-prompts.ts';
-import { replyDepthPolicy } from '@/lib/hermes/explanation-turn.ts';
+import { chatPlotGuide, replyDepthPolicy } from '@/lib/hermes/explanation-turn.ts';
 import { parseBrowserTerminalAccess } from '@/lib/browser-terminal.ts';
 import { browserTerminalPrompt } from '@/lib/hermes/browser-terminal-context.ts';
 import { createEmDashFilter } from '@/lib/prose-punctuation.ts';
@@ -287,14 +287,14 @@ export async function POST(request: Request) {
     const payload = await request.json() as JsonRecord;
     const runtime = readHermesConfig();
     let legacyFallback = false;
-    if (payload.voice === true || runtime.mode !== 'legacy') {
+    if (payload.model === DECISIONS_MODEL || payload.voice === true || runtime.mode !== 'legacy') {
       try {
         return await openGardenAgentChat(payload, request.signal);
       } catch (error) {
         if (error instanceof SupervisorResourceExhaustedError) {
           return routeErrorResponse(error);
         }
-        if (payload.voice === true || runtime.mode === 'required') return apiErrorResponse(error);
+        if (payload.model === DECISIONS_MODEL || payload.voice === true || runtime.mode === 'required') return apiErrorResponse(error);
         legacyFallback = true;
         recordAuditEvent({
           eventType: 'fallback.used',
@@ -337,6 +337,9 @@ export async function POST(request: Request) {
       typeof selectedText === 'string' ? selectedText.trim().slice(0, 4_000) : '';
     const highlightedSelection =
       normalizeQuartzAssistantSelection(selectedTextContext) ?? null;
+    const pageText = highlightedSelection?.text ?? highlightedText;
+    const passage = textSelection ?? (pageText
+      ? { quote: pageText, prefix: highlightedSelection?.prefix, suffix: highlightedSelection?.suffix } : null);
     const selectedReasoningEffort = normalizeAssistantReasoningEffort(reasoningEffort, thinking);
     const thinkingEnabled = selectedReasoningEffort !== 'none';
 
@@ -345,7 +348,7 @@ export async function POST(request: Request) {
     // always keep the request on the normal multimodal/document path.
     const lastUserMessage = [...chatMessages].reverse().find((message) => message.role === 'user');
     const smallTalkReply =
-      chatAttachments.length === 0 && !textSelection?.wholeMessage
+      chatAttachments.length === 0 && !passage
         ? resolveSmallTalkReply(lastUserMessage?.content ?? '')
         : null;
     if (smallTalkReply) {
@@ -454,6 +457,7 @@ export async function POST(request: Request) {
       // Same prose-first voice and minimal-background rule the Hermes surfaces
       // get, so an answer does not change shape with the runtime behind it.
       `${chatCorePrompt(userId)}\n\n` +
+      `${chatPlotGuide(payload.adhdMode === true)}\n\n` +
       `${await browserTerminalPrompt(parseBrowserTerminalAccess(payload.browserAccess), false, { userId })}\n\n` +
       // Concise shapes an answer wherever it is answered, so the
       // legacy fallback carries it too rather than silently reverting the voice.
@@ -505,7 +509,7 @@ export async function POST(request: Request) {
       if (userTurn) systemPrompt += '\n\n' + imageAnnotationPrompt(chatAttachments, userTurn);
     }
     const replyStyle = payload.adhdMode === true ? '' : replyDepthPolicy(lastUserMessage?.content,
-      chatMessages.filter(message => message.role === 'user').slice(-5, -1).map(message => message.content));
+      chatMessages.filter(message => message.role === 'user').slice(-5, -1).map(message => message.content), true, passage);
     if (replyStyle) systemPrompt += '\n\n' + replyStyle;
     const shouldEnableImageGeneration = wantsImageGeneration(
       lastUserMessage?.content ?? '',
@@ -515,7 +519,7 @@ export async function POST(request: Request) {
     const responsesRequest = {
       model: selectedModel,
       instructions: systemPrompt,
-      input: buildResponsesInput(chatMessages.map(message => message === lastUserMessage && textSelection?.wholeMessage
+      input: buildResponsesInput(chatMessages.map(message => message === lastUserMessage && textSelection && !selectionPrompt
         ? { ...message, content: chatTextSelectionQuestionPrompt(message.content, textSelection) }
         : message), chatAttachments),
       stream: true,

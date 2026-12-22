@@ -2,13 +2,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { ChatAttachment } from "../chat-attachments.ts";
+import { INLINE_DOCUMENT_CHARACTERS, INLINE_READER_CHARACTERS, readerView } from "../reader-markdown.ts";
+import { gardenPdfSourceText, prepareReaderAttachments } from "../pdf-garden-reading.ts";
 import { ApiError } from "../hermes/route-core.ts";
 import { scanClusterKnowledge, type KnowledgeNode } from "../knowledge.ts";
 import {
   gardenMediaKind,
   gardenTranscriptName,
 } from "../garden-media-kind.ts";
-import { documentSkillContext, ensureDocumentSource, gardenDocumentText } from "./service.ts";
+import { documentSkillContext, ensureDocumentSource, gardenDocumentText, readerDocumentIndex } from "./service.ts";
 import type { DocumentSkillProgress, DocumentSkillRecord } from "./types.ts";
 
 /** Garden pages that are a document rather than authored notes. */
@@ -19,6 +21,7 @@ export interface PrepareDocumentContextInput {
   /** Canonical conversation public id, or null for the user-global build API. */
   conversationId?: string | null;
   attachments?: readonly ChatAttachment[];
+  question?: string;
   /** Present for Garden Chat: the documents the user ticked in the sidebar. */
   garden?: {
     clusterSlug: string;
@@ -78,7 +81,12 @@ export async function prepareDocumentContext(
     conversationId: input.conversationId ?? null,
   };
 
-  for (const attachment of input.attachments ?? []) {
+  const contentPath = process.env.QUARTZ_CONTENT_PATH;
+  const attachments = await prepareReaderAttachments({ attachments: input.attachments ?? [],
+    question: input.question, clusterSlug: input.garden?.clusterSlug });
+  const view = readerView(attachments);
+  const compact = new Set<DocumentSkillRecord>();
+  for (const attachment of attachments) {
     if (attachment.type !== "text" && attachment.type !== "document") {
       inlineAttachments.push(attachment);
       continue;
@@ -87,7 +95,10 @@ export async function prepareDocumentContext(
     // `text`. Both must share the budget, including hydrated retry attachments.
     const inlineCharacters = inlineAttachments.reduce((sum, item) =>
       sum + (item.type === "text" || item.type === "document" ? item.text.length : 0), 0);
-    if (inlineCharacters + attachment.text.length <= 60_000) {
+    const pageRead = view && !view.wholeDocument && attachment.type === "document"
+      && attachment.context === "pdf" && attachment.format === "pdf";
+    if (inlineCharacters + attachment.text.length <= INLINE_DOCUMENT_CHARACTERS &&
+        !(pageRead && attachment.text.length > INLINE_READER_CHARACTERS)) {
       inlineAttachments.push(attachment);
       continue;
     }
@@ -99,6 +110,11 @@ export async function prepareDocumentContext(
         origin: { kind: "upload", fileName: attachment.name },
       });
       records.push(record);
+      if (pageRead && view) {
+        compact.add(record);
+        inlineAttachments.push({ ...attachment, text: readerDocumentIndex(record, attachment.text, view.pageNumber) });
+        continue;
+      }
       if (attachment.type === "document") {
         // Keep its place, blob and figures so positional references and image
         // tools still refer to the same attachment. Only the prompt reading
@@ -120,7 +136,6 @@ export async function prepareDocumentContext(
     }
   }
 
-  const contentPath = process.env.QUARTZ_CONTENT_PATH;
   if (input.garden && contentPath && input.garden.selectedDocumentSlugs.length > 0) {
     const documents = selectedSourceDocuments(
       contentPath,
@@ -143,7 +158,7 @@ export async function prepareDocumentContext(
         continue;
       }
       if (mediaKind === "video") continue;
-      const body = node.content ?? "";
+      const body = node.sourcePdf ? gardenPdfSourceText(node.content ?? "") : node.content ?? "";
       if (!body.trim()) continue;
       try {
         const text = await gardenDocumentText(
@@ -180,7 +195,7 @@ export async function prepareDocumentContext(
 
   return {
     context: [
-      documentSkillContext(records),
+      documentSkillContext(records.filter(record => !compact.has(record))),
       selectedAudioTitles.length
         ? [
             "[Selected audio recording transcript Markdown]",

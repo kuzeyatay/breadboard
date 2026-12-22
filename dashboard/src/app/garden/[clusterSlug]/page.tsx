@@ -95,7 +95,7 @@ export default async function GardenPage({
         <NavbarFlowerWind showFlowers={getNavbarFlowers(userId)} />
         <GardenReaderPath slug={clusterSlug} name={cluster.name} backFallback={
           <BackLink iconOnly
-            fallbackHref={cluster.isOwner ? `/gardens/${clusterSlug}` : '/dashboard'}
+            fallbackHref={cluster.isOwner ? `/gardens/${clusterSlug}` : '/terminal'}
             fallbackLabel={cluster.isOwner ? 'Back to workspace' : 'Back to gardens'}
           />
         } />

@@ -29,6 +29,9 @@ export async function POST(request: Request) {
     const body = await readJsonBody(request, 32768);
     const args = body.args && typeof body.args === "object" && !Array.isArray(body.args) ? body.args as Record<string, unknown> : body;
     const agent = (request.headers.get("x-agent-subagent-id") ?? "").slice(0, 128);
+    if (args.action === "initiative_outlook_inbox") {
+      throw new ApiError(403, "breadboard_use_denied", "This read is reserved for your discovery settings.");
+    }
     let data = await executeBreadboardAction(args, String(session.id), session.user_id, run.id, agent);
     if (args.action === "screenshot" && args.attachToReply === true) {
       const { attachScreenshot } = await import("@/lib/hermes/screenshot-artifact.ts");

@@ -1,4 +1,5 @@
 import { Root } from "hast"
+import { Readable } from "node:stream"
 import { GlobalConfiguration } from "../../cfg"
 import { getDate } from "../../components/Date"
 import { escapeHTML } from "../../util/escape"
@@ -9,7 +10,7 @@ import { write } from "./helpers"
 import { i18n } from "../../i18n"
 import { isScopedBuild } from "../../util/scope"
 import { fileOf } from "../../processors/treeSpill"
-import { contentMetadata } from "../../util/contentMeta"
+import { publicationMetadata } from "../../util/publicationMeta"
 
 export type ContentIndexMap = Map<FullSlug, ContentDetails>
 export type ContentDetails = {
@@ -37,6 +38,33 @@ export type ContentDetails = {
   gardenFileKind?: "file" | "folder"
   /** The Garden file a generated text note stands for (Spaces documents); the file is what opens. */
   gardenFileMirror?: string
+}
+
+// Serialize in the same property order as JSON.stringify, including
+// integer-like slugs. Keep at most a small batch plus one note in memory
+// instead of materializing a library-sized JSON string and UTF-8 Buffer.
+function indexStream(index: Record<string, ContentDetails>, metadata: boolean) {
+  function* chunks() {
+    let batch = "{"
+    let comma = ""
+    for (const slug of Object.keys(index)) {
+      const item = index[slug]
+      let value = item
+      if (metadata) {
+        const { content, richContent: _html, ...details } = item
+        const { words, readingTimeMs } = publicationMetadata([content])
+        value = { ...details, content: "", wordCount: words, readingTimeMs }
+      }
+      batch += comma + JSON.stringify(slug) + ":" + JSON.stringify(value)
+      comma = ","
+      if (batch.length >= 128 * 1024) {
+        yield Buffer.from(batch)
+        batch = ""
+      }
+    }
+    yield Buffer.from(batch + "}")
+  }
+  return Readable.from(chunks(), { objectMode: false })
 }
 
 interface Options {
@@ -201,23 +229,15 @@ export const ContentIndex: QuartzEmitterPlugin<Partial<Options>> = (opts) => {
 
       yield write({
         ctx,
-        content: JSON.stringify(simplifiedIndex),
+        content: indexStream(simplifiedIndex, false),
         slug: fp,
         ext: ".json",
       })
       // Browsing the explorer needs metadata, not every note's full text.
       // Keep the full index above for on-demand search and older publications.
-      const metadata = Object.fromEntries(
-        Object.entries(simplifiedIndex).map(
-          ([slug, { content: _text, richContent: _html, ...details }]) => {
-            const { words, readingTimeMs } = contentMetadata([_text])
-            return [slug, { ...details, content: "", wordCount: words, readingTimeMs }]
-          },
-        ),
-      )
       yield write({
         ctx,
-        content: JSON.stringify(metadata),
+        content: indexStream(simplifiedIndex, true),
         slug: "static/contentMetadata" as FullSlug,
         ext: ".json",
       })

@@ -380,8 +380,8 @@ export async function updateClusterDetails(
       userId,
       gardenSlug: cluster.slug,
     });
-    revalidatePath("/dashboard");
-    revalidatePath("/new-tab");
+    revalidatePath("/terminal");
+    revalidatePath("/terminal");
     revalidatePath("/browser");
     revalidatePath("/garden");
     revalidatePath(`/gardens/${cluster.slug}`);
@@ -433,8 +433,8 @@ export async function setClusterVisibility(
       topologyImpact: "none",
       scope: [],
     });
-    revalidatePath("/dashboard");
-    revalidatePath("/new-tab");
+    revalidatePath("/terminal");
+    revalidatePath("/terminal");
     revalidatePath("/browser");
     revalidatePath("/garden");
   } catch (err) {
@@ -461,8 +461,8 @@ export async function createClusterFolder(
     createFolder(db, userId, name, parent ?? null);
 
     refreshPrivateQuartzIndex(userId);
-    revalidatePath("/dashboard");
-    revalidatePath("/new-tab");
+    revalidatePath("/terminal");
+    revalidatePath("/terminal");
     revalidatePath("/browser");
     revalidatePath("/garden");
   } catch (err) {
@@ -491,8 +491,8 @@ export async function setClusterFolder(
     ).run(cleanFolder || null, clusterId, userId);
 
     refreshPrivateQuartzIndex(userId);
-    revalidatePath("/dashboard");
-    revalidatePath("/new-tab");
+    revalidatePath("/terminal");
+    revalidatePath("/terminal");
     revalidatePath("/browser");
     revalidatePath("/garden");
   } catch (err) {
@@ -512,8 +512,8 @@ export async function renameClusterFolder(
     renameFolder(db, userId, oldPath, newName);
 
     refreshPrivateQuartzIndex(userId);
-    revalidatePath("/dashboard");
-    revalidatePath("/new-tab");
+    revalidatePath("/terminal");
+    revalidatePath("/terminal");
     revalidatePath("/browser");
     revalidatePath("/garden");
   } catch (err) {
@@ -533,8 +533,8 @@ export async function moveClusterFolder(
     moveFolder(db, userId, sourcePath, targetParent);
 
     refreshPrivateQuartzIndex(userId);
-    revalidatePath("/dashboard");
-    revalidatePath("/new-tab");
+    revalidatePath("/terminal");
+    revalidatePath("/terminal");
     revalidatePath("/browser");
     revalidatePath("/garden");
   } catch (err) {
@@ -559,8 +559,8 @@ export async function reorderClusterFolder(
     reorderFolder(db, userId, sourcePath, targetPath, place);
 
     refreshPrivateQuartzIndex(userId);
-    revalidatePath("/dashboard");
-    revalidatePath("/new-tab");
+    revalidatePath("/terminal");
+    revalidatePath("/terminal");
     revalidatePath("/browser");
     revalidatePath("/garden");
   } catch (err) {
@@ -577,8 +577,8 @@ export async function deleteClusterFolder(name: string): Promise<void> {
     deleteFolder(db, userId, name);
 
     refreshPrivateQuartzIndex(userId);
-    revalidatePath("/dashboard");
-    revalidatePath("/new-tab");
+    revalidatePath("/terminal");
+    revalidatePath("/terminal");
     revalidatePath("/browser");
     revalidatePath("/garden");
   } catch (err) {
@@ -602,8 +602,8 @@ export async function setClusterChatAccessible(
 
     if (result.changes !== 1) throw new Error("Garden not found");
 
-    revalidatePath("/dashboard");
-    revalidatePath("/new-tab");
+    revalidatePath("/terminal");
+    revalidatePath("/terminal");
     revalidatePath("/browser");
   } catch (err) {
     throw new Error(
@@ -631,8 +631,8 @@ export async function setClusterInstructions(
       )
       .run(cleaned, clusterId, userId);
     if (result.changes !== 1) throw new Error("Garden not found");
-    revalidatePath("/dashboard");
-    revalidatePath("/new-tab");
+    revalidatePath("/terminal");
+    revalidatePath("/terminal");
     revalidatePath("/browser");
   } catch (err) {
     throw new Error(
@@ -660,8 +660,8 @@ export async function setClusterMemoryScope(
       )
       .run(scope, clusterId, userId);
     if (result.changes !== 1) throw new Error("Garden not found");
-    revalidatePath("/dashboard");
-    revalidatePath("/new-tab");
+    revalidatePath("/terminal");
+    revalidatePath("/terminal");
     revalidatePath("/browser");
   } catch (err) {
     throw new Error(
@@ -686,8 +686,8 @@ export async function setClusterForkAllowed(
 
     if (result.changes !== 1) throw new Error("Garden not found");
 
-    revalidatePath("/dashboard");
-    revalidatePath("/new-tab");
+    revalidatePath("/terminal");
+    revalidatePath("/terminal");
     revalidatePath("/browser");
   } catch (err) {
     throw new Error(
@@ -726,8 +726,8 @@ export async function setClusterRepository(
     // the graph is usually ready by the time somebody asks for a change.
     const codeIndex = await prepareGraftIndex(userId, resolvedPath);
 
-    revalidatePath("/dashboard");
-    revalidatePath("/new-tab");
+    revalidatePath("/terminal");
+    revalidatePath("/terminal");
     revalidatePath("/browser");
     return {
       connected: true,
@@ -761,8 +761,8 @@ export async function setClusterGraftEnabled(
       await prepareGraftIndex(userId, row.repo_path);
     }
 
-    revalidatePath("/dashboard");
-    revalidatePath("/new-tab");
+    revalidatePath("/terminal");
+    revalidatePath("/terminal");
     revalidatePath("/browser");
   } catch (err) {
     throw new Error(
@@ -788,8 +788,8 @@ export async function setClusterBorderColor(
 
     if (result.changes !== 1) throw new Error("Garden not found");
 
-    revalidatePath("/dashboard");
-    revalidatePath("/new-tab");
+    revalidatePath("/terminal");
+    revalidatePath("/terminal");
     revalidatePath("/browser");
   } catch (err) {
     throw new Error(
@@ -815,8 +815,8 @@ export async function setClusterCardSize(
 
     if (result.changes !== 1) throw new Error("Garden not found");
 
-    revalidatePath("/dashboard");
-    revalidatePath("/new-tab");
+    revalidatePath("/terminal");
+    revalidatePath("/terminal");
     revalidatePath("/browser");
   } catch (err) {
     throw new Error(
@@ -924,8 +924,8 @@ export async function forkCluster(
       userId,
       gardenSlug: targetSlug,
     });
-    revalidatePath("/dashboard");
-    revalidatePath("/new-tab");
+    revalidatePath("/terminal");
+    revalidatePath("/terminal");
     revalidatePath("/browser");
     revalidatePath("/garden");
     revalidatePath(`/gardens/${targetSlug}`);
@@ -953,8 +953,8 @@ export async function deleteCluster(clusterId: number): Promise<void> {
       gardenSlug: cluster.slug,
     });
 
-    revalidatePath("/dashboard");
-    revalidatePath("/new-tab");
+    revalidatePath("/terminal");
+    revalidatePath("/terminal");
     revalidatePath("/browser");
     revalidatePath(`/gardens/${cluster.slug}`);
     revalidatePath(`/garden/${cluster.slug}`);

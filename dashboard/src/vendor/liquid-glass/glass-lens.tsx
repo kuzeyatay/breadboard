@@ -585,8 +585,9 @@ export function GlassLens({ value, disabled = false, landingLight = true }: Glas
     root.addEventListener('keydown', onKey, { capture: true })
     const touchAction = root.style.touchAction
     root.style.touchAction = 'pan-y'
-    const io = new IntersectionObserver(([entry]) => {
-      view.visible = entry.isIntersecting
+    // BREADBOARD PATCH: use the last transition for this single host.
+    const io = new IntersectionObserver(entries => {
+      view.visible = entries.at(-1)?.isIntersecting === true
     })
     io.observe(root)
     const ro = new ResizeObserver(() => {

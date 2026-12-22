@@ -288,7 +288,6 @@ export function readCodexNotchActivity(
   let names: Database.Database | undefined;
   try {
     history = new Database(historyPath, { readonly: true, fileMustExist: true, timeout: 250 });
-    try { names = new Database(namesPath, { readonly: true, fileMustExist: true, timeout: 250 }); } catch { /* titles are optional */ }
     const active = history.prepare(`
       SELECT thread_id, turn_id, status, started_at, completed_at
       FROM thread_turns
@@ -305,6 +304,8 @@ export function readCodexNotchActivity(
     const rows = [...active, ...completed]
       .sort((left, right) => epochMillis(right.started_at) - epochMillis(left.started_at))
       .slice(0, 12);
+    if (!rows.length && !options.includeRecent) return [];
+    try { names = new Database(namesPath, { readonly: true, fileMustExist: true, timeout: 250 }); } catch { /* titles are optional */ }
     const latestItem = history.prepare(`
       SELECT created_at_ms AS last_ms, item_type AS last_type
       FROM thread_items
@@ -312,13 +313,15 @@ export function readCodexNotchActivity(
       ORDER BY rollout_ordinal DESC LIMIT 1
     `);
 
-    const named = names?.prepare("SELECT title, first_user_message, agent_nickname, cwd FROM threads WHERE id = ?");
+    // Resolve the fallback in SQLite, so a titled thread never transfers its
+    // potentially long first message to the dashboard just to display a name.
+    const named = names?.prepare("SELECT coalesce(title, first_user_message, agent_nickname) AS name, cwd FROM threads WHERE id = ?");
     const live = rows.flatMap((row): NotchActivitySession[] => {
       const item = latestItem.get(row.thread_id, row.turn_id) as CodexItemRow | undefined;
       const started = epochMillis(row.started_at);
       const latest = epochMillis(item?.last_ms) || started;
       if (row.status === "inProgress" && now - latest > CODEX_STALE_ITEM_MS && now - started > CODEX_FRESH_TURN_MS) return [];
-      const meta = named?.get(row.thread_id) as { title?: string; first_user_message?: string; agent_nickname?: string; cwd?: string } | undefined;
+      const meta = named?.get(row.thread_id) as { name?: string; cwd?: string } | undefined;
       const lastType = item?.last_type?.toLowerCase() ?? "";
       const waiting = /approval|permission|request_user/.test(lastType);
       const complete = row.status === "completed";
@@ -326,7 +329,7 @@ export function readCodexNotchActivity(
       const project = basename(meta?.cwd, "");
       return [{
         id: `codex.${row.thread_id}`,
-        name: bounded(meta?.title ?? meta?.first_user_message ?? meta?.agent_nickname, 64, "Codex"),
+        name: bounded(meta?.name, 64, "Codex"),
         detail: complete ? "Complete" : waiting ? "needs your input" : project ? `Working in ${project}` : "Working",
         state,
         ...(waiting ? { waiting_for: "needs your input" } : {}),
@@ -420,14 +423,15 @@ export async function readGeminiNotchActivity(
     }
   }
   if (!newest) return [];
-  const activity = parseAntigravityTranscriptTail((await tailFile(newest.filename))?.text ?? "");
   const age = Math.max(0, now - newest.modifiedAt);
+  // Even a waiting approval has expired by this point.
+  if (age > WAITING_TTL_MS) return [];
+  const activity = parseAntigravityTranscriptTail((await tailFile(newest.filename))?.text ?? "");
   let state = activity.state;
   if (state === "idle") {
     if (age > 9_000) return [];
     state = "complete";
   } else if (state === "working" && age > 60_000) return [];
-  else if (state === "waiting" && age > WAITING_TTL_MS) return [];
   return [{
     id: `antigravity.${newest.id}`,
     name: "Antigravity",

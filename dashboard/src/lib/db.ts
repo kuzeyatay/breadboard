@@ -585,7 +585,7 @@ db.exec(`
                           CHECK (filesystem_mode IN ('restricted','full')),
     last_active_directory TEXT,
     default_model         TEXT NOT NULL DEFAULT 'gpt-5.6-sol',
-    reasoning_effort      TEXT NOT NULL DEFAULT 'high'
+    reasoning_effort      TEXT NOT NULL DEFAULT 'medium'
                           CHECK (reasoning_effort IN ('none','low','medium','high','xhigh','max')),
     intelligence_preference_set INTEGER NOT NULL DEFAULT 0,
     updated_at            TEXT NOT NULL DEFAULT (datetime('now'))
@@ -757,6 +757,9 @@ ensureColumn(
 // run whose owning process died stayed active forever and blocked its
 // conversation; see lib/hermes/run-liveness.ts.
 ensureColumn("hermes_runs", "heartbeat_at", "heartbeat_at TEXT");
+// Which process stamped it. A run whose owning process has exited can be taken
+// over at once instead of after the full silence window (run-liveness.ts).
+ensureColumn("hermes_runs", "heartbeat_pid", "heartbeat_pid INTEGER");
 ensureColumn("hermes_steer_requests", "result_run_id", "result_run_id TEXT");
 ensureColumn(
   "hermes_steer_requests",
@@ -808,7 +811,16 @@ db.exec(`
 ensureColumn(
   "hermes_user_settings",
   "reasoning_effort",
-  "reasoning_effort TEXT NOT NULL DEFAULT 'high' CHECK (reasoning_effort IN ('none','low','medium','high','xhigh','max'))",
+  "reasoning_effort TEXT NOT NULL DEFAULT 'medium' CHECK (reasoning_effort IN ('none','low','medium','high','xhigh','max'))",
+);
+// Whether reasoning_effort was picked in Profile -> Default effort. Every save
+// writes the column, so rows saved before that control existed hold whatever
+// the built-in default was at the time ('high'), not a choice. Until this is
+// set, the built-in default applies and the stored value is ignored.
+ensureColumn(
+  "hermes_user_settings",
+  "reasoning_effort_chosen",
+  "reasoning_effort_chosen INTEGER NOT NULL DEFAULT 0",
 );
 ensureColumn(
   "hermes_user_settings",

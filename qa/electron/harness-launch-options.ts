@@ -3,7 +3,7 @@ import * as path from "node:path";
 
 export type ElectronQaHarnessLaunchOptions =
   | { readonly mode: "development" }
-  | { readonly mode: "packaged"; readonly executablePath: string };
+  | { readonly mode: "packaged" | "packaged-session"; readonly executablePath: string };
 
 export function resolveElectronQaHarnessLaunchOptions(
   value: ElectronQaHarnessLaunchOptions = { mode: "development" },
@@ -15,8 +15,8 @@ export function resolveElectronQaHarnessLaunchOptions(
     assertExactKeys(value, ["mode"]);
     return Object.freeze({ mode: "development" });
   }
-  if (value.mode !== "packaged") {
-    throw new Error("Electron QA harness launch mode must be development or packaged");
+  if (value.mode !== "packaged" && value.mode !== "packaged-session") {
+    throw new Error("Unknown Electron QA launch mode");
   }
   assertExactKeys(value, ["executablePath", "mode"]);
   if (!path.isAbsolute(value.executablePath)) {
@@ -36,7 +36,7 @@ export function resolveElectronQaHarnessLaunchOptions(
   if (path.basename(realPath).toLowerCase() !== "breadboard.exe") {
     throw new Error(`Packaged Electron QA executable must be Breadboard.exe: ${realPath}`);
   }
-  return Object.freeze({ mode: "packaged", executablePath: realPath });
+  return Object.freeze({ mode: value.mode, executablePath: realPath });
 }
 
 function assertExactKeys(value: object, expected: readonly string[]): void {

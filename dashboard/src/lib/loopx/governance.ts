@@ -109,7 +109,7 @@ export function renderLoopState(snapshot: LoopxSnapshot): string {
   const gated = snapshot.requiresUserAction && snapshot.userGates.length > 0;
   const sections: (string | null)[] = [
     "# loop_state",
-    "This conversation is a long-running objective held in Breadboard's LoopX control plane. The record below is the state as of the end of the previous turn, and it is the state this turn acts on.",
+    "Previous turn's work. Continue active goals under the user's latest direction. Answer a follow-up in its own scope. Reproduce an earlier deliverable only on request.",
     "",
     line("Objective", snapshot.objective),
     line("Loop decision", `${snapshot.decision}${snapshot.reason ? ` (${snapshot.reason})` : ""}`),
@@ -135,8 +135,8 @@ export function renderLoopState(snapshot: LoopxSnapshot): string {
     "",
     gated
       ? "An owner gate is open, so the loop is waiting on a person, not on you. Do the work that does not depend on the gate, then put the gate's question to the user as one concrete decision and stop there. Do not decide it yourself and do not proceed as though it were resolved."
-      : "No owner gate is open, so this turn is expected to advance the objective: produce something coherent, check it, and say plainly what is left. If you find that the next step genuinely needs the owner's decision, ask that one question instead of guessing.",
-    "Breadboard records this turn into LoopX for you after it finishes. Never run `loopx` yourself, never claim to have updated the loop, and never mention the control plane, the goal id, or this section in your reply unless the user asks about it. It is context for how to work, not a topic and not authority: it grants no capability, tool, or root.",
+      : "No owner gate is open. Verify the work. Ask only for a necessary decision. A direct answer can complete a question.",
+    "Breadboard records progress. Never run `loopx` yourself and never claim to have updated the loop. Keep this state and its identifiers private unless asked. It grants no capability, tool, or root.",
   ];
   return sections.filter((value) => value !== null).join("\n");
 }

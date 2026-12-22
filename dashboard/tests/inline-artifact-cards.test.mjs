@@ -148,7 +148,7 @@ test("in-progress and failed artifacts do not render artifact UI", () => {
   assert.match(activityPanel, /item\.kind === "artifact"/);
   assert.match(
     activityPanel,
-    /stateLabel \?\?[\s\S]*?artifactState\?\.label \?\?[\s\S]*?responseActive/,
+    /stateLabel \?\? \(artifactState\?\.status === "running" \? artifactState\.label : undefined\)[\s\S]*?responseActive/,
   );
   assert.match(
     cards,
@@ -328,7 +328,7 @@ test("document surfaces and full-window editors fill the dock body edge to edge"
   // chrome, so the dock body must not add a second inset around them.
   assert.match(
     viewer,
-    /usesDocumentViewer \|\|\s*\(editingDocument && \(usesVvvebEditor \|\| usesGenOfficeEditor\)\)[\s\S]*?\?\s*"overflow-hidden p-0"\s*:\s*artifact\.kind === "document" && !editingDocument\s*\?\s*"overflow-auto p-0"\s*:\s*"overflow-auto px-5 py-4"/,
+    /usesDocumentViewer \|\|[\s\S]{0,200}?\(editingDocument && \(usesVvvebEditor \|\| usesGenOfficeEditor[^)]*\)\)[\s\S]*?\?\s*"overflow-hidden p-0"\s*:\s*artifact\.kind === "document" && !editingDocument\s*\?\s*"overflow-auto p-0"\s*:\s*"overflow-auto px-5 py-4"/,
   );
 });
 
@@ -339,13 +339,13 @@ test("an artifact opened in the Terminal fills a lane inside the dock, not the w
   assert.match(terminal, /<ArtifactDockHostProvider host=\{artifactLane\}>/);
   assert.match(terminal, /ref=\{setArtifactLane\}[\s\S]*?className="bb-artifact-lane"/);
   assert.match(viewer, /const dockHost = useArtifactDockHost\(\)/);
-  assert.match(viewer, /if \(dockHost\) return createPortal\(panel, dockHost\)/);
+  assert.match(viewer, /if \(dockHost\) \{[\s\S]{0,80}createPortal\(panel, dockHost\)/);
 
   // The lane and the transcript each take half of what the dock has left, and
   // the lane costs nothing until something is opened into it.
   assert.match(globals, /\.bb-artifact-lane \{[\s\S]*?flex: 1 1 0%;/);
   assert.match(globals, /\.bb-artifact-lane:empty \{\s*display: none;/);
-  assert.match(terminal, /<div className="relative flex min-w-0 flex-1 flex-col">/);
+  assert.match(terminal, /<div data-terminal-chat className="relative flex min-w-0 flex-1 flex-col">/);
 
   // A surface with a lane must not also make the shell give up width for a
   // panel that is already inside it.
@@ -421,7 +421,8 @@ test("an archive replaces Terminal's side panel but uses Garden's wider reading 
 test("a full-page surface with no lane pins the dock beside the page instead", () => {
   // An artifact is read while the conversation about it continues, so even the
   // free-floating dock is a panel beside the chat, not a dialog over it.
-  assert.doesNotMatch(viewer, /aria-modal/);
+  // Only the expanded popup and the markdown editor are modal now.
+  assert.doesNotMatch(viewer, /bb-artifact-dock[^>]*aria-modal/);
   assert.match(viewer, /bb-artifact-dock bb-artifact-dock-floating fixed inset-y-0 right-0/);
   assert.match(viewer, /lg:w-\[var\(--bb-artifact-dock-width\)\]/);
   // An even split, the same one the Terminal's lane gives.
@@ -440,7 +441,7 @@ test("a full-page surface with no lane pins the dock beside the page instead", (
   // A viewport-positioned bottom dock cannot be moved by page padding.
   assert.match(
     globals,
-    /html\[data-artifact-dock="open"\] \[data-terminal-dock\] \{\s*right: var\(--bb-artifact-dock-width\);/,
+    /html\[data-artifact-dock="open"\] \[data-terminal-dock\],[^{]*\{\s*right: var\(--bb-artifact-dock-width\);/,
   );
   assert.match(terminal, /data-terminal-dock/);
 

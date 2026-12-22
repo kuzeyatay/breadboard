@@ -1,7 +1,9 @@
 /** A malformed or oversized service reply. Transport errors and aborts retain their original cause. */
 export class RuntimeResponseFormatError extends Error {}
 
-export async function readRuntimeResponseJson(response: Response, maximumBytes: number, service: string): Promise<unknown> {
+/** Bound the decoded body as well as the declared length. Cancellation is
+ * best effort and must never hold a service's startup or lease open. */
+export async function readRuntimeResponseBytes(response: Response, maximumBytes: number, service: string): Promise<Uint8Array> {
   const declared = response.headers.get("content-length");
   const tooLarge = () => new RuntimeResponseFormatError(`${service} response exceeds the ${maximumBytes}-byte limit.`);
   if (declared !== null) {
@@ -13,7 +15,7 @@ export async function readRuntimeResponseJson(response: Response, maximumBytes: 
       throw new RuntimeResponseFormatError(`${service} returned an invalid Content-Length header.`);
     }
   }
-  if (!response.body) throw new RuntimeResponseFormatError(`${service} returned an empty response body.`);
+  if (!response.body) return new Uint8Array(0);
 
   const reader = response.body.getReader();
   let bytes = new Uint8Array(0);
@@ -37,9 +39,14 @@ export async function readRuntimeResponseJson(response: Response, maximumBytes: 
     void reader.cancel().catch(() => undefined);
     throw error;
   } finally { reader.releaseLock(); }
-  if (!used) throw new RuntimeResponseFormatError(`${service} returned an empty response body.`);
+  return bytes.subarray(0, used);
+}
+
+export async function readRuntimeResponseJson(response: Response, maximumBytes: number, service: string): Promise<unknown> {
+  const bytes = await readRuntimeResponseBytes(response, maximumBytes, service);
+  if (!bytes.length) throw new RuntimeResponseFormatError(`${service} returned an empty response body.`);
   let text: string;
-  try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, used)); }
+  try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
   catch { throw new RuntimeResponseFormatError(`${service} returned invalid UTF-8.`); }
   try { return JSON.parse(text) as unknown; }
   catch { throw new RuntimeResponseFormatError(`${service} returned invalid JSON.`); }

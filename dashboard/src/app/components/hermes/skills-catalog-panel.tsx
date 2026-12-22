@@ -9,6 +9,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
+import { ChevronLeft } from "lucide-react";
 import SkillAccessReview from "./skill-access-review";
 import SkillCreatorPanel from "./skill-creator-panel";
 import FavoriteBox, {
@@ -685,7 +686,7 @@ export default function SkillsCatalogPanel({
     const description = skillProductDescription({ ...selected, description: originalDescription });
     return (
       <section className="p-3" aria-label={`${selected.command} details`}>
-        <button type="button" onClick={() => closeDetails()} disabled={actionBusy} className="text-xs font-medium text-[var(--botanical)] focus-visible:outline-2 focus-visible:outline-[var(--botanical)]">← Back to skills</button>
+        <button type="button" onClick={() => closeDetails()} disabled={actionBusy} className="text-xs font-medium text-[var(--botanical)] focus-visible:outline-2 focus-visible:outline-[var(--botanical)]"><ChevronLeft className="inline" size="1em" aria-hidden="true" /> Back to skills</button>
         <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h3 className="break-words text-base font-semibold text-[var(--ink-heading)]">{selected.name}</h3>

@@ -248,7 +248,7 @@ dashboard/chat-videos/
 /dashboard/tests/artifact-document-editor-*.test.mjs
 
 # graft's local graph cache — regenerable, not committed (run `graft build`).
-graft/
+/graft/
 
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 dashboard/.runtime/graft/breadboard-75cf7a099e62b7d2/

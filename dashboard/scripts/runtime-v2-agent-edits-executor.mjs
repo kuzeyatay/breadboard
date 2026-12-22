@@ -364,6 +364,51 @@ function parseNumstat(raw) {
   return stats;
 }
 
+export function summarizeLiveAgentEdits(repositoryPath, before, targets) {
+  const repository = canonicalRepository(repositoryPath);
+  if (!isAgentEditsSnapshotId(before)) throw new Error("The agent-edits baseline is invalid.");
+  const caseKey = file => process.platform === "win32" ? file.toLowerCase() : file;
+  const paths = new Map();
+  for (const target of targets) {
+    const absolute = path.resolve(repository, target);
+    if (!pathWithin(repository, absolute) || samePath(repository, absolute)) continue;
+    const relative = path.relative(repository, absolute).split(path.sep).join("/");
+    try { canonicalFilePath(relative); } catch { continue; }
+    paths.set(caseKey(relative), relative);
+  }
+
+  const summary = { filesChanged: 0, additions: 0, deletions: 0 };
+  if (!paths.size) return summary;
+  const env = snapshotEnvironment(repository);
+  try {
+    // Stage only reported paths in a disposable index seeded with the turn's
+    // baseline. This includes untracked additions and keeps existing edits out.
+    git(repository, ["read-tree", before], env);
+    const pathspecs = [...paths.values()].map(file => process.platform === "win32"
+      ? `:(icase,literal)${file}` : `:(literal)${file}`);
+    const files = new Set();
+    for (let i = 0; i < pathspecs.length; i += 32) {
+      const candidates = git(repository, ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", ...pathspecs.slice(i, i + 32)], env);
+      for (const file of candidates.split("\0")) {
+        if (paths.has(caseKey(file))) files.add(`:(literal)${file}`);
+      }
+    }
+    if (!files.size) return summary;
+    gitWithInput(repository, ["add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"], `${[...files].join("\0")}\0`, env);
+    const stats = parseNumstat(git(repository, ["diff", "--cached", "--numstat", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", before, "--"], env));
+    summary.filesChanged = stats.size;
+    for (const stat of stats.values()) {
+      summary.additions += stat.additions;
+      summary.deletions += stat.deletions;
+    }
+    return summary;
+  } finally {
+    for (const file of [env.GIT_INDEX_FILE, `${env.GIT_INDEX_FILE}.lock`]) {
+      try { fs.unlinkSync(file); } catch { /* the temporary index may be absent */ }
+    }
+  }
+}
+
 function parseNameStatus(raw) {
   const statuses = new Map();
   const fields = raw.split("\0");

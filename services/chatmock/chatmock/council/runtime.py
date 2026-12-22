@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..model_registry import normalize_model_name
-from ..providers import dispatch as provider_dispatch
+from ..providers import dispatch as provider_dispatch, local_qwen
 from ..providers.registry import resolve_model
 from ..providers.router import ProviderRouter
 from ..providers.types import ModelCall, ProviderError
@@ -90,6 +90,11 @@ class CouncilRuntime:
 
     def _model_for_call(self, model: str, council_input: CouncilInput) -> str:
         call_model = model or self.config.upstream_fallback_model
+        # Pin every seat, including reviews and the chair. A disconnected
+        # drive or disabled provider must fail on this route, even when the
+        # council has its own separately configured bench and fallback.
+        if local_qwen.matches(council_input.resolved_model or council_input.requested_model):
+            return local_qwen.MODEL
         if council_input.strict_model_route:
             resolved = resolve_model(call_model)
             if resolved.is_unknown_external:

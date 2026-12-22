@@ -19,9 +19,29 @@ test("Bread finds an opportunity from a specialist chat and sends it only in Bre
   if (live) process.env.OPENAI_LOCAL_BASE_URL = live.baseUrl;
 
   const attempts = [];
+  const writingRequests = [];
+  const evidence = "The free practice set includes six eigenvector problems and complete worked solutions.";
+  const edited = { decision:"send", support:evidence,
+    opening:"You asked how to check your eigenvector practice before the exam because your book has no answers.",
+    claim:"I found a free set of six problems with worked solutions.",
+    application:"Stop at the first row reduction that differs and check whether both steps leave you with the same equations.",
+    offer:"Want me to compare your first attempt with the worked example?" };
   const server = http.createServer(async (req, res) => {
     let data = "";
     for await (const chunk of req) data += chunk;
+    if (req.url.endsWith("/chat/completions")) {
+      const { messages } = JSON.parse(data);
+      const input = JSON.parse(messages[1].content);
+      writingRequests.push(input);
+      // An unsupported quotation must never go straight through to the
+      // phone. Exercise the actual runtime's bounded repair, then its judge.
+      const result = input.readerMessage
+        ? { trigger:1, benefit:3, specific:2, fresh:2, sourced:2, actionable:2, timely:2 }
+        : writingRequests.length === 1 ? { ...edited, support:"Invented source evidence" } : edited;
+      res.writeHead(200, { "content-type":"application/json" })
+        .end(JSON.stringify({ choices:[{ message:{ content:JSON.stringify(result) } }] }));
+      return;
+    }
     attempts.push({ path: req.url, body: JSON.parse(data) });
     const failed = attempts.length === 1;
     res.writeHead(failed ? 503 : 200, { "content-type": "application/json" })
@@ -30,6 +50,7 @@ test("Bread finds an opportunity from a specialist chat and sends it only in Bre
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   process.env.BREADBOARD_TELEGRAM_API_BASE = `http://127.0.0.1:${server.address().port}`;
+  if (!live) process.env.OPENAI_LOCAL_BASE_URL = process.env.BREADBOARD_TELEGRAM_API_BASE + "/v1";
   const { default: db } = await import("../src/lib/db.ts");
   t.after(() => { db.close(); fs.rmSync(root, { force: true, recursive: true }); });
   const { botsStore } = await import("../src/lib/bots/server.ts");
@@ -38,6 +59,7 @@ test("Bread finds an opportunity from a specialist chat and sends it only in Bre
   const { initiativeDeps } = await import("../src/lib/initiative/runtime.ts");
   const { DISCOVERY_PLANNER, DISCOVERY_REVIEW, researchDiscovery } = await import("../src/lib/initiative/discovery.ts");
   const { JUDGE_SYSTEM, SCOUT_SYSTEM } = await import("../src/lib/initiative/minds.ts");
+  const { READER_SYSTEM } = await import("../src/lib/initiative/reader.ts");
   const { runInitiativePass, TICK_INTERVAL_MS } = await import("../src/lib/initiative/engine.ts");
   const { setHermesUserSettings } = await import("../src/lib/hermes/runtime-store.ts");
   const { getTelegramStore } = await import("../src/lib/telegram/instance.ts");
@@ -71,7 +93,7 @@ test("Bread finds an opportunity from a specialist chat and sends it only in Bre
       if (String(url).startsWith(live.baseUrl) && String(url).endsWith("/chat/completions") && response.ok) {
         const request = JSON.parse(init.body);
         const system = request.messages?.[0]?.content;
-        const phase = [[DISCOVERY_PLANNER, "plan"], [DISCOVERY_REVIEW, "research"], [JUDGE_SYSTEM, "judge"], [SCOUT_SYSTEM, "scout"]]
+        const phase = [[DISCOVERY_PLANNER, "plan"], [DISCOVERY_REVIEW, "research"], [READER_SYSTEM, "write"], [JUDGE_SYSTEM, "judge"], [SCOUT_SYSTEM, "scout"]]
           .find(([prompt]) => typeof system === "string" && system.startsWith(prompt))?.[1];
         modelResponses.push({ phase, requested: request.model, served: response.headers.get("x-breadboard-answer-model") });
       }
@@ -87,13 +109,12 @@ test("Bread finds an opportunity from a specialist chat and sends it only in Bre
         source_quote: "My textbook has no answers.", query: "eigenvector exercises problems with worked solutions" } }),
       discover: (_, item, owner, prior, date) => researchDiscovery(item, owner, prior, date, {
         search: async () => [{ title: "Practice set", url: "https://example.org/eigenvectors" }],
-        read: async () => ({ title: "Practice set", content: "The free practice set includes six eigenvector problems and complete worked solutions." }),
+        read: async () => ({ title: "Practice set", content: evidence }),
         ask: async () => ({ decision: "found", claim: "This free set has six eigenvector problems and worked answers.",
           why: "You can check the steps missing from your textbook.", offer: "Want to work through the first problem together?",
           // A model cannot redirect a delivery by adding a destination to its response.
           sender_bot_id: "sage", citations: [{ page: 1, passage: 1 }] }),
       }),
-      judge: async () => ({ specific: 2, fresh: 2, sourced: 2, actionable: 2, timely: 2 }),
     }),
   };
   let first = await runInitiativePass(user, deps);
@@ -123,7 +144,14 @@ test("Bread finds an opportunity from a specialist chat and sends it only in Bre
   for (const url of recovered.finding.sourceUrls) assert.ok(recovered.message.includes(url));
   if (live) {
     t.diagnostic(JSON.stringify({ port: new URL(live.baseUrl).port, modelResponses, sender: "Bread", message: recovered.message }));
-    for (const phase of ["plan", "research", "judge"]) assert.ok(modelResponses.some(call => call.phase === phase), phase);
+    for (const phase of ["plan", "research", "write", "judge"]) assert.ok(modelResponses.some(call => call.phase === phase), phase);
     assert.ok(modelResponses.every(call => call.requested === live.model && call.served === live.model));
+  } else {
+    assert.equal(writingRequests.length,3);
+    assert.ok(writingRequests[0].matchingWork.includes(profile));
+    assert.equal(writingRequests[2].readerMessage[0].text,edited.opening);
+    assert.ok(recovered.message.startsWith(edited.opening));
+    assert.ok(recovered.message.includes(edited.application));
+    assert.doesNotMatch(recovered.message,/Invented source evidence|\bpassage\b/);
   }
 });

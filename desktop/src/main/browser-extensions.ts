@@ -1,9 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey, createVerify } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
 import type { ClientRequest, ClientRequestConstructorOptions } from "electron";
 import { atomicWriteFile } from "./runtime-config";
+import { renameWithRetrySync } from "./atomic-file";
 
 export const BROWSER_EXTENSIONS_STATE_FILE = "browser-extensions.json";
 export const BROWSER_EXTENSIONS_DIRECTORY = "browser-extensions";
@@ -18,35 +19,10 @@ const CHROME_WEB_STORE_HOST = "chromewebstore.google.com";
 const CHROME_WEB_STORE_UPDATE_URL = "https://clients2.google.com/service/update2/crx";
 export const GOOGLE_PIP_EXTENSION_ID = "hkgfoiooedgoejojocmhlaklaeopbecg";
 
-export class BrowserExtensionCompatibilityError extends Error {}
-
-/** Known missing host APIs in our Electron runtime. Loading a manifest succeeds
- * even when these required permissions are ignored, so it is not a compatibility
- * check. Optional permissions are deliberately excluded. */
-export function browserExtensionCompatibilityError(
-  manifest: Record<string, unknown>,
-  extensionId: string,
-): string | undefined {
-  const missingApis: Record<string, string> = {
-    downloads: "file downloads",
-    contextMenus: "context menus",
-    webNavigation: "page navigation events",
-  };
-  const permissions = Array.isArray(manifest.permissions) ? manifest.permissions : [];
-  const missing = [...new Set(permissions.filter((permission): permission is string =>
-    typeof permission === "string" && Object.hasOwn(missingApis, permission) &&
-    // This package has a dedicated, tested host adapter.
-    !(extensionId === GOOGLE_PIP_EXTENSION_ID && permission === "contextMenus"),
-  ))].map(permission => missingApis[permission]);
-  if (missing.length === 0) return undefined;
-  return `This extension requires ${missing.join(", ")}, which Breadboard does not support yet. Open this listing in Google Chrome to use it there.`;
-}
-
 export type BrowserWebStoreInstallState =
   | "available"
   | "installing"
   | "installed"
-  | "unsupported"
   | "failed";
 
 interface BrowserExtensionsState {
@@ -258,7 +234,6 @@ export function browserWebStoreInstallBootstrapScript(
     available: "Add to Breadboard",
     installing: "Adding.",
     installed: "Added to Breadboard",
-    unsupported: "Not supported",
     failed: "Try again",
   };
   const label = labels[state];
@@ -339,14 +314,12 @@ export function browserWebStoreInstallBootstrapScript(
       location.href = ${JSON.stringify(target)};
     });
     root.append(style, button);
-    if (${state === "failed" || state === "unsupported"}) {
+    if (${state === "failed"}) {
       const error = document.createElement("p");
       error.id = "install-error";
       error.className = "error";
       error.setAttribute("role", "alert");
-      error.textContent = ${JSON.stringify(errorMessage || (state === "unsupported"
-        ? "This extension needs browser features that Breadboard does not support yet."
-        : "Couldn't add this extension. Try again."))};
+      error.textContent = ${JSON.stringify(errorMessage || "Couldn't add this extension. Try again.")};
       button.setAttribute("aria-describedby", error.id);
       root.append(error);
     }
@@ -471,6 +444,7 @@ function protoLengthDelimitedFields(buffer: Buffer): ProtoField[] {
       offset = length.next;
       const end = offset + length.value;
       if (end > buffer.length) throw new Error("Truncated CRX protobuf field.");
+      if (fields.length >= 128) throw new Error("Too many CRX header fields.");
       fields.push({ number: fieldNumber, bytes: buffer.subarray(offset, end) });
       offset = end;
     } else if (wireType === 0) {
@@ -487,6 +461,28 @@ function protoLengthDelimitedFields(buffer: Buffer): ProtoField[] {
   return fields;
 }
 
+function proofField(fields: ProtoField[], number: number): Buffer {
+  const found = fields.filter(field => field.number === number);
+  if (found.length !== 1 || !found[0]?.bytes.length) throw new Error("Invalid CRX signature header.");
+  return found[0].bytes;
+}
+
+// The extension id authenticates the developer key. Verify the signed bytes
+// too, before unpacking or showing a permission prompt for this package.
+// Chromium's components/crx_file/crx3.proto specifies the exact wire format.
+function verifyPackage(publicKey: Buffer, signature: Buffer, zip: Buffer, signedHeader?: Buffer, type = "rsa") {
+  const key = createPublicKey({ format: "der", type: "spki", key: publicKey });
+  const verifier = createVerify(signedHeader ? "sha256" : "sha1");
+  if (signedHeader) {
+    const length = Buffer.alloc(4);
+    length.writeUInt32LE(signedHeader.length);
+    verifier.update("CRX3 SignedData\0").update(length).update(signedHeader);
+  }
+  if (key.asymmetricKeyType !== type || !verifier.update(zip).verify(key, signature)) {
+    throw new Error("The extension package signature is invalid.");
+  }
+}
+
 function crxPayload(
   archive: Buffer,
   expectedExtensionId: string,
@@ -499,7 +495,7 @@ function crxPayload(
   }
   const version = archive.readUInt32LE(4);
   let zipOffset = 0;
-  let publicKey: Buffer | undefined;
+  let publicKey: Buffer;
   if (version === 2) {
     const publicKeyLength = archive.readUInt32LE(8);
     const signatureLength = archive.readUInt32LE(12);
@@ -508,29 +504,34 @@ function crxPayload(
       throw new Error("The Web Store returned a truncated CRX2 package.");
     }
     publicKey = archive.subarray(16, 16 + publicKeyLength);
+    if (chromeExtensionIdFromPublicKey(publicKey) !== expectedExtensionId) {
+      throw new Error("The CRX signing key does not match this Web Store item.");
+    }
+    verifyPackage(publicKey, archive.subarray(16 + publicKeyLength, zipOffset), archive.subarray(zipOffset));
   } else if (version === 3) {
     const headerLength = archive.readUInt32LE(8);
     zipOffset = 12 + headerLength;
     if (headerLength === 0 || zipOffset > archive.length) {
       throw new Error("The Web Store returned a truncated CRX3 package.");
     }
-    const header = archive.subarray(12, zipOffset);
-    const proofs = protoLengthDelimitedFields(header)
+    const header = protoLengthDelimitedFields(archive.subarray(12, zipOffset));
+    const signed = proofField(header, 10000);
+    const crxId = proofField(protoLengthDelimitedFields(signed), 1);
+    if (crxId.length !== 16 || extensionIdFromBytes(crxId) !== expectedExtensionId) {
+      throw new Error("The signed CRX id does not match this Web Store item.");
+    }
+    const proof = header
       .filter((field) => field.number === 2 || field.number === 3)
-      .flatMap((field) =>
-        protoLengthDelimitedFields(field.bytes)
-          .filter((nested) => nested.number === 1)
-          .map((nested) => nested.bytes),
-      );
-    publicKey = proofs.find(
-      (candidate) => chromeExtensionIdFromPublicKey(candidate) === expectedExtensionId,
-    );
-    if (!publicKey) throw new Error("The CRX3 signing key does not match this Web Store item.");
+      .map(field => {
+        const fields = protoLengthDelimitedFields(field.bytes);
+        return { key: proofField(fields, 1), signature: proofField(fields, 2), type: field.number === 2 ? "rsa" : "ec" };
+      })
+      .find(candidate => chromeExtensionIdFromPublicKey(candidate.key) === expectedExtensionId);
+    if (!proof) throw new Error("The CRX3 signing key does not match this Web Store item.");
+    publicKey = proof.key;
+    verifyPackage(publicKey, proof.signature, archive.subarray(zipOffset), signed, proof.type);
   } else {
     throw new Error(`Unsupported CRX version ${version}.`);
-  }
-  if (chromeExtensionIdFromPublicKey(publicKey) !== expectedExtensionId) {
-    throw new Error("The CRX signing key does not match this Web Store item.");
   }
   const zip = archive.subarray(zipOffset);
   if (zip.length < 4 || zip.readUInt32LE(0) !== 0x04034b50) {
@@ -665,7 +666,9 @@ function unpackZip(zip: Buffer, destination: string): void {
     const compressed = zip.subarray(dataStart, dataEnd);
     const contents = method === 0
       ? Buffer.from(compressed)
-      : inflateRawSync(compressed, { maxOutputLength: unpackedSize });
+      // zlib requires a positive limit even for a deflated empty file. The
+      // exact size and CRC are still checked before anything is written.
+      : inflateRawSync(compressed, { maxOutputLength: Math.max(1, unpackedSize) });
     if (contents.length !== unpackedSize || crc32(contents) !== expectedCrc) {
       throw new Error("The extension ZIP entry failed its integrity check.");
     }
@@ -678,22 +681,43 @@ function unpackZip(zip: Buffer, destination: string): void {
   }
 }
 
+/** Resolve only the name for review. Chromium still receives the original
+ * message key and handles localization for the installed extension. */
+function reviewManifest(directory: string, manifest: Record<string, unknown>) {
+  const key = typeof manifest.name === "string" && /^__MSG_([a-z0-9_]+)__$/i.exec(manifest.name)?.[1];
+  const locale = manifest.default_locale;
+  if (!key || typeof locale !== "string" || !/^[a-z]{2,3}(?:_[a-z0-9]{2,8}){0,2}$/i.test(locale)) return manifest;
+  try {
+    const file = path.join(directory, "_locales", locale, "messages.json");
+    if (fs.statSync(file).size > 2 * 1024 * 1024) return manifest;
+    const messages = JSON.parse(fs.readFileSync(file, "utf8"));
+    const name = messages[key]?.message;
+    if (typeof name === "string" && name.trim()) return { ...manifest, name };
+  } catch { /* Use the package ID if the translation is missing. */ }
+  return manifest;
+}
+
 /**
- * Verify, safely unpack and stage a Web Store CRX as the durable unpacked
- * directory Electron requires. No network access happens in this helper.
+ * Stage the validated package outside the installed directory. Read permission
+ * requests from this exact manifest before allowing Electron to run any code.
  */
-export function installChromeWebStorePackage(
+export function stageChromeWebStorePackage(
   configDir: string,
   extensionId: string,
   archive: Buffer,
-): string {
+) {
   if (!isBrowserExtensionId(extensionId)) throw new Error("Invalid browser extension id.");
   const { zip, publicKey } = crxPayload(archive, extensionId);
   const root = path.join(configDir, BROWSER_EXTENSIONS_DIRECTORY);
   fs.mkdirSync(root, { recursive: true });
   const staging = fs.mkdtempSync(path.join(root, `.${extensionId}-`));
   const installed = path.join(root, extensionId);
-  let moved = false;
+  let staged = true;
+  const discard = () => {
+    if (!staged) return;
+    fs.rmSync(staging, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 });
+    staged = false;
+  };
   try {
     unpackZip(zip, staging);
     const manifestPath = path.join(staging, "manifest.json");
@@ -709,17 +733,42 @@ export function installChromeWebStorePackage(
     ) {
       throw new Error("The browser extension manifest is invalid.");
     }
-    const compatibilityError = browserExtensionCompatibilityError(manifestRecord, extensionId);
-    if (compatibilityError) throw new BrowserExtensionCompatibilityError(compatibilityError);
+    // Preserve the declared permissions for the session’s extension APIs.
     manifestRecord.key = publicKey.toString("base64");
     fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-    fs.rmSync(installed, { recursive: true, force: true });
-    fs.renameSync(staging, installed);
-    moved = true;
-    return installed;
+    return {
+      manifest: reviewManifest(staging, manifestRecord),
+      discard,
+      install() {
+        if (!staged) throw new Error("Extension package is no longer available.");
+        // Windows scanners can briefly hold an unpacked directory. Do not
+        // remove an existing installation before the new one is in place.
+        const previous = staging + ".previous";
+        const replacing = fs.existsSync(installed);
+        if (replacing) renameWithRetrySync(installed, previous);
+        try { renameWithRetrySync(staging, installed); }
+        catch (error) {
+          if (replacing) renameWithRetrySync(previous, installed);
+          throw error;
+        }
+        staged = false;
+        if (replacing) {
+          try { fs.rmSync(previous, { recursive: true, force: true }); }
+          catch {
+            void fs.promises.rm(previous, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
+          }
+        }
+        return installed;
+      },
+    };
   } catch (error) {
-    fs.rmSync(staging, { recursive: true, force: true });
-    if (moved) fs.rmSync(installed, { recursive: true, force: true });
+    discard();
     throw error;
   }
+}
+
+export function installChromeWebStorePackage(configDir: string, extensionId: string, archive: Buffer): string {
+  const staged = stageChromeWebStorePackage(configDir, extensionId, archive);
+  try { return staged.install(); }
+  finally { staged.discard(); }
 }

@@ -72,11 +72,19 @@ Then simplify the result.`;
   const db=new Database(':memory:');db.exec('CREATE TABLE users(id INTEGER PRIMARY KEY);INSERT INTO users VALUES(1);');t.after(()=>db.close());
   let failInbox = false;
   let failDismiss = false;
+  const decisions=[];
+  const approval={sessionId:42,requestId:'review',description:'Review the build',command:'example-command',allowSession:false};
   const clearBatches=[];
   const server = http.createServer(async (req,res) => {
     if(req.url === '/app.js'){res.setHeader('Content-Type','text/javascript');res.end(bundle.outputFiles.find(f=>f.path.endsWith('.js')).text);return;}
     if(req.url === '/app.css'){res.setHeader('Content-Type','text/css');res.end(fs.readFileSync(path.join(root,'node_modules/katex/dist/katex.min.css'),'utf8')+'\n'+bundle.outputFiles.find(f=>f.path.endsWith('.css')).text);return;}
     if(/^\/fonts\/[\w-]+\.(woff2?|ttf)$/.test(req.url)){res.end(fs.readFileSync(path.join(root,'node_modules/katex/dist/fonts',path.basename(req.url))));return;}
+    if(req.url==='/api/hermes/permissions/review' && req.method==='POST'){
+      let body='';for await(const chunk of req)body+=chunk;
+      decisions.push(JSON.parse(body));
+      records=records.filter(record=>record.id!=='approval_1');
+      res.end('{"ok":true}');return;
+    }
     if(req.url.startsWith('/api/chat-notifications')){
       res.setHeader('Content-Type','application/json');
       if(req.method === 'POST'){
@@ -93,7 +101,9 @@ Then simplify the result.`;
       if(failInbox){res.statusCode=503;res.end('{}');return;}
       const messages=records.filter(r=>!dismissed.has(r.id));
       saveNotificationHistory(db,1,messages.map(record=>notificationHistoryItem(record)));
-      res.end(JSON.stringify({messages,history:listNotificationHistory(db,1)}));return;
+      const history=listNotificationHistory(db,1);
+      for (const item of history) if(item.notificationId==='approval_1' && !decisions.length) item.approval=approval;
+      res.end(JSON.stringify({messages,history}));return;
     }
     res.setHeader('Content-Type','text/html');
     res.end(`<!doctype html><html><head><link rel="stylesheet" href="/app.css"><style>
@@ -162,15 +172,19 @@ Then simplify the result.`;
   await page.getByRole('button',{name:'Back to notifications',exact:true}).click();
   failDismiss=true;
   await page.getByRole('button',{name:'Dismiss Study plan',exact:true}).click();
-  await page.getByRole('alert').filter({hasText:'Couldn’t load'}).waitFor();
+  const dismissError=page.getByRole('alert').filter({hasText:'Couldn’t dismiss'});
+  await dismissError.waitFor();
+  await page.evaluate(()=>window.refresh());
+  assert.equal(await dismissError.isVisible(),true,'a background refresh does not confirm the failed dismissal');
   assert.equal(await page.locator('[data-notification-id="chat-notification:msg_2"]').count(),1,'failed clears retain the card');
   failDismiss=false;
   await page.getByRole('button',{name:'Dismiss Study plan',exact:true}).click();
   await page.waitForFunction(()=>!document.querySelector('[data-notification-id="chat-notification:msg_2"]'));
+  await dismissError.waitFor({state:'hidden'});
   await page.evaluate(()=>window.refresh());assert.ok(dismissed.has('msg_2'));
   await page.locator('[data-notification-id="chat-notification:msg_1"] > button').first().click();
   await page.waitForFunction(()=>window.commands.some(c=>c.type==='notification-open'&&c.urls.some(url=>url.includes('conv_msg_1'))));
-  assert.deepEqual(await page.evaluate(()=>window.commands.find(c=>c.type==='notification-open').urls),[url+'/new-tab?terminalChat=conv_msg_1']);
+  assert.deepEqual(await page.evaluate(()=>window.commands.find(c=>c.type==='notification-open').urls),[url+'/terminal?terminalChat=conv_msg_1']);
   await page.getByRole('button',{name:/^Notifications, \d+ unread$/}).click();
   await page.locator('[data-notification-id="chat-notification:msg_1"]').waitFor();
   assert.equal(listNotificationHistory(db,1).find(item=>item.id==='chat-notification:msg_1').read,true,'opening a chat retains history');
@@ -192,6 +206,21 @@ Then simplify the result.`;
   await page.reload();await page.getByRole('button',{name:/^Notifications, \d+ unread$/}).click();
   await page.locator('[data-notification-id="toast:internal"]').waitFor();
   await page.getByRole('button',{name:'Dismiss Task complete',exact:true}).click();await page.getByText('No notifications',{exact:true}).waitFor();
+  records=[message('approval_1','Bread',0,{kind:'chat_approval',title:'Approval needed',approval,
+    response:approval.description+'\n\n'+approval.command})];
+  await page.evaluate(()=>window.refresh());
+  const review=page.locator('[data-notification-id="chat-notification:approval_1"]');
+  await review.getByRole('group',{name:'Answer this approval'}).waitFor();
+  assert.equal(await review.getByRole('heading').innerText(),'Bread');
+  assert.equal((await review.innerText()).split(approval.command).length,2,'show the command exactly once');
+  assert.equal(await review.getByRole('button',{name:'Allow for this chat'}).count(),0);
+  await review.getByRole('button',{name:'Deny'}).click();
+  await review.getByText(approval.command,{exact:true}).waitFor({state:'hidden'});
+  await page.evaluate(()=>window.refresh());
+  assert.deepEqual(decisions,[{sessionId:42,decision:'reject'}]);
+  assert.equal(await review.getByRole('group',{name:'Answer this approval'}).count(),0);
+  await page.getByRole('button',{name:'Dismiss Bread',exact:true}).click();
+  await page.getByText('No notifications',{exact:true}).waitFor();
   records=Array.from({length:14},(_,i)=>message(`msg_${10+i}`,`Notification ${i+1}`,i,{response:i%2?displayResponse:mathResponse}));
   await page.evaluate(()=>window.refresh());await page.locator('[data-notification-id="chat-notification:msg_10"]').waitFor();
   await page.setViewportSize({width:375,height:812});

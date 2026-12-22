@@ -804,7 +804,14 @@ function checkDashboardCompilerRuntime(dashboard, bundledNode, label) {
 const PACKAGED_SERVICE_CLOSURE_POLICIES = Object.freeze({
   chatmock: { dataRoot: "none", bootstrap: ["app-root:chatmock/chatmock.py", "app-root:chatmock/breadboard_runtime.py"] },
   dashboard: { dataRoot: "none", bootstrap: ["app-root:dashboard-standalone/dashboard/server.js"] },
-  hermes: { dataRoot: "none", bootstrap: ["app-root:hermes-agent/breadboard_runtime.py", "app-root:hermes-agent/hermes_cli/main.py"] },
+  hermes: {
+    dataRoot: "none",
+    bootstrap: [
+      "app-root:hermes-agent/breadboard_runtime.py",
+      "app-root:hermes-agent/hermes_cli/main.py",
+      "app-root:hermes-agent/hermes_cli/runtime_stop.py",
+    ],
+  },
   // Source only: the interpreter is built under the data root on first use.
   comfyui: {
     dataRoot: "managed-install",
@@ -2449,6 +2456,7 @@ function checkResourcesRoot(resources, binRoot, label) {
     "runtime-v2-background-worker.mjs",
     "runtime-v2-background-executor.mjs",
     "runtime-v2-gateway-http.mjs",
+    "runtime-v2-service-stop.mjs",
     "runtime-v2-telegram-gateway-service.mjs",
     "runtime-v2-whatsapp-gateway-service.mjs",
     "runtime-v2-agent-service.mjs",
@@ -2934,6 +2942,13 @@ function checkResourcesRoot(resources, binRoot, label) {
     `${label} PenEcho reviewed local source`,
     PINNED_LOCAL_SOURCE_COMMITS.penecho,
   );
+  for (const file of ["swarmholler-setup.py", "swarmholler-query.mjs", "swarmholler-sources.json"]) {
+    requireFile(path.join(resources, "app-services", "dashboard", "scripts", file), label + " offline book search " + file);
+  }
+  requireFile(
+    path.join(resources, "app-services", "hermes-config", "system", "book-archive.md"),
+    label + " offline book search instructions",
+  );
   requireFile(
     path.join(resources, "app-services", "dashboard", "scripts", "book-to-skill-bridge.py"),
     `${label} document-skill bridge`,
@@ -2946,6 +2961,20 @@ function checkResourcesRoot(resources, binRoot, label) {
     path.join(dashboard, "worker-src", "lib", "learn.ts"),
     `${label} durable Learn worker source`,
   );
+  for (const source of [
+    "chat-notifications/poll-worker.ts",
+    "chat-notifications/store.ts",
+    "chat-notifications/origin.ts",
+    "chat-notification-visibility.ts",
+    "generative-ui/turn-flow.ts",
+    "chat-time-separators.ts",
+    "conversations/origin-label.ts",
+  ]) {
+    requireFile(
+      path.join(dashboard, "worker-src", "lib", source),
+      `${label} chat notification worker source ${source}`,
+    );
+  }
   for (const source of [
     ["lib", "db.ts"],
     ["lib", "knowledge.ts"],

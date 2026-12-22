@@ -1,7 +1,20 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import type { Root } from "mdast"
-import { degradeRawHtmlNodesForRetry } from "./parse"
+import { degradeRawHtmlNodesForRetry, parserConcurrency } from "./parse"
+
+describe("parser worker count", () => {
+  it("avoids worker startup for small jobs and respects the configured worker limit", () => {
+    for (const n of [0, 1, 12, 31, 32, 72, 96]) assert.equal(parserConcurrency(n, 4), 1)
+    for (const n of [97, 137, 192]) assert.equal(parserConcurrency(n, 4), 2)
+    assert.equal(parserConcurrency(193, 16), 3)
+    assert.equal(parserConcurrency(289, 4), 4)
+    assert.equal(parserConcurrency(512, 2), 2)
+    assert.equal(parserConcurrency(512, 1), 1)
+    assert.equal(parserConcurrency(256), 2)
+    assert.equal(parserConcurrency(5000), 4)
+  })
+})
 
 describe("malformed raw HTML recovery", () => {
   it("preserves readable table text while removing a truncated closing tag", () => {

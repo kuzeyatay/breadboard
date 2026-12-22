@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { app, BrowserWindow, session, webContents } = require('electron');
+const { app, BrowserWindow, dialog, session, webContents } = require('electron');
 const { TabManager, BROWSER_SESSION_PARTITION } = require('../../dist/main/tab-manager.js');
 const { browserWebStoreInstallBootstrapScript, browserWebStoreInstallCleanupScript, readBrowserExtensionPaths } = require('../../dist/main/browser-extensions.js');
 const [dir] = process.argv.slice(2);
@@ -19,7 +19,7 @@ const until = async (probe, label) => {
 
 app.whenReady().then(async () => {
   const id = fs.readFileSync(path.join(dir, 'extension-id.txt'), 'utf8');
-  const unsupportedId = fs.readFileSync(path.join(dir, 'unsupported-id.txt'), 'utf8');
+  const hostedId = fs.readFileSync(path.join(dir, 'hosted-id.txt'), 'utf8');
   const listing = `https://chromewebstore.google.com/detail/fixture/${id}`;
   const browserSession = session.fromPartition(BROWSER_SESSION_PARTITION);
   const html = `<!doctype html><meta charset="utf-8"><title>Store fixture</title>
@@ -37,7 +37,7 @@ app.whenReady().then(async () => {
     if (new URL(request.url).hostname === 'clients2.google.com') {
       attempts += 1;
       if (attempts === 1) return new Response('unavailable', { status: 503 });
-      const filename = new URL(request.url).searchParams.get('x').includes(unsupportedId) ? 'unsupported.crx' : 'package.crx';
+      const filename = new URL(request.url).searchParams.get('x').includes(hostedId) ? 'hosted.crx' : 'package.crx';
       return new Response(null, { status: 302, headers: { location: `https://clients2.googleusercontent.com/${filename}` } });
     }
     redirects += 1;
@@ -54,6 +54,13 @@ app.whenReady().then(async () => {
   });
   manager.setBrowserUrl(shellUrl);
   const window = new BrowserWindow({ show: false, width: 1617, height: 808, webPreferences: { contextIsolation: true, sandbox: true } });
+  let accept = true;
+  const prompts = [];
+  dialog.showMessageBox = async (owner, options) => {
+    assert.equal(owner, window);
+    prompts.push(options);
+    return { response: accept ? 0 : options.cancelId };
+  };
   manager.attach(window);
   await window.loadURL(shellUrl);
   assert.equal(await manager.handleCommand(window.webContents, { type: 'browser', url: listing }), true);
@@ -96,15 +103,16 @@ app.whenReady().then(async () => {
   assert.equal(state.lines, 1);
   assert.equal(state.fits, true, JSON.stringify(state));
   assert.equal(attempts, 2);
+  assert.equal(prompts.length, 1, 'only a validated package can request installation');
   assert.equal(redirects, 1);
-  assert.ok(browserSession.getExtension(id));
+  assert.ok(browserSession.extensions.getExtension(id));
   const paths = readBrowserExtensionPaths(dir);
   assert.equal(paths.length, 1);
-  browserSession.removeExtension(id);
-  assert.equal((await browserSession.loadExtension(paths[0])).id, id);
+  browserSession.extensions.removeExtension(id);
+  assert.equal((await browserSession.extensions.loadExtension(paths[0])).id, id);
   for (const width of [800, 375]) {
     await viewport(width);
-    for (const installState of ['available', 'installing', 'installed', 'failed', 'unsupported']) {
+    for (const installState of ['available', 'installing', 'installed', 'failed']) {
       await page.executeJavaScript(browserWebStoreInstallBootstrapScript(id, installState, 'A readable failure message.'), true);
       state = await buttonState();
       assert.equal(state.lines, 1, `${width}: ${installState}`);
@@ -115,23 +123,31 @@ app.whenReady().then(async () => {
   assert.equal(await page.executeJavaScript("getComputedStyle(document.getElementById('chrome')).visibility"), 'visible');
   assert.equal(await page.executeJavaScript("document.getElementById('chrome').getAttribute('aria-hidden')"), null);
   assert.equal(await page.executeJavaScript("document.getElementById('breadboard-web-store-install') === null"), true);
-  await page.loadURL(`https://chromewebstore.google.com/detail/downloader/${unsupportedId}`);
-  await until(async () => (await buttonState())?.text === 'Add to Breadboard', 'unsupported listing before checking package');
+  await page.loadURL(`https://chromewebstore.google.com/detail/downloader/${hostedId}`);
+  await until(async () => (await buttonState())?.text === 'Add to Breadboard', 'hosted API listing');
+  accept = false;
   await click();
-  await until(async () => (await buttonState())?.text === 'Not supported', 'incompatible package');
+  await until(async () => prompts.length === 2 && (await buttonState())?.text === 'Add to Breadboard', 'cancel returns to the listing');
+  assert.match(prompts[1].message, /Hosted API fixture/);
+  assert.match(prompts[1].detail, /manage downloads/);
+  assert.match(prompts[1].detail, /pages you visit/);
+  assert.equal(prompts[1].defaultId, prompts[1].cancelId);
+  assert.ok(!browserSession.extensions.getExtension(hostedId));
+  assert.deepEqual(readBrowserExtensionPaths(dir), paths);
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'browser-extensions')), [id], 'cancel discards staging');
+  assert.equal((await buttonState()).error, undefined);
+  accept = true;
+  await click();
+  await until(async () => (await buttonState())?.text === 'Added to Breadboard', 'hosted API install');
   state = await buttonState();
   assert.equal(state.disabled, true);
-  assert.match(state.error, /file downloads, context menus, page navigation events/);
-  assert.equal(browserSession.getExtension(unsupportedId), null);
-  assert.deepEqual(readBrowserExtensionPaths(dir), paths);
-  assert.equal(fs.existsSync(path.join(dir, 'browser-extensions', unsupportedId)), false);
-  await page.reload();
-  await until(() => !page.isLoading(), 'reloaded unsupported listing');
-  await until(async () => (await buttonState())?.text === 'Not supported', 'unsupported state survives reload');
-  const attemptsBeforeClick = attempts;
-  await click();
-  assert.equal(attempts, attemptsBeforeClick);
+  assert.equal(state.error, undefined);
+  assert.ok(browserSession.extensions.getExtension(hostedId));
+  assert.deepEqual(readBrowserExtensionPaths(dir), [...paths, path.join(dir, 'browser-extensions', hostedId)]);
+  page.reload();
+  await until(() => !page.isLoading(), 'reloaded listing');
+  await until(async () => (await buttonState())?.text === 'Added to Breadboard', 'installed state survives reload');
   assert.equal(await page.executeJavaScript("document.querySelector('.info').textContent"), "Uzantıları ve temaları yüklemek için Chrome'a geçiş yapın");
-  console.log('Verified retry, redirects, persistence, incompatible package rejection, native button cleanup, and responsive labels.');
+  console.log('Verified retry, redirects, persistence, browser-hosted permissions, native button cleanup, and responsive labels.');
   fs.writeFileSync(path.join(dir, 'passed.json'), JSON.stringify({ passed: true }));
 }).catch(error => { console.error(error); app.exit(1); });

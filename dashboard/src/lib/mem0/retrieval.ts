@@ -17,6 +17,7 @@
 
 import type Database from "better-sqlite3";
 import db from "../db.ts";
+import { skipAutomaticLookup } from "../conversations/study-focus.ts";
 import {
   DURABLE_CANDIDATE_STATE_WEIGHT,
   DURABLE_SCORE_CUTOFF,
@@ -185,6 +186,10 @@ export async function loadConversationMemoryBundleHybrid(input: {
   // the lexical half while the semantic half still reached for the user's
   // memories would make the switch a suggestion rather than a gate.
   if (bundle.depersonalized) return bundle;
+  if (skipAutomaticLookup(input.query)) {
+    touchDurableMemories(bundle.durableMemories.map(memory => memory.id), database);
+    return bundle;
+  }
   const limit = 6;
   const hybrid = await hybridDurableMemories({
     userId: input.conversation.user_id,

@@ -37,6 +37,25 @@ test("text without an em dash is returned untouched", () => {
   assert.equal(stripEmDashes(text), text);
 });
 
+test("missing table entries survive punctuation cleanup at every boundary", () => {
+  const table = "Hour | Increase | Total\r\n--- | --- | ---\r\n0 | — | 16\r\n1|—|32\r\n— | 4 | —\r\n| 2 | 8 | — |";
+  const input = table + "\r\nUse the first value — then subtract.";
+  const expected = table + "\r\nUse the first value, then subtract.";
+  assert.equal(stripEmDashes(input), expected);
+  assert.equal(streamed([...input]), expected);
+  for (let i=0; i<=input.length; i++) {
+    assert.equal(streamed([input.slice(0,i),input.slice(i)]),expected);
+  }
+});
+
+test("bold list labels and descriptions stay readable at every stream boundary", () => {
+  const input = "1. **Limits** — Use these first.\n2. __Slopes__ — Take the limit.\n3. **Done.** — Stop.";
+  const expected = "1. **Limits**. Use these first.\n2. __Slopes__. Take the limit.\n3. **Done.** Stop.";
+  assert.equal(stripEmDashes(input), expected);
+  assert.equal(streamed(Array.from(input)), expected);
+  for (let i = 1; i < input.length; i++) assert.equal(streamed([input.slice(0,i), input.slice(i)]), expected);
+});
+
 test("fenced code is content, not prose, and survives intact", () => {
   const text = [
     `Run this ${EM} carefully:`,

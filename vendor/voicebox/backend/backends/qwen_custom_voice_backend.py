@@ -19,7 +19,6 @@ import logging
 from typing import Optional
 
 import numpy as np
-import torch
 
 from . import TTSBackend, LANGUAGE_CODE_TO_NAME
 from .base import (
@@ -99,6 +98,7 @@ class QwenCustomVoiceBackend:
         is_cached = self._is_model_cached(model_size)
 
         with model_load_progress(model_name, is_cached):
+            import torch
             from qwen_tts import Qwen3TTSModel
 
             model_path = self._get_model_path(model_size)
@@ -126,6 +126,8 @@ class QwenCustomVoiceBackend:
             del self.model
             self.model = None
             self._current_model_size = None
+
+            import torch
 
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
@@ -187,6 +189,8 @@ class QwenCustomVoiceBackend:
 
         def _generate_sync():
             if seed is not None:
+                import torch
+
                 torch.manual_seed(seed)
                 if torch.cuda.is_available():
                     torch.cuda.manual_seed(seed)

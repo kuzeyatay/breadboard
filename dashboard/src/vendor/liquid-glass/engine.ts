@@ -665,8 +665,8 @@ export const HANDED_ON = new WeakSet<Event>()
 export type GlassTempo = 'default' | 'quick'
 /** What `quick` plays the motions at. Popups: × their pace. Menu: its spring times (seconds). */
 export const QUICK = {
-  /** The stretch (Select, Dropdown Menu): 2.12 × as fast opening (in place by 250 ms), 1.12 × closing (gone by 200 ms). */
-  stretch: { open: 2.12, close: 1.12 },
+  /** Quick stretch reaches the content reveal in about 60 ms at 60 Hz. */
+  stretch: { open: 3.6, close: 1.12 },
   /** The morph (Popover, Dropdown Menu `over`): the way down included, in place by 250 ms; back in by 200 ms. */
   morph: { open: 3.4, close: 2.08 },
   /** The growing menu (Menu): MENU.open and MENU.close in place of Glass HQ's 0.42 and 0.32. */
@@ -1015,10 +1015,9 @@ vec3 around(vec2 d, float spread) {
 // gathered from 32 taps on a golden-angle spiral out to 2.5 deviations. Each tap reads a
 // mip about as wide as the gap between taps, so the frost stays smooth while the backdrop moves.
 vec3 frosted(vec2 p, float sigma) {
-  // The Terminal has a smooth light field and two fine lines. A trilinear
-  // reading at the footprint of the frost preserves the bend without the
-  // 32-tap spiral (up to 96 samples for a split bevel) on every moving line.
-  if (uWallpaper.z > 0.0) return backdrop(toUv(p), log2(max(1.0, sigma * uUnit * 2.4)));
+  // The Terminal's light field is already soft. Only sample up to the
+  // first mip so the stronger light-theme frost does not erase thin rings.
+  if (uWallpaper.z > 0.0) return backdrop(toUv(p), log2(clamp(sigma * uUnit * 2.4, 1.0, 2.0)));
   float lod = max(log2(sigma * 0.8 * uUnit) - 0.5, 0.0);
   vec3 sum = vec3(0.0);
   float total = 0.0;

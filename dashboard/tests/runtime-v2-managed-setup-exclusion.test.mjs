@@ -14,6 +14,7 @@ const expanded = {
   openwork: ["openwork-runtime/apps/server/node_modules", "openwork-runtime/node_modules", "openwork-runtime/packages/paths/node_modules"],
   openmontage: ["runtime-v2/services/openmontage/.venv", "runtime-v2/toolchains/openmontage/remotion-composer/node_modules"],
   resource2skill: ["runtime-v2/services/resource2skill/.venv", "runtime-v2/services/resource2skill/browsers"],
+  swarmholler: ["runtime-v2/toolchains/swarmholler"],
   wardrobe: ["runtime-v2/toolchains/wardrobe/node_modules"],
   acestep: ["runtime-v2/services/acestep/.venv", "runtime-v2/services/acestep/source/checkpoints"],
   matraix: ["runtime-v2/services/matraix/.venv"],
@@ -45,7 +46,7 @@ test("native admission covers every managed service installer and protected work
 test("an older Runtime cannot mutate any protected environment", async t => {
   const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-setup-exclusion-"));
   t.after(() => fs.rmSync(dataRoot, {recursive: true, force: true}));
-  assert.equal(MANAGED_SETUP_EXCLUSIVE_OPERATIONS.length, 19);
+  assert.equal(MANAGED_SETUP_EXCLUSIVE_OPERATIONS.length, 20);
   for (const operation of MANAGED_SETUP_EXCLUSIVE_OPERATIONS) {
     for (const action of MANAGED_SETUP_OPERATIONS[operation]) {
       for (const capability of [undefined, "1"]) {

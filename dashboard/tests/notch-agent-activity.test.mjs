@@ -87,9 +87,15 @@ test("Codex desktop turn state supplies working, waiting and recent completion r
     names.exec("CREATE TABLE threads (id TEXT, title TEXT, first_user_message TEXT, agent_nickname TEXT, cwd TEXT)");
     const named = names.prepare("INSERT INTO threads VALUES (?, ?, '', '', 'C:/work/project')");
     named.run("working", "Working turn"); named.run("waiting", "Waiting turn"); named.run("complete", "Complete turn");
+    names.prepare("UPDATE threads SET first_user_message = ? WHERE id = 'working'").run("large ".repeat(20_000));
+    names.exec(`
+      UPDATE threads SET title = NULL, first_user_message = 'Please help', agent_nickname = 'Other' WHERE id = 'waiting';
+      UPDATE threads SET title = NULL, first_user_message = NULL, agent_nickname = 'Finished' WHERE id = 'complete';
+    `);
     names.close();
 
     const sessions = readCodexNotchActivity({ home, now });
+    assert.deepEqual(sessions.map(session => session.name).sort(), ["Finished", "Please help", "Working turn"]);
     assert.deepEqual(new Set(sessions.map(({ state }) => state)), new Set(["working", "waiting", "complete"]));
     assert.equal(sessions.find(({ state }) => state === "waiting")?.waiting_for, "needs your input");
   } finally {

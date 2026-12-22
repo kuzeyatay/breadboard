@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
@@ -10,10 +11,18 @@ app.setPath('userData', path.join(dir, 'profile'));
 app.on('window-all-closed', () => {});
 
 app.whenReady().then(async () => {
-  const { readBrowserTerminal, downloadBrowserTerminalSource, browserTerminalPrompt } = require(path.join(dir, 'transport.cjs'));
+  const staging = path.join(dir, 'browser-imports');
+  fs.mkdirSync(staging);
+  process.env.TEMP = process.env.TMP = process.env.TMPDIR = staging;
+  const { readBrowserTerminal, withBrowserTerminalSource, browserTerminalPrompt } = require(path.join(dir, 'transport.cjs'));
   const pdf = Buffer.from('%PDF-1.4\noriginal authenticated lab bytes\n%%EOF');
   const largePdf = Buffer.alloc(2 * 1024 * 1024 + 137, 65);
   largePdf.write('%PDF-1.4\n');
+  const videoChunk = Buffer.alloc(1024 * 1024, 17);
+  const videoSize = 65 * videoChunk.length;
+  const expected = createHash('sha256');
+  for (let i = 0; i < 65; i++) expected.update(videoChunk);
+  const videoHash = expected.digest('hex');
   let slowStarted;
   let slowReady;
   const prepareSlow = () => { slowReady = new Promise(resolve => { slowStarted = resolve; }); };
@@ -42,9 +51,6 @@ app.whenReady().then(async () => {
       res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': "attachment; filename*=UTF-8''5ECE0_LAB.pdf" });
       res.end(pdf); return;
     }
-    if (req.url === '/large') {
-      res.writeHead(200, { 'content-type': 'application/pdf', 'content-length': 64 * 1024 * 1024 + 1 }); res.end(); return;
-    }
     if (req.url === '/complete-large.pdf') {
       res.writeHead(200, { 'content-type': 'application/pdf' }); res.end(largePdf); return;
     }
@@ -57,11 +63,13 @@ app.whenReady().then(async () => {
     if (req.url === '/empty.pdf') {
       res.writeHead(200, { 'content-type': 'application/pdf' }); res.end(); return;
     }
-    if (req.url === '/oversized-stream.pdf') {
-      res.writeHead(200, { 'content-type': 'application/pdf' });
-      const chunk = Buffer.alloc(1024 * 1024); chunk.write('%PDF-1.4'); let count = 0;
+    if (req.url === '/declared.m4v' || req.url === '/chunked.m4v') {
+      if (!req.headers.cookie?.includes('fixture_session=signed-in')) { res.writeHead(401); res.end(); return; }
+      if (req.url === '/declared.m4v') res.setHeader('content-length', videoSize);
+      res.writeHead(200, { 'content-type': 'video/mp4' });
+      let count = 0;
       const write = () => {
-        while (!res.destroyed && count++ < 65) { if (!res.write(chunk)) { res.once('drain', write); return; } }
+        while (!res.destroyed && count++ < 65) { if (!res.write(videoChunk)) { res.once('drain', write); return; } }
         if (!res.destroyed) res.end();
       };
       write(); return;
@@ -80,35 +88,43 @@ app.whenReady().then(async () => {
   const bridge = new BrowserTerminalBridge();
   await page.loadURL(origin + '/course');
   const access = await bridge.grant(() => page.isDestroyed() ? null : page);
+  const download = (url, consume = assert.fail) => withBrowserTerminalSource(access, url, () => videoSize, consume);
   try {
     const snapshot = await readBrowserTerminal(access);
     const link = snapshot.links.find(link => link.text === 'Reader');
     assert.equal(link.downloadUrl, origin + '/courses/42/files/7/download');
     assert.match(await browserTerminalPrompt(access), /useBrowserSession=true/);
     assert.equal((await fetch(link.downloadUrl)).status, 401, 'ordinary fetch cannot see Chromium cookies');
-    const file = await downloadBrowserTerminalSource(access, link.downloadUrl);
-    assert.equal(file.name, '5ECE0_LAB.pdf');
-    assert.deepEqual(Buffer.from(await file.arrayBuffer()), pdf);
+    const checkOriginal = async file => {
+      assert.equal(file.name, '5ECE0_LAB.pdf');
+      assert.deepEqual(Buffer.from(await file.arrayBuffer()), pdf);
+    };
+    await download(link.downloadUrl, checkOriginal);
     // Canvas module links redirect to an HTML file preview, not the PDF itself.
     for (const source of ['/courses/42/modules/items/780702', '/files/8/preview?wrap=1&preview=1&verifier=fixture-verifier']) {
-      const imported = await downloadBrowserTerminalSource(access, origin + source);
-      assert.equal(imported.name, '5ECE0_LAB.pdf');
-      assert.deepEqual(Buffer.from(await imported.arrayBuffer()), pdf);
+      await download(origin + source, checkOriginal);
       assert.equal(page.getURL(), origin + '/course', 'import must not navigate the source tab');
     }
-    const completeLarge = await downloadBrowserTerminalSource(access, origin + '/complete-large.pdf');
-    assert.deepEqual(Buffer.from(await completeLarge.arrayBuffer()), largePdf);
+    await download(origin + '/complete-large.pdf', async file => {
+      assert.deepEqual(Buffer.from(await file.arrayBuffer()), largePdf);
+    });
+    for (const name of ['declared.m4v', 'chunked.m4v']) {
+      await download(origin + '/' + name, async file => {
+        assert.equal(file.name, name);
+        assert.equal(file.size, videoSize);
+        const hash = createHash('sha256');
+        for await (const chunk of file.stream()) hash.update(chunk);
+        assert.equal(hash.digest('hex'), videoHash);
+      });
+    }
     assert.ok(!JSON.stringify(snapshot).includes('fixture_session'));
-    await assert.rejects(downloadBrowserTerminalSource(access, origin + '/course'), /page instead of a file/);
-    await assert.rejects(downloadBrowserTerminalSource(access, origin + '/fake.pdf'), /login or preview/);
-    await assert.rejects(downloadBrowserTerminalSource(access, origin + '/large'), /64 MiB/);
-    await assert.rejects(downloadBrowserTerminalSource(access, origin + '/wrong.pdf'), /not a PDF/);
-    await assert.rejects(downloadBrowserTerminalSource(access, origin + '/empty.pdf'), /empty|interrupted/);
-    await assert.rejects(async () => {
-      const oversized = await downloadBrowserTerminalSource(access, origin + '/oversized-stream.pdf');
-      assert.fail(`Oversized file accepted: ${oversized.size} bytes`);
-    }, /limit|interrupted/);
-    await assert.rejects(downloadBrowserTerminalSource(access, 'https://example.com/other.pdf'), /linked browser page's site/);
+    await assert.rejects(download(origin + '/course'), /page instead of a file/);
+    await assert.rejects(download(origin + '/fake.pdf'), /login or preview/);
+    await assert.rejects(download(origin + '/wrong.pdf'), /not a PDF/);
+    await assert.rejects(download(origin + '/empty.pdf'), /empty|interrupted/);
+    await assert.rejects(withBrowserTerminalSource(access, link.downloadUrl, () => pdf.length - 1, assert.fail), /Garden upload limit/);
+    await assert.rejects(download(link.downloadUrl, async () => { throw new Error('Queue full'); }), /Queue full/);
+    await assert.rejects(download('https://example.com/other.pdf'), /linked browser page's site/);
     const forged = await fetch(`http://127.0.0.1:${access.port}/browser-terminal`, {
       method: 'POST', headers: { Authorization: `Bearer ${access.token}`, Origin: origin }, body: JSON.stringify({ action: 'download', url: link.downloadUrl }),
     });
@@ -145,16 +161,17 @@ app.whenReady().then(async () => {
         }), /page instead of a file/);
       assert.equal(rejectedRequests.length, external ? 2 : 1);
     }
-    const interrupted = assert.rejects(downloadBrowserTerminalSource(access, origin + '/slow.pdf'), /interrupted|changed|abort/i);
+    const interrupted = assert.rejects(download(origin + '/slow.pdf'), /interrupted|changed|abort/i);
     await slowReady;
     await page.loadURL(origin + '/elsewhere');
     await interrupted;
     prepareSlow();
-    const revoked = assert.rejects(downloadBrowserTerminalSource(access, origin + '/slow.pdf'), /interrupted|abort/i);
+    const revoked = assert.rejects(download(origin + '/slow.pdf'), /interrupted|abort/i);
     await slowReady;
     bridge.revoke(access);
     await revoked;
-    await assert.rejects(downloadBrowserTerminalSource(access, link.downloadUrl), /expired/);
+    await assert.rejects(download(link.downloadUrl), /expired/);
+    assert.deepEqual(fs.readdirSync(staging), [], 'success, rejection and cancellation must remove staged files');
   } finally {
     window.destroy();
     await bridge.close();
@@ -162,6 +179,6 @@ app.whenReady().then(async () => {
     await new Promise(resolve => server.close(resolve));
   }
   fs.writeFileSync(path.join(dir, 'passed.json'), JSON.stringify({ passed: true }));
-  console.log('Authenticated browser imports: original bytes, session cookies, Canvas links, redirects, limits, navigation and revocation passed.');
+  console.log('Authenticated browser imports passed for PDFs, large videos, redirects, navigation and revocation.');
   app.exit(0);
 }).catch(error => { console.error(error); app.exit(1); });

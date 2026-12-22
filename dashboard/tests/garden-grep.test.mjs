@@ -86,4 +86,47 @@ test("garden_grep finds every line with the term, in authorized Gardens only", a
   const malformed = (await grep({ pattern: "Still searchable" })).data.matches[0];
   assert.equal(malformed.line, 3);
   assert.equal(malformed.under, "An ordinary rule");
+
+  // More than two batches. Make the first page slower than its neighbours.
+  // Neither completion order nor the display limit may change totalMatches.
+  const many = path.join(folder, "ordered");
+  fs.mkdirSync(many);
+  const name = i => "volume-" + String(i).padStart(3, "0") + ".md";
+  for (let i=0; i<75; i++) {
+    const body = [
+      "---", 'title: "Record ' + i + '"', "other: count_me", "---",
+      "## Part " + i,
+      (i === 0 ? "x".repeat(262_144) : "") + "count_me",
+      ...Array(i % 3 === 0 ? 8 : 0).fill("count_me"),
+    ].join(i % 2 ? "\n" : "\r\n");
+    fs.writeFileSync(path.join(many, name(i)), body);
+  }
+  const result = await grep({pattern:"count_me"});
+  const expected = Array.from({length:75},(_,i)=>i);
+  assert.equal(result.data.totalMatches, 75+25*8);
+  assert.equal(result.data.shown,60);
+  assert.deepEqual(result.data.matches.map(m=>[m.title,m.line,m.under]),expected.flatMap(i=>
+    Array.from({length:i%3===0 ? 6 : 1},(_,k)=>["Record "+i,6+k,"Part "+i])
+  ).slice(0,60));
+  assert.deepEqual(result.data.moreInFiles,expected.filter(i=>i%3===0).slice(0,20)
+    .map(i=>({gardenId:"math",relPath:"sources/ordered/"+name(i),matches:9})));
+  assert.ok(result.data.matches[0].text.startsWith("…"));
+
+  // Each possible split of a four-byte character, plus a malformed tail.
+  for (let n=1;n<4;n++) {
+    fs.writeFileSync(path.join(many, "symbol-"+n+".md"),
+      Buffer.concat([Buffer.from("z".repeat(65536-n)+"𝑉 across\r\nKeep me "),Buffer.of(0xe2,0x82)]));
+  }
+  const split = await grep({pattern:"𝑉 across$" ,regex:true});
+  assert.equal(split.data.totalMatches,3);
+  assert.ok(split.data.matches.every(m=>m.line===1 && m.text.endsWith("𝑉 across")));
+  const tail = await grep({pattern:"Keep me �"});
+  assert.equal(tail.data.totalMatches,3);
+  assert.ok(tail.data.matches.every(m=>m.line===2));
+  // Follow-up requests see changes even when byte length stays the same.
+  fs.writeFileSync(path.join(many,"current.md"),"# Draft\nsame length A");
+  assert.equal((await grep({pattern:"same length A"})).data.totalMatches,1);
+  fs.writeFileSync(path.join(many,"current.md"),"# Draft\nsame length B");
+  assert.equal((await grep({pattern:"same length A"})).data.totalMatches,0);
+  assert.equal((await grep({pattern:"same length B"})).data.totalMatches,1);
 });

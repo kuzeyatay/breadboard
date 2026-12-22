@@ -161,17 +161,19 @@ export function loadVlmOcrConfig(env: VlmOcrEnv = process.env): VlmOcrConfig {
         ? null
         : intFromEnv(env.VLM_OCR_GPU_LAYERS, 0, { min: 0, max: 999 }),
     // The official llama.cpp recipe for HunyuanOCR uses --ctx-size 10240.
-    contextSize: intFromEnv(env.VLM_OCR_CONTEXT_SIZE, 10_240, { min: 2_048 }),
+    contextSize: intFromEnv(env.VLM_OCR_CONTEXT_SIZE, 10_240, { min: 2_048, max: 1_048_576 }),
     startupTimeoutMs: intFromEnv(env.VLM_OCR_STARTUP_TIMEOUT_MS, 600_000, {
       min: 5_000,
+      max: 2_147_483_647,
     }),
 
     requestTimeoutMs: intFromEnv(env.VLM_OCR_REQUEST_TIMEOUT_MS, 300_000, {
       min: 5_000,
+      max: 2_147_483_647,
     }),
     // Matches llama_cpp/chat.py in the HunyuanOCR repo: greedy decoding, no
     // repetition penalty, 4096 new tokens per page.
-    maxTokens: intFromEnv(env.VLM_OCR_MAX_TOKENS, 4_096, { min: 256 }),
+    maxTokens: intFromEnv(env.VLM_OCR_MAX_TOKENS, 4_096, { min: 256, max: 1_048_576 }),
     temperature: floatFromEnv(env.VLM_OCR_TEMPERATURE, 0, { min: 0, max: 2 }),
     topP: floatFromEnv(env.VLM_OCR_TOP_P, 1, { min: 0, max: 1 }),
     topK: intFromEnv(env.VLM_OCR_TOP_K, 1, { min: 1 }),

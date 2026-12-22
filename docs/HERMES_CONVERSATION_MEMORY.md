@@ -191,9 +191,12 @@ explicit garden where necessary, resolve a slug to its database id, and then
 intersect it with the signed numeric set. A model-provided slug or id cannot
 widen access. The active garden merely influences relevance.
 
-Read tools may work across the authorized set. Writes remain typed note,
-page-revision, or visualization proposals for user review. Conversation or
-durable memory never becomes authorization.
+Read tools may work across the authorized set. When the owner requests a
+Markdown edit in Garden chat or the main assistant, the active turn's YOLO
+approval for writes lets `garden_propose_page_revision` save it directly.
+An `applied` result includes the saved path. Explicit previews, turns without
+that approval and public Quartz requests create `pending` proposals for review.
+Conversation or durable memory never becomes authorization.
 
 ## Authenticated and anonymous Quartz
 

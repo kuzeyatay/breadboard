@@ -15,7 +15,7 @@ function fileIcon(filename: string) {
 }
 
 export default function BrowserDownloadsPopover() {
-  const { snapshot, ready, error, setError, busy, refresh, act } = useBrowserDownloads();
+  const { snapshot, ready, error, setError, busy, refresh, act } = useBrowserDownloads(true, "popover");
   const root = useRef<HTMLElement>(null);
   const items = [...snapshot.items].sort((a, b) => Number(b.active) - Number(a.active) || b.startedAt - a.startedAt).slice(0, 5);
 

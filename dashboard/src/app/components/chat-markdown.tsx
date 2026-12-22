@@ -292,6 +292,16 @@ function MarkdownPre({ children, node, ...props }: MarkdownPreProps) {
   if (language === 'weather-results') {
     return <ChatWeatherResults code={getTextContent(children)} />;
   }
+  // Complete, supported plots are figures by now. During streaming, or
+  // when a formula could not be drawn, keep the data available quietly.
+  if (language === 'bb-plot') {
+    return (
+      <details data-selection-exclude="" data-plot-source="">
+        <summary>Graph data</summary>
+        <CodeBlock node={node} {...props}>{children}</CodeBlock>
+      </details>
+    );
+  }
   // The agent sometimes leaves the handle of a visual it built in its answer
   // (```breadboard-visual {"artifactId":"art_…"}). Nothing in a chat runs such
   // a block: the visual itself is shown under the answer as its artifact, and

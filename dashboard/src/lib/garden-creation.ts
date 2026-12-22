@@ -88,8 +88,7 @@ function insertOwnedGarden(
       );
     }
   });
-  revalidatePath("/dashboard");
-  revalidatePath("/new-tab");
+  revalidatePath("/terminal");
   revalidatePath("/browser");
   revalidatePath("/garden");
   return created;

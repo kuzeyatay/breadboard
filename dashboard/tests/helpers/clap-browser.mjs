@@ -39,7 +39,7 @@ export async function clapBrowser() {
         <Voice open={voice} compact={location.pathname==='/voice'} greetOnOpen={greet} onClose={()=>setVoice(false)} onSend={t=>window.sent.push(t)} messages={[]} busy={false}/>
       </section>;
     }
-    function App(){const [chat,setChat]=useState(!location.search.includes('collapsed')&&location.pathname!=='/dashboard'), [second,setSecond]=useState(false),[settings,setSettings]=useState(true),[provider,setProvider]=useState(true);
+    function App(){const [chat,setChat]=useState(!location.search.includes('collapsed')&&location.pathname!=='/terminal'), [second,setSecond]=useState(false),[settings,setSettings]=useState(true),[provider,setProvider]=useState(true);
       window.showChat=setChat;window.showSecond=setSecond;window.showSettings=setSettings;window.showProvider=setProvider;
       useEffect(()=>{if(location.search.includes('no-dock'))return;let dispose;const timer=setTimeout(()=>{dispose=registerClapChat(()=>setChat(true))},window.dockDelay||0);return()=>{clearTimeout(timer);dispose?.();}},[]);
       return <><h1>Current tab</h1>{provider&&<Provider/>}{location.search.includes('profile')?(settings&&<><Profile initial={window.initialAction} userId="1"/>{location.search.includes('snaps')&&<Profile control="snap" initial={window.initialSnapAction} userId="1"/>}</>):<div hidden={!settings}><Settings visible={settings}/></div>}{chat&&<Chat name="A"/>}{second&&<Chat name="B"/>}</>;
@@ -93,7 +93,7 @@ export async function clapBrowser() {
         if(req.method==='PUT'){if(snap)fixture.snapAction=body;else fixture.action=body;}res.end(JSON.stringify({settings:snap?fixture.snapAction:fixture.action}));
       }else if(pathname==='/api/profile/clap-action/interpret'){
         res.end(JSON.stringify(body.prompt==='Do something'?{clarification:'Which action should your clap run?'}:{action:{kind:'assistant',prompt:body.prompt}}));
-      }else if(pathname==='/api/profile/clap-action/execute'){fixture.executions++;fixture.executionBodies.push({control:snap?'snap':'clap',...body});res.end(JSON.stringify(body.expectedAction.kind==='assistant'?{message:'Started your AI request.',href:'/dashboard?terminalChat=conv_gesture_test'}:{message:'Music command sent'}));}
+      }else if(pathname==='/api/profile/clap-action/execute'){fixture.executions++;fixture.executionBodies.push({control:snap?'snap':'clap',...body});res.end(JSON.stringify(body.expectedAction.kind==='assistant'?{message:'Started your AI request.',href:'/terminal?terminalChat=conv_gesture_test'}:{message:'Music command sent'}));}
       else if(pathname==='/api/browser/spotify'||pathname==='/api/hermes/connections/spotify')res.end(JSON.stringify({connected:fixture.musicConnected!==false,engine:{ready:fixture.playerReady!==false,deviceId:'breadboard-player'}}));
       else if(pathname==='/api/hermes/connections/spotify/engine'){
         (fixture.playerLeases??=[]).push({method:req.method,...body});

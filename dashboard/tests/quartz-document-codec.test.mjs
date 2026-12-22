@@ -90,6 +90,43 @@ test('conflicts retain drafts and retry only against the reviewed revision', asy
   assert.equal(session.draft.body, 'mine'); assert.equal(session.conflict.body, 'external');
   await session.resolve(true); assert.equal(patches.at(-1).baseRevision, 'r2'); assert.ok(writes.some(([, backup]) => backup)); session.destroy();
 });
+test('a busy writer retries the newest draft without a spurious version conflict', async () => {
+  const patches = [], statuses = [], writes = [];
+  const busy = new EditorRequestError({status:409, code:'GARDEN_MUTATION_BUSY', retryable:true, retryAfterMs:10});
+  const session = new SaveSession(base(), async patch => {
+    patches.push(patch);
+    if (patches.length === 1) throw busy;
+    return {revision:'r2'};
+  }, { write: async value => writes.push(value) }, s => statuses.push(s), () => {});
+  session.update({...base(), body:'first'});
+  const saving = session.flush();
+  session.update({...base(), body:'latest'});
+  await saving;
+  assert.deepEqual(patches, [{baseRevision:'r1',body:'first'}, {baseRevision:'r1',body:'latest'}]);
+  assert.equal(session.conflict, null);
+  assert.equal(session.base.body, 'latest');
+  assert.equal(writes.at(-1), null);
+  assert.ok(statuses.includes('Waiting to save…'));
+  assert.equal(statuses.at(-1), 'Saved');
+  session.destroy();
+});
+test('closing a queued editor cancels retries and retains its draft', async () => {
+  let calls = 0;
+  const writes = [], waiting = Promise.withResolvers();
+  const session = new SaveSession(base(), async () => {
+    calls++;
+    throw new EditorRequestError({status:409, code:'GARDEN_MUTATION_BUSY', retryable:true});
+  }, { write: async value => writes.push(value) }, message => {
+    if (message === 'Waiting to save…') waiting.resolve();
+  }, () => {});
+  session.update({...base(), body:'keep me'});
+  const saving = session.flush();
+  await waiting.promise;
+  session.destroy();
+  await saving;
+  assert.equal(calls, 1);
+  assert.equal(writes.at(-1).draft.body, 'keep me');
+});
 test('unchanged page performs no save or metadata normalization', async () => {
   let writes = 0; const session = new SaveSession(base(), async () => { writes++; }, { write: async () => {} }, () => {}, () => {});
   await session.flush(); assert.equal(writes, 0); session.destroy();

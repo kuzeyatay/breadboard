@@ -1,5 +1,23 @@
 import type { Session } from "electron";
 
+function dashboardSessionUrl(dashboardUrl: string, pathname: string): URL {
+  const url = new URL(pathname, dashboardUrl);
+  if (url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) || url.username || url.password) {
+    throw new Error("Invalid desktop session origin");
+  }
+  return url;
+}
+
+/** Reuse only the approved owner-checked Garden endpoints. */
+export async function desktopGardenRequest(dashboardUrl: string, session: Pick<Session, "cookies">,
+  garden: string, endpoint: "files" | "video-transcriptions", request: RequestInit & { duplex?: "half" }): Promise<Response> {
+  const url = dashboardSessionUrl(dashboardUrl, `/api/gardens/${encodeURIComponent(garden)}/${endpoint}`);
+  const cookies = await session.cookies.get({ url: url.href });
+  const headers = new Headers(request.headers);
+  headers.set("Cookie", cookies.map(cookie => `${cookie.name}=${cookie.value}`).join("; "));
+  return fetch(url.href, { ...request, headers, redirect: "error", cache: "no-store" });
+}
+
 /** Ask only the authenticated local dashboard which exact tab owners ended. */
 export async function finishedAutomationTabOwners(dashboardUrl: string,
   session: Pick<Session, "cookies">, owners: string[], signal: AbortSignal, fetchStatus: typeof fetch = fetch): Promise<string[]> {
@@ -25,10 +43,7 @@ export async function finishedAutomationTabOwners(dashboardUrl: string,
  * The server still authenticates the actual desktop cookie on every call. */
 export async function desktopSessionAccountId(dashboardUrl: string,
   session: Pick<Session, "cookies">, fetchSession: typeof fetch = fetch): Promise<string> {
-  const url = new URL("/api/auth/session", dashboardUrl);
-  if (url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) || url.username || url.password) {
-    throw new Error("Invalid desktop session origin");
-  }
+  const url = dashboardSessionUrl(dashboardUrl, "/api/auth/session");
   const cookies = await session.cookies.get({ url: url.href });
   const response = await fetchSession(url.href, {
     redirect: "error", cache: "no-store", signal: AbortSignal.timeout(8_000),

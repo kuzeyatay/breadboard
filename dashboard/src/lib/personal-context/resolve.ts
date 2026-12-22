@@ -3,6 +3,7 @@ import db from "../db.ts";
 import { dashboardDataDir } from "../runtime-paths.ts";
 import { durableMemoryExclusionReason, isSensitiveMemoryText } from "../conversations/memory.ts";
 import { browserFacts } from "./browser.ts";
+import { skipAutomaticLookup } from "../conversations/study-focus.ts";
 import { gardenDocumentHref } from "../chat-markdown-links.ts";
 import { reviewedPatterns } from "./learning.ts";
 import { contextIntent, contextPrompt, rankContext, resumesWork, type ContextFact } from "./rank.ts";
@@ -88,7 +89,7 @@ export async function contextSources(input: PersonalQuery, database: Db, root: s
     ),
     ...rows(
       database,
-      "SELECT 'file' source,CASE WHEN a.renderer_id IN ('markdown','markdown-file','pdf-file','video-file') THEN '/artifacts/'||a.id||'/'||CASE a.renderer_id WHEN 'pdf-file' THEN 'pdf' WHEN 'video-file' THEN 'video' ELSE 'markdown' END||'?conversationId='||c.public_id ELSE '/dashboard?terminalChat='||c.public_id END ref,a.title, a.updated_at observed,coalesce(g.name,c.title) project,'Version '||a.current_version detail FROM hermes_artifacts a JOIN conversations c ON c.id=a.conversation_id LEFT JOIN clusters g ON g.id=coalesce(a.cluster_id,c.default_garden_id) WHERE a.user_id=? AND c.user_id=? AND c.temporary=0 AND a.status IN ('ready','draft') AND " +
+      "SELECT 'file' source,CASE WHEN a.renderer_id IN ('markdown','markdown-file','pdf-file','video-file') THEN '/artifacts/'||a.id||'/'||CASE a.renderer_id WHEN 'pdf-file' THEN 'pdf' WHEN 'video-file' THEN 'video' ELSE 'markdown' END||'?conversationId='||c.public_id ELSE '/terminal?terminalChat='||c.public_id END ref,a.title, a.updated_at observed,coalesce(g.name,c.title) project,'Version '||a.current_version detail FROM hermes_artifacts a JOIN conversations c ON c.id=a.conversation_id LEFT JOIN clusters g ON g.id=coalesce(a.cluster_id,c.default_garden_id) WHERE a.user_id=? AND c.user_id=? AND c.temporary=0 AND a.status IN ('ready','draft') AND " +
         allowed +
         " ORDER BY a.updated_at DESC LIMIT 180",
       user,
@@ -97,7 +98,7 @@ export async function contextSources(input: PersonalQuery, database: Db, root: s
     ),
     ...rows(
       database,
-      "SELECT 'chat' source,'/dashboard?terminalChat='||c.public_id ref,c.title,c.updated_at observed,coalesce(g.name,c.title) project,substr(coalesce(json_extract(s.working_state,'$.decisions[#-1]'),'')||' '||coalesce(json_extract(s.working_state,'$.openQuestions[#-1]'),''),1,300) detail FROM conversations c LEFT JOIN clusters g ON g.id=c.default_garden_id LEFT JOIN conversation_memory_state s ON s.conversation_id=c.id WHERE c.user_id=? AND c.id<>? AND c.temporary=0 AND c.buzz_room_id IS NULL AND (c.surface IN ('dashboard_terminal','garden_chat') OR (c.surface='quartz_ai' AND g.id IS NOT NULL)) AND " +
+      "SELECT 'chat' source,'/terminal?terminalChat='||c.public_id ref,c.title,c.updated_at observed,coalesce(g.name,c.title) project,substr(coalesce(json_extract(s.working_state,'$.decisions[#-1]'),'')||' '||coalesce(json_extract(s.working_state,'$.openQuestions[#-1]'),''),1,300) detail FROM conversations c LEFT JOIN clusters g ON g.id=c.default_garden_id LEFT JOIN conversation_memory_state s ON s.conversation_id=c.id WHERE c.user_id=? AND c.id<>? AND c.temporary=0 AND c.buzz_room_id IS NULL AND (c.surface IN ('dashboard_terminal','garden_chat') OR (c.surface='quartz_ai' AND g.id IS NOT NULL)) AND " +
         allowed +
         " ORDER BY c.updated_at DESC LIMIT 150",
       user,
@@ -165,6 +166,7 @@ export async function resolvePersonalContext(
   if (
     !permitted(input) ||
     !query ||
+    (!options.followup && skipAutomaticLookup(input.query)) ||
     (!options.followup && !focus && !contextIntent(query)) ||
     isSensitiveMemoryText(query) ||
     durableMemoryExclusionReason(query) === "user_opt_out" ||
@@ -204,7 +206,7 @@ export async function resolvePersonalContext(
 }
 
 export async function personalTurnPrompt(input: PersonalQuery) {
-  if (!permitted(input) || (!input.focus && !contextIntent(input.query))) return "";
+  if (!permitted(input) || skipAutomaticLookup(input.query) || (!input.focus && !contextIntent(input.query))) return "";
   try {
     const { getHermesUserSettings } = await import("../hermes/runtime-store.ts");
     if (getHermesUserSettings(input.userId).composerSwitches.personalize === false) return "";

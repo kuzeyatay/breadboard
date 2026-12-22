@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   advanceMaxResearchProgress, INITIAL_MAX_RESEARCH_PROGRESS,
   MAX_RESEARCH_PROGRESS_EVENTS, type MaxResearchProgress,
@@ -14,10 +14,10 @@ export function useMaxResearchProgress(messages: readonly {
   externalAgentOutcome?: string;
 }[]) {
   const [progress, setProgress] = useState<Record<string, MaxResearchProgress>>({});
-  const runsKey = JSON.stringify(messages.flatMap((message) =>
+  const runsKey = useMemo(() => JSON.stringify(messages.flatMap((message) =>
     message.delegatedAgentRun && message.maxResearchRun
       ? [[message.maxResearchRun.runId, message.externalAgentOutcome ?? "running"]] : [],
-  ));
+  )), [messages]);
   useEffect(() => {
     const controller = new AbortController();
     const cleanups: Array<() => void> = [];

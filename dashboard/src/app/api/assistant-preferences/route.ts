@@ -1,7 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { getServerSession } from "next-auth/next";
 import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth-options";
-import { DEFAULT_MODEL, normalizeAssistantModelId } from "@/lib/ai-models";
+import { DECISIONS_MODEL, DEFAULT_MODEL, normalizeAssistantModelId } from "@/lib/ai-models";
 import {
   ASSISTANT_REASONING_EFFORTS,
   DEFAULT_ASSISTANT_REASONING_EFFORT,
@@ -24,13 +25,17 @@ export const dynamic = "force-dynamic";
 
 // Each dashboard process serves one Breadboard launch. All of its chat tabs
 // start with the same pair, even if Settings is edited before a tab opens.
-type ChatStartup = { model: string; reasoningEffort: AssistantReasoningEffort };
+// `launch` lets the browser tell a new launch from a reload: the desktop
+// usually gets its preferred port back, so the origin's storage - and the last
+// launch's chat pick in it - outlives a restart unless it is told to let go.
+type ChatStartup = { model: string; reasoningEffort: AssistantReasoningEffort; launch: string };
+const LAUNCH_ID = randomUUID();
 const chatStartupByUser = new Map<number, ChatStartup>();
 
 function chatStartup(userId: number, settings: ReturnType<typeof getHermesUserSettings>): ChatStartup {
   const existing = chatStartupByUser.get(userId);
   if (existing) return existing;
-  const selection = { model: settings.defaultModel, reasoningEffort: settings.reasoningEffort };
+  const selection = { model: settings.defaultModel, reasoningEffort: settings.reasoningEffort, launch: LAUNCH_ID };
   chatStartupByUser.set(userId, selection);
   return selection;
 }
@@ -44,7 +49,7 @@ async function optionalUserId(): Promise<number | null> {
 function defaults() {
   return {
     model: DEFAULT_MODEL,
-    chatStartup: { model: DEFAULT_MODEL, reasoningEffort: DEFAULT_ASSISTANT_REASONING_EFFORT },
+    chatStartup: { model: DEFAULT_MODEL, reasoningEffort: DEFAULT_ASSISTANT_REASONING_EFFORT, launch: LAUNCH_ID },
     fallbackModel: DEFAULT_MODEL,
     reasoningEffort: DEFAULT_ASSISTANT_REASONING_EFFORT,
     reasoningEffortByModel: {} as Record<string, string>,
@@ -65,6 +70,8 @@ function payload(userId: number | null) {
     // The picker needs the whole map, not just the active pair, so selecting a
     // model can restore its own effort without a round trip.
     reasoningEffortByModel: settings.reasoningEffortByModel,
+    // False while the built-in default (Medium) applies.
+    reasoningEffortChosen: settings.reasoningEffortChosen,
     userPreference: settings.intelligencePreferenceSet,
     // "Rewrite naturally" as a standing preference. The browser switch is the
     // control, but the server needs it too: an artifact and a garden note are
@@ -107,7 +114,7 @@ export async function PATCH(request: Request) {
     if (model === null || (model && ["default", "chat", "auto"].includes(model.toLowerCase()))) {
       throw new ApiError(400, "invalid_model", "Choose a supported assistant model.");
     }
-    if (fallbackModel === null || (fallbackModel && ["default", "chat", "auto"].includes(fallbackModel.toLowerCase()))) {
+    if (fallbackModel === null || (fallbackModel && ["default", "chat", "auto", DECISIONS_MODEL].includes(fallbackModel.toLowerCase()))) {
       throw new ApiError(400, "invalid_fallback_model", "Choose a supported fallback model.");
     }
     const reasoningEffort = body.reasoningEffort === undefined

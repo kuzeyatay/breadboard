@@ -24,7 +24,7 @@ export default async function ScreenTimePage({ searchParams }: {
   return <>
     <header className="breadboard-flower-navbar relative flex shrink-0 items-center justify-between gap-2 border-b border-gray-800 px-3 py-3.5 sm:gap-4 sm:px-6">
       <NavbarFlowerWind showFlowers={getNavbarFlowers(userId)} />
-      <NavbarPath items={[{ label: "Settings", href: "/settings" }, { label: "Screen Time", href: "/screen-time" }]} backFallback={<BackLink iconOnly fallbackHref="/new-tab" fallbackLabel="Back to home" />} />
+      <NavbarPath items={[{ label: "Settings", href: "/settings" }, { label: "Screen Time", href: "/screen-time" }]} backFallback={<BackLink iconOnly fallbackHref="/terminal" fallbackLabel="Back to home" />} />
       <SettingsSectionNav active="/screen-time" returnTo={Array.isArray(returnTo) ? returnTo[0] : returnTo} />
     </header>
     <ScreenTimeScreen initialRecallSettingsOpen={openRecallSettings} />

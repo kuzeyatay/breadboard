@@ -29,12 +29,17 @@
 import type Database from "better-sqlite3";
 import db from "../db.ts";
 import { isSensitiveMemoryText } from "./memory.ts";
+import { priorNotation, studyTopics } from "./study-context.ts";
+import { eligibleMessageSql } from "./memory-privacy.ts";
+import { courseDiscussion, historySubject, screenIntent, skipEarlierStudy } from "./study-focus.ts";
 import { permitted, type PersonalQuery } from "../personal-context/resolve.ts";
 import { searchHistoryNotes, type HistoryNote } from "./history-notes.ts";
 import { backgroundExpansion } from "./history-recall-expansion.ts";
 import { screenMemoryForTurn, searchActivityNotes } from "../recall/activity-memory.ts";
 import { recallEarlierConversations, refersToEarlierConversation, type EarlierChatsQuery } from "./earlier-chats.ts";
 import { vectorHistorySearch, type EmbedFunction, type VectorMatches } from "./history-vectors.ts";
+import { excerpt, EXCERPT_CHARACTERS, historySearchTerms } from "./history-passage.ts";
+export { excerpt, historySearchTerms };
 
 export interface HistoryRecallQuery extends PersonalQuery {
   /** The moment the question is asked. Defaults to now. */
@@ -76,7 +81,6 @@ const MAX_INDEX_CHARACTERS = 12_000;
 // often an aside at the end of a long message ("By the way, I just…"), which
 // a single window around the question's words cuts off.
 const USER_EXCERPT_CHARACTERS = 2_400;
-const EXCERPT_CHARACTERS = 1_400;
 // The best few rounds show more of the reply: "remind me what you said about
 // X" is answered by a number deep inside a long answer, which a short window
 // around the question's words misses.
@@ -105,18 +109,6 @@ const RRF_K = 60;
 const VECTOR_WEIGHT = 1;
 const MAX_NOTES = 40;
 
-// Words that carry no subject in a personal request. Kept local: the chat
-// search list keeps "said" and "chat" on purpose, and this one must also drop
-// the scaffolding of a question about the past.
-const STOP = new Set(`a about above after again against all also am an and any are as at be because been before being
-below between both but by can could did do does doing down during each else ever few for from further get got had
-has have having he her here hers herself him himself his how i if in into is it its itself just know let like me
-mine more most my myself no nor not now of off on once only or other our ours ourselves out over own please same
-say said she should so some such tell than that the their theirs them themselves then there these they this those
-through to too under until up us very was we were what when where which while who whom why will with would you your
-yours yourself yourselves remember recall mentioned mention told talked discussed earlier previously before ago last
-time times thing things something stuff one ones much many lot really actually currently`.split(/\s+/));
-
 // A request about the user's own life, plans, things, or past exchanges.
 const PERSONAL =
   /\b(?:i|i'm|i've|i'd|i'll|me|my|mine|myself|we|we've|our|us)\b|\b(?:you|we)\s+(?:said|told|suggested|recommended|mentioned|gave|wrote|helped|discussed)\b|\b(?:remember|recall|last time|earlier|previous(?:ly)?)\b/i;
@@ -126,16 +118,20 @@ export const looksPersonal = (text: string) => PERSONAL.test(text);
 // Keep explicit memory tools available even on a turn that needs no automatic
 // lookup. In "can you explain this to me", "me" is the audience, not a subject.
 export function automaticHistoryMode(query: string): "none" | "focused" | "broad" {
-  const text = query.replace(/[’]/g, "'");
+  if (skipEarlierStudy(query)) return "none";
+  const text = historySubject(query);
   if (!looksPersonal(text)) return "none";
   if (refersToEarlierConversation(text)) return "broad";
-  const subject = text.replace(/\b(?:(?:tell|give|show|teach|help|explain|walk|write|draft|compose|make) (?:me|us)|(?:to|for) (?:me|us)|(?:how (?:do|can|would|should)|can) (?:i|we)|i (?:don't|do not|dont) understand)\b/gi, "");
+  const subject = text.replace(/\b(?:(?:how (?:do|can|would|should)|can) (?:i|we)|i (?:don't|do not|dont) understand)\b/gi, "");
   if (!looksPersonal(subject)) return "none";
   return TEMPORAL.test(text) || isAggregateRequest(text) ? "broad" : "focused";
 }
 
 function ensureIndex(database: Database.Database): void {
   database.exec(`
+    CREATE INDEX IF NOT EXISTS idx_conversation_history_updates
+      ON conversation_messages(conversation_id, coalesce(updated_at, created_at))
+      WHERE status <> 'pending' AND content <> '';
     CREATE VIRTUAL TABLE IF NOT EXISTS conversation_history_fts USING fts5(
       content, tokenize = 'porter unicode61 remove_diacritics 2'
     );
@@ -153,38 +149,46 @@ function ensureIndex(database: Database.Database): void {
  */
 export function syncHistoryIndex(userId: number, database: Database.Database = db): number {
   ensureIndex(database);
-  const stale = database.prepare(`
-    SELECT m.id, substr(m.content, 1, ${MAX_INDEX_CHARACTERS}) AS content,
-           coalesce(m.updated_at, m.created_at) AS stamp, s.message_id AS indexed
+  // Read only row ids and stamps from the partial index. An unchanged
+  // account needs neither the message bodies nor a writer lock.
+  const stale = `
       FROM conversation_messages m
       JOIN conversations c ON c.id = m.conversation_id
       LEFT JOIN conversation_history_index_state s ON s.message_id = m.id
-     WHERE c.user_id = ? AND m.status <> 'pending' AND m.content <> ''
+     WHERE c.user_id = ? AND m.status <> 'pending'
+       AND m.content <> ''
        AND (s.message_id IS NULL OR s.stamp <> coalesce(m.updated_at, m.created_at))
-  `).all(userId) as Array<{ id: number; content: string; stamp: string; indexed: number | null }>;
-  if (!stale.length) return 0;
-  const remove = database.prepare("DELETE FROM conversation_history_fts WHERE rowid = ?");
-  const insert = database.prepare("INSERT INTO conversation_history_fts(rowid, content) VALUES (?, ?)");
-  const mark = database.prepare(
-    "INSERT INTO conversation_history_index_state(message_id, stamp) VALUES (?, ?) ON CONFLICT(message_id) DO UPDATE SET stamp = excluded.stamp",
-  );
-  database.transaction(() => {
-    for (const row of stale) {
-      if (row.indexed !== null) remove.run(row.id);
-      insert.run(row.id, row.content);
-      mark.run(row.id, row.stamp);
-    }
-  })();
-  return stale.length;
-}
+  `;
+  // Keep the common case of a few new messages cheap. Cap the id list:
+  // a first run or a big import should cost the same JS memory as 64 rows.
+  const limit = 64;
+  const ids = database.prepare(`SELECT m.id ${stale} LIMIT ${limit}`).pluck().safeIntegers().all(userId);
+  if (!ids.length) return 0;
+  const small = ids.length < limit;
+  const selected = small ? `${stale} AND m.id IN (${ids.map(() => "?").join(",")})` : stale;
+  const args = small ? [userId, ...ids] : [userId];
 
-/** Search words of a request: content words, de-duplicated, longest first kept. */
-export function historySearchTerms(text: string): string[] {
-  const words = (text.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "")
-    .match(/[\p{L}\p{N}]+(?:'[\p{L}]+)?/gu) ?? [])
-    .map((word) => word.replace(/'s$/, ""))
-    .filter((word) => word.length > 1 && !STOP.has(word) && !/^\d{1,2}$/.test(word));
-  return [...new Set(words)].slice(0, 24);
+  // FTS5 stores its own text here. Replacing a row removes its old terms,
+  // and INSERT ... SELECT keeps the text in SQLite. Both statements see
+  // the same inputs because the first write holds the lock until commit.
+  // Collect just the ids before fetching bodies. The rowid lookup visits
+  // messages in order instead of jumping between pages for every chat.
+  const index = database.prepare(`
+    INSERT OR REPLACE INTO conversation_history_fts(rowid, content)
+    SELECT m.id, substr(m.content, 1, ${MAX_INDEX_CHARACTERS})
+      FROM conversation_messages m WHERE m.id IN (SELECT m.id ${selected})
+  `);
+  const mark = database.prepare(`
+    INSERT INTO conversation_history_index_state(message_id, stamp)
+    SELECT m.id, coalesce(m.updated_at, m.created_at) ${selected}
+     ORDER BY m.id
+    ON CONFLICT(message_id) DO UPDATE SET stamp = excluded.stamp
+  `);
+  return database.transaction(() => {
+    const count = index.run(...args).changes;
+    if (count) mark.run(...args);
+    return count;
+  })();
 }
 
 function ftsQuery(terms: string[]): string {
@@ -616,59 +620,6 @@ function inSpan(note: HistoryNote, from: string, to: string): boolean {
   return date >= from && date <= to;
 }
 
-/**
- * The parts of a long message where the search words cluster: up to two
- * windows, densest first, shown in their original order.
- */
-export function excerpt(content: string, terms: string[], size = EXCERPT_CHARACTERS): string {
-  const text = content.trim();
-  if (text.length <= size) return text;
-  const lower = text.toLowerCase();
-  const positions: number[] = [];
-  for (const term of terms) {
-    const stem = term.length > 5 ? term.slice(0, term.length - 2) : term;
-    let at = lower.indexOf(stem);
-    while (at >= 0 && positions.length < 600) {
-      positions.push(at);
-      at = lower.indexOf(stem, at + stem.length);
-    }
-  }
-  positions.sort((left, right) => left - right);
-  const width = Math.floor(size / 2);
-  const densest = (taken: Array<[number, number]>): number | null => {
-    let best = 0;
-    let bestStart: number | null = null;
-    for (let i = 0, j = 0; i < positions.length; i += 1) {
-      while (positions[j]! < positions[i]! - width * 0.8) j += 1;
-      const start = Math.max(0, Math.min(positions[j]! - Math.floor(width * 0.1), text.length - width));
-      if (taken.some(([from, to]) => start < to && start + width > from)) continue;
-      if (i - j + 1 > best) {
-        best = i - j + 1;
-        bestStart = start;
-      }
-    }
-    return bestStart;
-  };
-  const windows: Array<[number, number]> = [];
-  for (let n = 0; n < 2; n += 1) {
-    const start = densest(windows);
-    if (start === null) break;
-    windows.push([start, start + width]);
-  }
-  if (!windows.length) windows.push([0, width]);
-  // Unused room goes to the message's end, where asides usually sit.
-  if (windows.length === 1) windows.push([text.length - width, text.length]);
-  windows.sort((left, right) => left[0] - right[0]);
-  const merged: Array<[number, number]> = [];
-  for (const window of windows) {
-    const last = merged.at(-1);
-    if (last && window[0] <= last[1]) last[1] = Math.max(last[1], window[1]);
-    else merged.push([...window]);
-  }
-  return merged.map(([from, to], index) =>
-    `${from > 0 && index === 0 ? "…" : ""}${text.slice(from, to).trim()}${to < text.length ? "…" : ""}`).join(" ");
-}
-
 const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 function day(stamp: string): string {
   const parsed = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(stamp) ? `${stamp}T00:00:00Z`
@@ -784,32 +735,80 @@ export async function recallConversationHistory(
   }
 }
 
+/** Reuse one worked convention from the same course. Read a bounded set of
+ * recent completed pairs, without indexing a user's history, embedding it,
+ * reading a screen capture, or asking a model to expand the query. */
+export function earlierGardenNotation(input: HistoryRecallQuery & { roomId?: number | null; selectedQuote?: string }, database: Database.Database = db) {
+  if (!permitted(input) || input.roomId != null || !input.gardenId || !studyTopics(input.query,input.selectedQuote).length) return "";
+  try {
+    const where = scope(input, database);
+    // Keep the eight conversations on the outside of the join. Otherwise
+    // SQLite can visit every completed message (and decode its metadata)
+    // before comparing its conversation id. Filter pairs before decoding.
+    const turns = database.prepare(`
+      WITH recent AS MATERIALIZED (
+        SELECT c.id FROM conversations c WHERE ${where.sql}
+          AND c.default_garden_id = @garden AND c.archived_at IS NULL
+          AND c.hook_id IS NULL AND c.scheduled_chat_job_id IS NULL
+        ORDER BY c.updated_at DESC, c.id DESC LIMIT 8
+      ), pairs AS MATERIALIZED (
+        SELECT u.id AS questionId, a.id AS answerId, a.created_at AS sent
+        FROM recent c
+        CROSS JOIN conversation_messages u ON u.conversation_id = c.id
+        CROSS JOIN conversation_messages a ON a.conversation_id = c.id AND a.client_message_id = u.client_message_id
+        WHERE u.role = 'user' AND u.status = 'complete' AND a.role = 'assistant' AND a.status = 'complete'
+          AND a.order_index > u.order_index AND u.client_message_id NOT LIKE 'recovery:%'
+          AND u.order_index >= (SELECT max(order_index) FROM conversation_messages WHERE conversation_id=c.id) - 48
+          AND length(u.content) BETWEEN 1 AND 600 AND length(a.content) BETWEEN 1 AND 12000
+        ORDER BY a.created_at DESC, a.id DESC LIMIT 72
+      )
+      SELECT u.content AS question, a.content AS answer
+      FROM pairs p CROSS JOIN conversation_messages u ON u.id = p.questionId
+        CROSS JOIN conversation_messages a ON a.id = p.answerId
+      WHERE ${eligibleMessageSql("u")} AND ${eligibleMessageSql("a")}
+      ORDER BY p.sent DESC, p.answerId DESC`).all(...where.args) as { question: string; answer: string }[];
+    return priorNotation(input.query, turns.reverse(), input.selectedQuote);
+  } catch {
+    // Older stores without complete scope or permission metadata fail closed.
+    return "";
+  }
+}
+
 /**
  * What a turn carries from the user's earlier chats: recall over the whole
  * history when the request is personal, else the explicit "we talked about"
  * lookup of earlier-chats.ts, which also covers organization rooms.
  */
-export async function earlierChatContext(input: EarlierChatsQuery & {
+export async function earlierChatContext({ selectedQuote, ...input }: EarlierChatsQuery & {
   now?: Date;
   /** A spoken turn: no expansion call, the request's own words only. */
   fast?: boolean;
+  /** Only the local, same-Garden matcher may use these words. */
+  selectedQuote?: string;
   suppliedSubject?: boolean;
+  hasConversation?: boolean;
 }): Promise<string> {
   if (input.temporary || input.internal || isSensitiveMemoryText(input.query)) return "";
+  const skip = skipEarlierStudy(input.query);
+  const screenMode = screenIntent(input);
+  if (skip && screenMode !== "activity") return "";
   // Room conversations can still read their own channel when Personalize is off.
-  if (!permitted(input) || input.roomId != null) return recallEarlierConversations(input);
-  const history = recallConversationHistory(input, input.fast ? {} : {
+  if (!permitted(input) || input.roomId != null) return skip ? "" : recallEarlierConversations(input);
+  const studying = courseDiscussion(input);
+  const local = studying || automaticHistoryMode(input.query) === "none";
+  const history = skip ? "" : local ? (input.fast ? "" : earlierGardenNotation({ ...input, selectedQuote })) :
+    recallConversationHistory(input, input.fast ? {} : {
     // Runs alongside the turn's grounding decision (see the call sites), so a
     // deadline this long rarely adds to what the user waits.
     expand: backgroundExpansion(input.userId, 4_000),
   });
   // Short-term memory: what was on screen in the last hours (Recall). Loaded
   // lazily: it imports this module for its search helpers.
-  const shortTerm = import("../recall/activity-context.ts")
+  const shortTerm = screenMode === "none" ? "" : import("../recall/activity-context.ts")
     .then((module) => module.recentActivityContext({ ...input, now: input.now }))
     .catch(() => "");
   const [chats, screen] = await Promise.all([history, shortTerm]);
-  return [chats || recallEarlierConversations(input), screen].filter(Boolean).join("\n\n");
+  return [chats || (!skip && !studying ? recallEarlierConversations(input) : ""), screen].filter(Boolean).join("\n\n");
 }
 
 /**

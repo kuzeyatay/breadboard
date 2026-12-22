@@ -57,7 +57,10 @@ export function useRecommendations({ gardenSlug, pageTitle, enabled = true, temp
     const changed = () => { ++revision; controller?.abort(); pending=false; needsRefresh=true; lastRead=0; setState(null); void read(true); };
     const workChanged = () => { ++revision; controller?.abort(); pending=false; needsRefresh=true; lastRead=0; void read(true); };
     const authChanged = () => { ++revision; controller?.abort(); pending=false; setState(null); lastRead=0; };
-    const stored = (event: StorageEvent) => { if (event.key==='breadboard:plan-changed' || event.key==='breadboard:calendar:changed') workChanged(); };
+    const stored = (event: StorageEvent) => {
+      if (event.key === RECOMMENDATION_REFRESH_EVENT) changed();
+      else if (event.key==='breadboard:plan-changed' || event.key==='breadboard:calendar:changed') workChanged();
+    };
     const visible = () => { void read(); };
     void read();
     // Check often enough to recover from a missed/hidden interval, but bound

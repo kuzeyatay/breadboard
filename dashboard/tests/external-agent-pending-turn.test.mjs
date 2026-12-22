@@ -92,9 +92,14 @@ test("the answer row a launch puts up says Thinking while the launch runs", () =
 
 test("without the activity the same empty row reads as already finished", () => {
   // The pre-fix look, kept as the thing the launcher must not fall back to.
+  // An idle row with nothing to report draws no live Thinking at all…
   const html = panel({});
-  assert.match(html, />Thought</);
+  assert.doesNotMatch(html, />Thinking</);
   assert.doesNotMatch(html, /thinking-shimmer/);
+  // …and once it has an answer it reads as finished.
+  const finished = panel({ answerContent: "Done." });
+  assert.match(finished, />Thought</);
+  assert.doesNotMatch(finished, /thinking-shimmer/);
 });
 
 test("progress updates start collapsed behind the thinking row", () => {
@@ -133,7 +138,8 @@ test("the shared launcher path puts an empty answer up beside the question", () 
 
 test("the launcher raises Thinking before it waits on anything", () => {
   const body = prepareBody();
-  const raised = body.indexOf("agentActivity.start()");
+  // (It takes the chat's conversation id when there already is one.)
+  const raised = body.search(/agentActivity\.start\(/);
   const firstAwait = body.indexOf("await ");
   assert.ok(raised > 0, "the launch no longer raises the turn's activity");
   assert.ok(

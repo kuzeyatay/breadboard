@@ -2,7 +2,7 @@ import * as path from "node:path";
 import { readBoundedFile } from "./settings-json";
 import type { RuntimeLaunchMode } from "./runtime-process";
 
-const SERVICE_MANIFEST_RELATIVE_PATH = path.join(
+export const SERVICE_MANIFEST_RELATIVE_PATH = path.join(
   "runtime-v2",
   "manifests",
   "services.json",

@@ -7,7 +7,7 @@ import { chromium } from 'playwright';
 
 const root = path.resolve(import.meta.dirname, '..');
 
-test('the real composer waits for uploads before sending or queueing a complete message', { timeout: 90_000 }, async t => {
+test('the composer shows the sent turn immediately and dispatches once every file is ready', { timeout: 90_000 }, async t => {
   const bundle = await build({
     bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', outfile: 'app.js',
     alias: { '@': path.join(root, 'src') }, loader: { '.css': 'empty' },
@@ -15,6 +15,7 @@ test('the real composer waits for uploads before sending or queueing a complete 
     stdin: { resolveDir: root, loader: 'tsx', contents: `
       import React, {useState} from 'react';
       import {createRoot} from 'react-dom/client';
+      import UploadTurnPreview from '@/app/components/upload-turn-preview';
       import AssistantComposer from '@/app/components/assistant-composer';
       import {useAttachmentPreparation} from '@/app/components/use-attachment-preparation';
       window.sent=[]; window.followUps=[]; window.uploads={};
@@ -22,7 +23,7 @@ test('the real composer waits for uploads before sending or queueing a complete 
         const [input,setInput]=useState(''), [attachments,setAttachments]=useState([]);
         const [scope,setScope]=useState('chat-a'), [active,setActive]=useState(false);
         const uploads=useAttachmentPreparation(scope);
-        window.beginUpload=name=>{window.uploads[name]=uploads.begin()};
+        window.beginUpload=name=>{window.uploads[name]=uploads.begin([{name}])};
         window.finishUpload=(name,fail=false)=>{
           const job=window.uploads[name];
           if(job.isCurrent()&&!fail)setAttachments(current=>[...current,{type:'text',name,text:'ready file'}]);
@@ -30,15 +31,14 @@ test('the real composer waits for uploads before sending or queueing a complete 
         };
         window.switchChat=()=>{setScope('chat-b');setInput('');setAttachments([])};
         window.setActive=setActive;
-        return <AssistantComposer value={input} onChange={setInput} placeholder="Draft"
+        return <>{uploads.turn && <UploadTurnPreview turn={uploads.turn}/>}<AssistantComposer value={input} onChange={setInput} placeholder="Draft"
           capabilitySessionId={scope} model="test" models={[]} onModelChange={()=>{}}
           reasoningEffort="medium" onReasoningEffortChange={()=>{}}
-          canSubmit={Boolean(input.trim()||attachments.length)} isAddingDocuments={uploads.busy}
-          attachmentUploadError={uploads.error} attachments={attachments}
+          canSubmit={Boolean(input.trim()||attachments.length)} attachmentPreparation={uploads} attachments={attachments}
           onRemoveAttachment={index=>setAttachments(current=>current.filter((_,i)=>i!==index))}
           runState={active?'running':'idle'} isSending={active} onStop={()=>setActive(false)}
           onQueueSteer={(text,files)=>window.followUps.push({text,files,scope})}
-          onSubmit={()=>{window.sent.push({text:input,files:attachments,scope});setInput('');setAttachments([])}}/>;
+          onSubmit={()=>{window.sent.push({text:input,files:attachments,scope});setInput('');setAttachments([])}}/></>;
       }
       createRoot(document.getElementById('root')).render(<App/>);
     ` },
@@ -72,29 +72,41 @@ test('the real composer waits for uploads before sending or queueing a complete 
   const sent = () => page.evaluate(()=>window.sent);
 
   await reset();
-  await begin('first.txt'); await begin('second.txt');
+  await begin('first.pdf'); await begin('second.txt');
+  const card = page.getByTestId('composer-document-card');
+  await card.filter({hasText:'first.pdf'}).getByRole('status',{name:'Uploading first.pdf'}).waitFor();
+  assert.equal(await card.count(),2);
   await draft.fill('Read both files');
-  await page.getByRole('button',{name:'Queue message',exact:true}).click();
-  await page.getByText('Message queued — waiting for files.',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Send',exact:true}).click();
+  const preview=page.locator('[data-upload-turn]');
+  await preview.getByText('Read both files',{exact:true}).waitFor();
+  await preview.getByText('Thinking',{exact:true}).waitFor();
+  assert.equal(await draft.inputValue(),'');
+  assert.equal(await card.count(),0);
+  assert.equal(await page.getByText(/Message queued|Cancel queued send|Reading first/).count(),0);
+  assert.deepEqual(await sent(),[]);
   await draft.press('Enter'); await draft.press('Enter');
-  await finish('first.txt');
+  await finish('first.pdf');
   assert.deepEqual(await sent(),[],'finishing one overlapping upload must not send');
   await finish('second.txt');
   await page.waitForFunction(()=>window.sent.length===1);
   assert.deepEqual((await sent())[0],{text:'Read both files',files:[
-    {type:'text',name:'first.txt',text:'ready file'}, {type:'text',name:'second.txt',text:'ready file'},
+    {type:'text',name:'first.pdf',text:'ready file'}, {type:'text',name:'second.txt',text:'ready file'},
   ],scope:'chat-a'});
   await page.waitForTimeout(100);
   assert.equal((await sent()).length,1);
+  assert.equal(await preview.count(),0);
 
   await reset(); await begin('only.txt');
   await draft.press('Enter');
+  await preview.getByText('Attached: only.txt',{exact:true}).waitFor();
   await finish('only.txt');
   await page.waitForFunction(()=>window.sent.length===1);
-  assert.equal((await sent())[0].files[0].name,'only.txt','attachment-only Enter queues too');
+  assert.equal((await sent())[0].files[0].name,'only.txt','attachment-only Enter sends too');
 
   await reset(); await begin('bad.txt'); await begin('good.txt');
   await draft.fill('Keep my message'); await draft.press('Enter');
+  await preview.waitFor();
   await finish('bad.txt',true); await finish('good.txt');
   await page.getByRole('alert').waitFor();
   assert.deepEqual(await sent(),[]);
@@ -104,7 +116,9 @@ test('the real composer waits for uploads before sending or queueing a complete 
   await page.waitForFunction(()=>window.sent.length===1);
 
   await reset(); await begin('cancel.txt'); await draft.fill('Edit later'); await draft.press('Enter');
-  await page.getByRole('button',{name:'Cancel queued send'}).click();
+  await page.getByRole('button',{name:'Stop active run'}).click();
+  assert.equal(await draft.inputValue(),'Edit later');
+  await card.filter({hasText:'cancel.txt'}).waitFor();
   await draft.fill('Edited draft'); await finish('cancel.txt');
   assert.deepEqual(await sent(),[]);
   assert.equal(await draft.inputValue(),'Edited draft');
@@ -118,7 +132,7 @@ test('the real composer waits for uploads before sending or queueing a complete 
   assert.equal(await page.getByRole('button',{name:'Remove old.txt'}).count(),0);
 
   await reset(); await page.evaluate(()=>window.setActive(true)); await begin('followup.txt');
-  await page.getByRole('button',{name:'Queue message',exact:true}).click();
+  await page.getByRole('button',{name:'Send',exact:true}).click();
   assert.deepEqual(await page.evaluate(()=>window.followUps),[]);
   await finish('followup.txt');
   await page.waitForFunction(()=>window.followUps.length===1);

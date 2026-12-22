@@ -643,6 +643,15 @@ def repair_message_sequence(agent, messages: List[Dict]) -> int:
                 known_tool_ids = set()
             filtered.append(msg)
 
+    # A model-change marker, an interrupted turn or an orphaned tool result
+    # can put two users next to each other. Track the actual current user
+    # object through repair. Matching by text would pick an earlier identical
+    # question if the new one becomes part of a longer, merged message.
+    cursor = getattr(agent, "_persist_user_message_idx", None)
+    current = messages[cursor] if isinstance(cursor, int) and 0 <= cursor < len(messages) else None
+    if not isinstance(current, dict) or current.get("role") != "user":
+        current = None
+
     # Pass 2: merge consecutive user messages. Preserves all user input
     # so nothing the user typed is lost.
     merged: List[Dict] = []
@@ -670,6 +679,8 @@ def repair_message_sequence(agent, messages: List[Dict]) -> int:
                 # bytes previously sent for the pre-merge message) — drop it
                 # so replay can't substitute stale bytes.
                 drop_stale_api_content(prev)
+                if msg is current:
+                    current = prev
                 repairs += 1
                 continue
         merged.append(msg)
@@ -678,6 +689,8 @@ def repair_message_sequence(agent, messages: List[Dict]) -> int:
         # Rewrite in place so downstream paths (persistence, return
         # value, session DB flush) see the repaired sequence.
         messages[:] = merged
+        if current is not None:
+            agent._persist_user_message_idx = next(i for i, msg in enumerate(merged) if msg is current)
 
     return repairs
 

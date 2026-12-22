@@ -362,7 +362,7 @@ impl JobStore {
             if row.expires_at <= now {
                 transaction.execute(
                     "UPDATE runtime_job_input_uploads
-                     SET lifecycle_state='expired', updated_at=?2, abandoned_at=?2
+                     SET lifecycle_state='expired', updated_at=MAX(updated_at,?2), abandoned_at=MAX(updated_at,?2)
                      WHERE upload_id=?1 AND lifecycle_state='pending'",
                     params![upload_id, now],
                 )?;
@@ -377,7 +377,7 @@ impl JobStore {
             }
             let changed = transaction.execute(
                 "UPDATE runtime_job_input_uploads
-                 SET lifecycle_state='uploading', updated_at=?2
+                 SET lifecycle_state='uploading', updated_at=MAX(updated_at,?2)
                  WHERE upload_id=?1 AND lifecycle_state='pending'",
                 params![upload_id, now],
             )?;
@@ -463,7 +463,7 @@ impl JobStore {
                     WHEN 'uploading' THEN 'abandoning'
                     ELSE 'abandoned'
                  END,
-                 updated_at=?2, abandoned_at=?2
+                 updated_at=MAX(updated_at,?2), abandoned_at=MAX(updated_at,?2)
              WHERE upload_id=?1 AND lifecycle_state IN ('pending','uploading','sealed')",
             params![upload_id, now],
         )?;
@@ -505,7 +505,7 @@ impl JobStore {
             "UPDATE runtime_job_input_uploads
              SET lifecycle_state=CASE WHEN lifecycle_state='abandoning'
                     THEN 'abandoned' ELSE lifecycle_state END,
-                 cleaned_at=COALESCE(cleaned_at, ?2), updated_at=?2
+                 cleaned_at=COALESCE(cleaned_at, MAX(updated_at,?2)), updated_at=MAX(updated_at,?2)
              WHERE upload_id=?1
                AND lifecycle_state IN ('abandoning','abandoned','expired')",
             params![upload_id, cleanup_now],
@@ -550,7 +550,7 @@ impl JobStore {
         let changed = transaction.execute(
             "UPDATE runtime_job_input_uploads
              SET lifecycle_state='sealed', sealed_size_bytes=?2, sealed_sha256=?3,
-                 sealed_at=?4, updated_at=?4
+                 sealed_at=MAX(updated_at,?4), updated_at=MAX(updated_at,?4)
              WHERE upload_id=?1 AND lifecycle_state='uploading'",
             params![upload_id, size_bytes, sha256, now],
         )?;
@@ -736,7 +736,7 @@ impl JobStore {
                 if row.lifecycle_state == "sealed" {
                     let changed = transaction.execute(
                         "UPDATE runtime_job_input_uploads
-                         SET lifecycle_state='abandoned', updated_at=?2, abandoned_at=?2
+                         SET lifecycle_state='abandoned', updated_at=MAX(updated_at,?2), abandoned_at=MAX(updated_at,?2)
                          WHERE upload_id=?1 AND lifecycle_state='sealed' AND job_id IS NULL",
                         params![incoming.upload_id, now],
                     )?;
@@ -887,11 +887,14 @@ impl JobStore {
         let now = upload_now_ms();
         let expired = {
             let mut connection = self.connection.lock().expect("job store mutex poisoned");
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction = match crate::store::begin_poll_write(&mut connection) {
+                Ok(transaction) => transaction,
+                Err(error) if crate::store::writer_busy(&error) => return Ok(0),
+                Err(error) => return Err(error.into()),
+            };
             transaction.execute(
                 "UPDATE runtime_job_input_uploads
-                 SET lifecycle_state='expired', updated_at=?1, abandoned_at=?1
+                 SET lifecycle_state='expired', updated_at=MAX(updated_at,?1), abandoned_at=MAX(updated_at,?1)
                  WHERE lifecycle_state IN ('pending','sealed') AND expires_at<=?1",
                 params![now],
             )?;
@@ -927,7 +930,7 @@ impl JobStore {
                     let connection = self.connection.lock().expect("job store mutex poisoned");
                     connection.execute(
                         "UPDATE runtime_job_input_uploads
-                         SET cleaned_at=COALESCE(cleaned_at, ?2), updated_at=?2
+                         SET cleaned_at=COALESCE(cleaned_at, MAX(updated_at,?2)), updated_at=MAX(updated_at,?2)
                          WHERE upload_id=?1
                            AND lifecycle_state IN ('abandoned','expired')",
                         params![upload_id, cleanup_now],
@@ -937,7 +940,7 @@ impl JobStore {
                     let connection = self.connection.lock().expect("job store mutex poisoned");
                     connection.execute(
                         "UPDATE runtime_job_input_uploads
-                         SET lifecycle_state='cleanup_blocked', updated_at=?2
+                         SET lifecycle_state='cleanup_blocked', updated_at=MAX(updated_at,?2)
                          WHERE upload_id=?1
                            AND lifecycle_state IN ('abandoned','expired')
                            AND cleaned_at IS NULL",
@@ -947,7 +950,7 @@ impl JobStore {
                 Err(PathError::Io(_)) => {
                     let connection = self.connection.lock().expect("job store mutex poisoned");
                     connection.execute(
-                        "UPDATE runtime_job_input_uploads SET updated_at=?2
+                        "UPDATE runtime_job_input_uploads SET updated_at=MAX(updated_at,?2)
                          WHERE upload_id=?1
                            AND lifecycle_state IN ('abandoned','expired')
                            AND cleaned_at IS NULL",
@@ -960,9 +963,67 @@ impl JobStore {
         Ok(expired.len())
     }
 
-    /// Processes a bounded set of exact durable cleanup rows. Call this after
-    /// the matching worker tree has produced a zero-resident receipt, and at
-    /// startup after the prior generation has been drained.
+    // Only the proved cleanup paths can enqueue an upload. Its unique, immutable
+    // ID stays charged to the global outstanding upload quota until deletion.
+    fn defer_input_cleanup(&self, upload_id: &str) {
+        let mut queue = self
+            .deferred_input_cleanup
+            .lock()
+            .expect("deferred cleanup mutex poisoned");
+        if !queue.iter().any(|id| id == upload_id) {
+            queue.push_back(upload_id.to_owned());
+        }
+    }
+
+    /// A terminal job row alone does not prove that the worker has exited.
+    /// Retry only exact IDs from this generation's proved cleanup attempts.
+    /// After a restart a fresh drain proof is required to rebuild the queue.
+    pub fn retry_deferred_job_input_cleanup_online(
+        &self,
+        paths: &RuntimePaths,
+        limit: usize,
+    ) -> Result<usize, StoreError> {
+        if !(1..=MAX_JOB_INPUT_CLEANUP_BATCH).contains(&limit) {
+            return Err(StoreError::InvalidInput(format!(
+                "input cleanup limit must be between 1 and {MAX_JOB_INPUT_CLEANUP_BATCH}"
+            )));
+        }
+        let batch = {
+            let mut queue = self
+                .deferred_input_cleanup
+                .lock()
+                .expect("deferred cleanup mutex poisoned");
+            let count = queue.len().min(limit);
+            queue.drain(..count).collect::<Vec<_>>()
+        };
+        let mut cleaned = 0;
+        for upload_id in batch {
+            let cleanup = {
+                let connection = self.connection.lock().expect("job store mutex poisoned");
+                connection
+                    .query_row(
+                        "SELECT b.job_id, b.ordinal, b.blob_id, b.upload_id, b.relative_path,
+                                b.size_bytes, b.sha256, b.display_name, b.media_type
+                         FROM runtime_job_blobs b JOIN runtime_jobs j ON j.job_id=b.job_id
+                         WHERE b.upload_id=?1 AND b.cleanup_state='pending'
+                           AND b.cleanup_reason=j.state",
+                        params![upload_id],
+                        read_cleanup_blob,
+                    )
+                    .optional()?
+            };
+            // Orphaned uploads handed off at startup have no job binding and
+            // are already eligible for the separate online expiry sweep.
+            if let Some(cleanup) = cleanup {
+                cleaned += self.cleanup_proven_terminal_blob(paths, cleanup)?;
+            }
+        }
+        Ok(cleaned)
+    }
+
+    /// Processes a bounded set of exact durable cleanup rows after the prior
+    /// generation has been drained. Locked rows count as handed off once, so
+    /// a full batch of them cannot trap startup in a loop or starve later rows.
     pub fn reconcile_job_input_uploads_after_restart(
         &self,
         paths: &RuntimePaths,
@@ -986,6 +1047,11 @@ impl JobStore {
                 "input cleanup limit must be between 1 and {MAX_JOB_INPUT_CLEANUP_BATCH}"
             )));
         }
+        let deferred = self
+            .deferred_input_cleanup
+            .lock()
+            .expect("deferred cleanup mutex poisoned")
+            .clone();
         let now = upload_now_ms();
         let (orphaned, job_blobs) = {
             let mut connection = self.connection.lock().expect("job store mutex poisoned");
@@ -993,13 +1059,13 @@ impl JobStore {
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             transaction.execute(
                 "UPDATE runtime_job_input_uploads
-                 SET lifecycle_state='abandoning', updated_at=?1, abandoned_at=?1
+                 SET lifecycle_state='abandoning', updated_at=MAX(updated_at,?1), abandoned_at=MAX(updated_at,?1)
                  WHERE lifecycle_state='uploading'",
                 params![now],
             )?;
             transaction.execute(
                 "UPDATE runtime_job_input_uploads
-                 SET lifecycle_state='expired', updated_at=?1, abandoned_at=?1
+                 SET lifecycle_state='expired', updated_at=MAX(updated_at,?1), abandoned_at=MAX(updated_at,?1)
                  WHERE lifecycle_state IN ('pending','sealed') AND expires_at<=?1",
                 params![now],
             )?;
@@ -1011,14 +1077,17 @@ impl JobStore {
                        AND cleaned_at IS NULL
                      ORDER BY updated_at, upload_id LIMIT ?1",
                 )?;
-                let rows = statement.query_map(params![limit as i64], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, u64>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                    ))
-                })?;
-                rows.collect::<Result<Vec<_>, _>>()?
+                let rows =
+                    statement.query_map(params![(limit + deferred.len()) as i64], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, u64>(1)?,
+                            row.get::<_, Option<String>>(2)?,
+                        ))
+                    })?;
+                rows.filter(|row| !matches!(row, Ok((id, _, _)) if deferred.contains(id)))
+                    .take(limit)
+                    .collect::<Result<Vec<_>, _>>()?
             };
             let remaining = limit.saturating_sub(orphaned.len());
             let job_blobs = if remaining == 0 {
@@ -1030,22 +1099,15 @@ impl JobStore {
                      FROM runtime_job_blobs WHERE cleanup_state='pending'
                      ORDER BY cleanup_requested_at, job_id, ordinal LIMIT ?1",
                 )?;
-                let rows = statement.query_map(params![remaining as i64], |row| {
-                    Ok(CleanupJobInputBlob {
-                        job_id: row.get(0)?,
-                        binding: JobInputBlobBinding {
-                            ordinal: row.get(1)?,
-                            blob_id: row.get(2)?,
-                            upload_id: row.get(3)?,
-                            relative_path: row.get(4)?,
-                            size_bytes: row.get(5)?,
-                            sha256: row.get(6)?,
-                            display_name: row.get(7)?,
-                            media_type: row.get(8)?,
-                        },
-                    })
-                })?;
-                rows.collect::<Result<Vec<_>, _>>()?
+                let rows = statement.query_map(
+                    params![(remaining + deferred.len()) as i64],
+                    read_cleanup_blob,
+                )?;
+                rows.filter(
+                    |row| !matches!(row, Ok(blob) if deferred.contains(&blob.binding.upload_id)),
+                )
+                .take(remaining)
+                .collect::<Result<Vec<_>, _>>()?
             };
             transaction.commit()?;
             (orphaned, job_blobs)
@@ -1064,7 +1126,7 @@ impl JobStore {
                         "UPDATE runtime_job_input_uploads
                          SET lifecycle_state=CASE WHEN lifecycle_state='abandoning'
                                 THEN 'abandoned' ELSE lifecycle_state END,
-                             cleaned_at=?2, updated_at=?2
+                             cleaned_at=MAX(updated_at,?2), updated_at=MAX(updated_at,?2)
                          WHERE upload_id=?1
                            AND lifecycle_state IN ('abandoning','abandoned','expired')
                            AND cleaned_at IS NULL",
@@ -1076,7 +1138,7 @@ impl JobStore {
                     let connection = self.connection.lock().expect("job store mutex poisoned");
                     connection.execute(
                         "UPDATE runtime_job_input_uploads
-                         SET lifecycle_state='cleanup_blocked', updated_at=?2
+                         SET lifecycle_state='cleanup_blocked', updated_at=MAX(updated_at,?2)
                          WHERE upload_id=?1
                            AND lifecycle_state IN ('abandoning','abandoned','expired')
                            AND cleaned_at IS NULL",
@@ -1084,51 +1146,26 @@ impl JobStore {
                     )?;
                     processed += 1;
                 }
+                Err(PathError::Io(error)) if is_temporary_cleanup_lock(&error) => {
+                    // Drain proof guarantees there is no active upload stream.
+                    // Leave the ticket uncleaned for the online expiry sweep.
+                    let connection = self.connection.lock().expect("job store mutex poisoned");
+                    connection.execute(
+                        "UPDATE runtime_job_input_uploads
+                         SET lifecycle_state='abandoned', updated_at=MAX(updated_at,?2)
+                         WHERE upload_id=?1 AND lifecycle_state='abandoning'
+                           AND cleaned_at IS NULL",
+                        params![upload_id, upload_now_ms()],
+                    )?;
+                    self.defer_input_cleanup(&upload_id);
+                    processed += 1;
+                }
                 Err(error) => return Err(StoreError::Path(error)),
             }
         }
-
         for cleanup in job_blobs {
-            let blob = cleanup.binding.worker_blob();
-            let result = paths
-                .cleanup_adopted_job_input_blob(&blob, &cleanup.job_id)
-                .and_then(|_| {
-                    paths.cleanup_runtime_job_input_upload(
-                        &cleanup.binding.upload_id,
-                        Some(cleanup.binding.size_bytes),
-                        Some(&cleanup.binding.sha256),
-                    )
-                });
-            match result {
-                Ok(_) => {
-                    let cleanup_now = upload_now_ms();
-                    let mut connection = self.connection.lock().expect("job store mutex poisoned");
-                    let transaction =
-                        connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                    transaction.execute(
-                        "UPDATE runtime_job_blobs SET cleanup_state='cleaned', cleaned_at=?3
-                         WHERE job_id=?1 AND ordinal=?2 AND cleanup_state='pending'",
-                        params![cleanup.job_id, cleanup.binding.ordinal, cleanup_now],
-                    )?;
-                    transaction.execute(
-                        "UPDATE runtime_job_input_uploads SET cleaned_at=?2, updated_at=?2
-                         WHERE upload_id=?1 AND lifecycle_state='adopted' AND cleaned_at IS NULL",
-                        params![cleanup.binding.upload_id, cleanup_now],
-                    )?;
-                    transaction.commit()?;
-                    processed += 1;
-                }
-                Err(PathError::BlobCleanupMismatch) => {
-                    let connection = self.connection.lock().expect("job store mutex poisoned");
-                    connection.execute(
-                        "UPDATE runtime_job_blobs SET cleanup_state='blocked'
-                         WHERE job_id=?1 AND ordinal=?2 AND cleanup_state='pending'",
-                        params![cleanup.job_id, cleanup.binding.ordinal],
-                    )?;
-                    processed += 1;
-                }
-                Err(error) => return Err(StoreError::Path(error)),
-            }
+            self.cleanup_proven_terminal_blob(paths, cleanup)?;
+            processed += 1;
         }
         drop(admission_gate);
         Ok(processed)
@@ -1223,53 +1260,101 @@ impl JobStore {
         };
         let mut cleaned = 0;
         for binding in rows {
-            let worker_blob = binding.worker_blob();
-            let result = paths
-                .cleanup_adopted_job_input_blob(&worker_blob, job_id)
-                .and_then(|_| {
-                    paths.cleanup_runtime_job_input_upload(
-                        &binding.upload_id,
-                        Some(binding.size_bytes),
-                        Some(&binding.sha256),
-                    )
-                });
-            match result {
-                Ok(_) => {
-                    let cleanup_now = upload_now_ms();
-                    let mut connection = self.connection.lock().expect("job store mutex poisoned");
-                    let transaction =
-                        connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                    transaction.execute(
-                        "UPDATE runtime_job_blobs SET cleanup_state='cleaned', cleaned_at=?3
-                         WHERE job_id=?1 AND ordinal=?2 AND cleanup_state='pending'",
-                        params![job_id, binding.ordinal, cleanup_now],
-                    )?;
-                    transaction.execute(
-                        "UPDATE runtime_job_input_uploads SET cleaned_at=?2, updated_at=?2
-                         WHERE upload_id=?1 AND lifecycle_state='adopted' AND cleaned_at IS NULL",
-                        params![binding.upload_id, cleanup_now],
-                    )?;
-                    transaction.commit()?;
-                    cleaned += 1;
-                }
-                Err(PathError::BlobCleanupMismatch) => {
-                    let connection = self.connection.lock().expect("job store mutex poisoned");
-                    connection.execute(
-                        "UPDATE runtime_job_blobs SET cleanup_state='blocked'
-                         WHERE job_id=?1 AND ordinal=?2 AND cleanup_state='pending'",
-                        params![job_id, binding.ordinal],
-                    )?;
-                }
-                Err(error) => return Err(StoreError::Path(error)),
-            }
+            cleaned += self.cleanup_proven_terminal_blob(
+                paths,
+                CleanupJobInputBlob {
+                    job_id: job_id.to_owned(),
+                    binding,
+                },
+            )?;
         }
         Ok(cleaned)
     }
+
+    fn cleanup_proven_terminal_blob(
+        &self,
+        paths: &RuntimePaths,
+        cleanup: CleanupJobInputBlob,
+    ) -> Result<usize, StoreError> {
+        let CleanupJobInputBlob { job_id, binding } = cleanup;
+        let worker_blob = binding.worker_blob();
+        let result = paths
+            .cleanup_adopted_job_input_blob(&worker_blob, &job_id)
+            .and_then(|_| {
+                paths.cleanup_runtime_job_input_upload(
+                    &binding.upload_id,
+                    Some(binding.size_bytes),
+                    Some(&binding.sha256),
+                )
+            });
+        match result {
+            Ok(_) => {
+                let cleanup_now = upload_now_ms();
+                let mut connection = self.connection.lock().expect("job store mutex poisoned");
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                transaction.execute(
+                    "UPDATE runtime_job_blobs SET cleanup_state='cleaned', cleaned_at=?3
+                     WHERE job_id=?1 AND ordinal=?2 AND cleanup_state='pending'",
+                    params![job_id, binding.ordinal, cleanup_now],
+                )?;
+                transaction.execute(
+                    "UPDATE runtime_job_input_uploads SET cleaned_at=MAX(updated_at,?2), updated_at=MAX(updated_at,?2)
+                     WHERE upload_id=?1 AND lifecycle_state='adopted' AND cleaned_at IS NULL",
+                    params![binding.upload_id, cleanup_now],
+                )?;
+                transaction.commit()?;
+                Ok(1)
+            }
+            Err(PathError::BlobCleanupMismatch) => {
+                let connection = self.connection.lock().expect("job store mutex poisoned");
+                connection.execute(
+                    "UPDATE runtime_job_blobs SET cleanup_state='blocked'
+                     WHERE job_id=?1 AND ordinal=?2 AND cleanup_state='pending'",
+                    params![job_id, binding.ordinal],
+                )?;
+                Ok(0)
+            }
+            Err(PathError::Io(error)) if is_temporary_cleanup_lock(&error) => {
+                self.defer_input_cleanup(&binding.upload_id);
+                Ok(0)
+            }
+            Err(error) => Err(StoreError::Path(error)),
+        }
+    }
+}
+
+fn is_temporary_cleanup_lock(error: &io::Error) -> bool {
+    if matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+    ) {
+        return true;
+    }
+    // Sharing violation, lock violation, or an active memory-mapped section.
+    // Access denied, path validation and identity errors still fail closed.
+    cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33 | 1224))
 }
 
 struct CleanupJobInputBlob {
     job_id: String,
     binding: JobInputBlobBinding,
+}
+
+fn read_cleanup_blob(row: &rusqlite::Row<'_>) -> rusqlite::Result<CleanupJobInputBlob> {
+    Ok(CleanupJobInputBlob {
+        job_id: row.get(0)?,
+        binding: JobInputBlobBinding {
+            ordinal: row.get(1)?,
+            blob_id: row.get(2)?,
+            upload_id: row.get(3)?,
+            relative_path: row.get(4)?,
+            size_bytes: row.get(5)?,
+            sha256: row.get(6)?,
+            display_name: row.get(7)?,
+            media_type: row.get(8)?,
+        },
+    })
 }
 
 #[derive(Debug)]
@@ -1407,7 +1492,7 @@ pub(crate) fn adopt_job_input_uploads_tx(
         )?;
         let changed = transaction.execute(
             "UPDATE runtime_job_input_uploads
-             SET lifecycle_state='adopted', job_id=?2, adopted_at=?3, updated_at=?3,
+             SET lifecycle_state='adopted', job_id=?2, adopted_at=MAX(updated_at,?3), updated_at=MAX(updated_at,?3),
                  garden_id=COALESCE(garden_id, ?4),
                  conversation_id=COALESCE(conversation_id, ?5)
              WHERE upload_id=?1 AND lifecycle_state='sealed'",
@@ -1639,6 +1724,30 @@ mod tests {
         );
         runtime.store.submit_raw(submission).unwrap();
         drop(prepared);
+    }
+
+    #[test]
+    fn clock_rollback_cannot_block_recovery_of_interrupted_uploads() {
+        let runtime = runtime();
+        let context = context(None);
+        let pending = reserve(&runtime, &context, b"interrupted");
+        let prior = upload_now_ms() + 3_600_000;
+        runtime.store.connection.lock().unwrap().execute(
+            "UPDATE runtime_job_input_uploads SET lifecycle_state='uploading',
+             created_at=?1, updated_at=?1, expires_at=?2 WHERE upload_id=?3",
+            params![prior, prior + 100_000, pending.upload_id],
+        ).unwrap();
+        runtime.store.pause_accepting_work();
+        let proof = runtime.store.prior_generation_drained_for_test();
+        let (_, authority) = runtime.store
+            .reconcile_after_runtime_restart_with_blob_authority_for_test(proof).unwrap();
+        assert_eq!(runtime.store.reconcile_job_input_uploads_after_restart(
+            &runtime.paths, &authority, 8,
+        ).unwrap(), 1);
+        let connection = runtime.store.connection.lock().unwrap();
+        let row = query_owned_upload(&connection, &context, &pending.upload_id).unwrap();
+        assert_eq!(row.lifecycle_state, "abandoned");
+        assert!(row.cleaned_at.unwrap() >= prior);
     }
 
     #[test]
@@ -2043,6 +2152,183 @@ mod tests {
                 .absolute()
                 .exists());
         }
+    }
+
+    #[test]
+    fn temporary_cleanup_locks_exclude_access_and_integrity_failures() {
+        assert!(is_temporary_cleanup_lock(&io::ErrorKind::WouldBlock.into()));
+        assert!(!is_temporary_cleanup_lock(
+            &io::ErrorKind::PermissionDenied.into()
+        ));
+        assert!(!is_temporary_cleanup_lock(
+            &io::ErrorKind::InvalidData.into()
+        ));
+    }
+
+    #[cfg(windows)]
+    fn lock_payload(path: &std::path::Path) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_terminal_inputs_retry_only_after_proof_and_revalidate_on_unlock() {
+        for (lock_upload, replace) in [(false, false), (true, false), (false, true)] {
+            let runtime = runtime();
+            let context = context(None);
+            let ticket = seal(&runtime, &context, b"input");
+            let job = "job_locked_input";
+            let (request, resolved) =
+                submission(&runtime, &context, &ticket.upload_id, job, "request-locked");
+            commit_submission(&runtime, &request, resolved);
+            runtime.store.request_cancellation(&context, job).unwrap();
+            let blob = runtime
+                .paths
+                .resolve_data(&request.input_blobs[0].relative_path)
+                .unwrap();
+            let upload = runtime
+                .paths
+                .resolve_data(&format!("runtime/uploads/{}/payload", ticket.upload_id))
+                .unwrap();
+            let retry = || {
+                runtime
+                    .store
+                    .retry_deferred_job_input_cleanup_online(&runtime.paths, 8)
+                    .unwrap()
+            };
+            let state = || {
+                runtime
+                    .store
+                    .connection
+                    .lock()
+                    .unwrap()
+                    .query_row(
+                        "SELECT b.cleanup_state, u.cleaned_at IS NOT NULL
+                 FROM runtime_job_blobs b JOIN runtime_job_input_uploads u USING (upload_id)
+                 WHERE b.job_id=?1",
+                        params![job],
+                        |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
+                    )
+                    .unwrap()
+            };
+            assert_eq!(retry(), 0, "terminal state alone cannot authorize deletion");
+            assert!(blob.absolute().exists() && upload.absolute().exists());
+            let locked = lock_payload(if lock_upload {
+                upload.absolute()
+            } else {
+                blob.absolute()
+            });
+            for _ in 0..2 {
+                assert_eq!(
+                    runtime
+                        .store
+                        .cleanup_unstarted_terminal_job_inputs(&runtime.paths, job)
+                        .unwrap(),
+                    0
+                );
+            }
+            assert_eq!(retry(), 0);
+            assert_eq!(
+                runtime.store.deferred_input_cleanup.lock().unwrap().len(),
+                1
+            );
+            assert_eq!(state(), ("pending".into(), false));
+            drop(locked);
+            if replace {
+                fs::write(blob.absolute(), b"other").unwrap();
+                assert_eq!(retry(), 0);
+                assert_eq!(state(), ("blocked".into(), false));
+                assert_eq!(fs::read(blob.absolute()).unwrap(), b"other");
+            } else {
+                assert_eq!(retry(), 1);
+                assert_eq!(state(), ("cleaned".into(), true));
+                assert!(!blob.absolute().exists() && !upload.absolute().exists());
+            }
+            assert_eq!(retry(), 0);
+            assert!(runtime
+                .store
+                .deferred_input_cleanup
+                .lock()
+                .unwrap()
+                .is_empty());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn restart_hands_off_locked_uploads_and_blobs_without_spinning_or_starving() {
+        let runtime = runtime();
+        let context = context(None);
+        let orphan = seal(&runtime, &context, b"orphan");
+        let orphan_path = runtime
+            .paths
+            .resolve_data(&format!("runtime/uploads/{}/payload", orphan.upload_id))
+            .unwrap();
+        let orphan_lock = lock_payload(orphan_path.absolute());
+        runtime
+            .store
+            .connection
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE runtime_job_input_uploads SET expires_at=?1 WHERE upload_id=?2",
+                params![upload_now_ms() - 1, orphan.upload_id],
+            )
+            .unwrap();
+        let mut blobs = Vec::new();
+        for job in ["job_a", "job_b"] {
+            let ticket = seal(&runtime, &context, job.as_bytes());
+            let (request, resolved) = submission(&runtime, &context, &ticket.upload_id, job, job);
+            commit_submission(&runtime, &request, resolved);
+            runtime.store.request_cancellation(&context, job).unwrap();
+            blobs.push(
+                runtime
+                    .paths
+                    .resolve_data(&request.input_blobs[0].relative_path)
+                    .unwrap(),
+            );
+        }
+        let blob_lock = lock_payload(blobs[0].absolute());
+        runtime.store.pause_accepting_work();
+        let proof = runtime.store.prior_generation_drained_for_test();
+        let (_, authority) = runtime
+            .store
+            .reconcile_after_runtime_restart_with_blob_authority_for_test(proof)
+            .unwrap();
+        for expected in [1, 1, 1, 0] {
+            assert_eq!(
+                runtime
+                    .store
+                    .reconcile_job_input_uploads_after_restart(&runtime.paths, &authority, 1)
+                    .unwrap(),
+                expected
+            );
+        }
+        assert!(orphan_path.absolute().exists());
+        assert!(blobs[0].absolute().exists());
+        assert!(!blobs[1].absolute().exists());
+        runtime.store.open_accepting_work().unwrap();
+        drop((blob_lock, orphan_lock));
+        assert_eq!(
+            runtime
+                .store
+                .reconcile_expired_job_input_uploads_online(&runtime.paths, 8)
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            runtime
+                .store
+                .retry_deferred_job_input_cleanup_online(&runtime.paths, 8)
+                .unwrap(),
+            1
+        );
+        assert!(!orphan_path.absolute().exists() && !blobs[0].absolute().exists());
     }
 
     #[test]

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { once } from "node:events";
 import test from "node:test";
-import { freshServiceSetupSession, installEvidenceService, serviceNeedsSetup } from "./service-evidence-setup.mjs";
+import { createServiceSetupProfile, freshServiceSetupSession, installEvidenceService, serviceNeedsSetup } from "./service-evidence-setup.mjs";
 import { MANDATORY_RUNTIME_SERVICE_IDS } from "../runtime-v2/mandatory-runtime-services.mjs";
 
 test("the private setup client authenticates a fresh account and stops if one already exists", async (t) => {
@@ -51,6 +51,55 @@ test("the private setup client authenticates a fresh account and stops if one al
     assert.equal(settingsAttempts, 2);
     await assert.rejects(() => freshServiceSetupSession(origin, signal), /HTTP 409/u);
   } finally { await session.close(); }
+});
+
+test("a failed opt-out cannot authorize setup or prevent a later service from retrying", async t => {
+  let registrations = 0, logins = 0, settingsAttempts = 0, password;
+  const server = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    res.setHeader("content-type", "application/json");
+    if (req.url === "/api/register") {
+      if (++registrations > 1) { res.writeHead(409); res.end("{}"); return; }
+      password = JSON.parse(body).password;
+      res.end('{"success":true}');
+    } else if (req.url === "/api/auth/csrf") {
+      res.end('{"csrfToken":"fixture"}');
+    } else if (req.url === "/api/auth/callback/credentials" && password &&
+        new URLSearchParams(body).get("password") === password) {
+      logins++;
+      res.setHeader("set-cookie", "session=fixture; Path=/; HttpOnly");
+      res.end("{}");
+    } else if (req.url === "/api/auth/session" && req.headers.cookie?.includes("session=fixture")) {
+      res.end('{"user":{"name":"Service QA"}}');
+    } else if (req.url === "/api/recall/settings" && req.method === "PATCH" &&
+        req.headers.cookie?.includes("session=fixture")) {
+      const settings = JSON.parse(body);
+      assert.deepEqual(settings, { captureEnabled: false, autoStartCapture: false, captureAudio: false });
+      if (++settingsAttempts <= 3) {
+        res.writeHead(503);
+        res.end('{"code":"engine_unavailable"}');
+      } else {
+        res.end(JSON.stringify({ settings }));
+      }
+    } else { res.writeHead(403); res.end("{}"); }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const control = new AbortController();
+  const profile = createServiceSetupProfile("http://127.0.0.1:" + server.address().port, control.signal);
+  try {
+    await assert.rejects(profile.open(), /HTTP 503/);
+    const [first, second] = await Promise.all([profile.open(), profile.open()]);
+    assert.equal(first, second);
+    assert.equal(registrations, 1);
+    assert.equal(logins, 2);
+    assert.equal(settingsAttempts, 4);
+    assert.ok((await first.send("/api/auth/session")).user);
+    control.abort();
+    await assert.rejects(profile.open(), { name: "AbortError" });
+  } finally { await profile.close(); }
 });
 
 test("fresh installs finish only after the user-facing routes confirm completion", async () => {

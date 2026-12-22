@@ -13,6 +13,7 @@ import {
   uniqueAssetPath,
 } from "@/lib/garden-markdown-assets";
 import { acquireGardenMutationLease } from "@/lib/garden-mutation-lease";
+import { waitForGardenWrite } from "../../../lib/garden-write-wait.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -167,10 +168,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const lease = acquireGardenMutationLease(
+    const lease = await waitForGardenWrite(() => acquireGardenMutationLease(
       clusterDir,
       "upload-markdown-images",
-    );
+    ), request.signal);
     let files: Array<{
       altText: string;
       path: string;

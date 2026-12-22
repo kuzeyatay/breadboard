@@ -121,6 +121,10 @@ test("private, impersonal, anonymous, internal and unrelated turns skip all sour
     { internal: true },
     { surface: "quartz_ai" },
     { query: "Explain binary search" },
+    { query: "Use only the attached report. How do my two measurements differ?", focus: "Prototype" },
+    { query: "Use only this prompt. Where did my share go?", focus: "Ledger" },
+    { query: "Reduce the brightness using only the supplied table.", focus: "Physics" },
+    { query: "Turn my volume down." },
   ])
     assert.deepEqual(
       await resolvePersonalContext({ ...f.input, query: "Open my board", ...extra }, noRead),

@@ -65,7 +65,7 @@ function fixture({ companion = true, open = false, initial = 401, pending = fals
   const idle = () => () => {};
   const auth = load("lib/auth-events.ts", {}, env);
   const deps = {
-    react: hooks, "react/jsx-runtime": { jsx, jsxs: jsx }, "next/navigation": { usePathname: () => companion ? "/voice" : "/dashboard" },
+    react: hooks, "react/jsx-runtime": { jsx, jsxs: jsx }, "next/navigation": { usePathname: () => companion ? "/voice" : "/terminal" },
     "@/lib/auth-events": auth, "@/lib/speech/voice-window": { voiceCompanionBridge: () => voice },
     "@/lib/speech/voice-cues": {},
     "@/lib/speech/wake-listener": { listenForHeyBread: signal => {
@@ -104,7 +104,7 @@ function fixture({ companion = true, open = false, initial = 401, pending = fals
     view: () => { cursor = 0; return client.default(); },
     spoken: () => spoken,
     setOpen: value => { for (const listener of listeners) listener(value); },
-    notifyLogin: () => login.completeSignIn("/dashboard"),
+    notifyLogin: () => login.completeSignIn("/terminal"),
     signOut: () => login.signOutOfWorkspace(),
     notifyLocally: () => auth.notifyAuthChanged(),
     release: () => { pending = false; releases.splice(0).forEach(fn => fn()); },

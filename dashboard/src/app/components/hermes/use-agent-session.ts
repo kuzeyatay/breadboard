@@ -9,6 +9,7 @@ import { notifyBotsChanged } from "@/lib/bots/client-cache";
 
 import { mergeProgressNote, mergeThinkingDetail } from "@/lib/hermes/stream-progress";
 import { handleGardenSourceImportResult } from "@/lib/hermes/garden-source-import-client";
+import { handleGardenPageEditResult } from "@/lib/garden-document-events";
 
 // Client-side hook that drives an Hermes-backed agent session for any of
 // the three surfaces (terminal, garden chat, Quartz AI). It owns the runtime
@@ -119,7 +120,7 @@ import {
   superAgentActivityLabelForTool,
 } from "@/lib/hermes/super-agent-activity";
 import { scrubbed } from "@/lib/watermarks/scrub-text";
-import { formatAssistantModelChangeName } from "@/lib/ai-models";
+import { DECISIONS_MODEL, formatAssistantModelChangeName } from "@/lib/ai-models";
 import {
   normalizeGenerativeUiResources,
   type GenerativeUiResource,
@@ -2793,6 +2794,7 @@ export function useAgentSession(
               break;
             }
             case "tool.completed": {
+              if (payload.success) handleGardenPageEditResult(payload.toolName, payload.details);
               if (payload.success && payload.toolName === "bot_manage") notifyBotsChanged();
               if (payload.success && payload.toolName === "garden_import_source") handleGardenSourceImportResult(payload.details);
               const id = String(payload.toolCallId);
@@ -4227,7 +4229,8 @@ export function useAgentSession(
       if (loadingSessionRef.current) return;
       localTurnVersion.current++;
       const voiceTurn = options?.voice === true || createOptions?.voice === true;
-      const agentModeEnabled = voiceTurn || isAgentModeEnabled();
+      const decisionTurn = options?.model === DECISIONS_MODEL;
+      const agentModeEnabled = !decisionTurn && (voiceTurn || isAgentModeEnabled());
       const superAgentEnabled = isSuperAgentEnabled();
       activeSuperAgentRef.current = superAgentEnabled;
       const viewEpoch = viewEpochRef.current;
@@ -4518,7 +4521,7 @@ export function useAgentSession(
         if (turnWasStopped()) return;
         // Spoken requests retain Breadboard's tools. Typed messages use the
         // Agent setting captured when this turn was sent; neither changes it.
-        const currentLocation = options?.internalAgentContinuation !== true
+        const currentLocation = !decisionTurn && options?.internalAgentContinuation !== true
           ? await getCurrentLocationForTurn(trimmed)
           : undefined;
         if (turnWasStopped()) return;

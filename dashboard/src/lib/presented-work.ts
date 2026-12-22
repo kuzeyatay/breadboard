@@ -41,9 +41,13 @@ export function pagePresented(): boolean {
 }
 
 export function onPresentationChange(change: (presented: boolean) => void): () => void {
+  return watchPresentation(pagePresented, change);
+}
+
+function watchPresentation(read: () => boolean, change: (presented: boolean) => void) {
   let previous: boolean | undefined;
   const check = () => {
-    const presented = pagePresented();
+    const presented = read();
     if (previous === presented) return;
     previous = presented;
     change(presented);
@@ -61,17 +65,36 @@ export function onPresentationChange(change: (presented: boolean) => void): () =
 export function presentedInterval(
   refresh: () => void,
   period: number,
-  options: { focus?: boolean; keepAlive?: () => boolean } = {},
+  options: { focus?: boolean; keepAlive?: () => boolean; deferCovered?: boolean } = {},
 ) {
   let timer: number | undefined;
   let delay = period;
   let visible: boolean | undefined;
   let disposed = false;
   let resumedAt = -Infinity;
+  // A native Garden window can stay document-visible under another tab.
+  // Keep the cadence, but only catch up on reveal if a tick was actually
+  // missed. A rapid switch should not add a request to the first frame.
+  const deferCovered = options.deferCovered && !presentedWorkEnabled;
+  // Blur alone says nothing about whether a pane is visible. Only opt-in
+  // polls defer on minimize. Leave drawing, input and tab restoration alone.
+  const presented = options.deferCovered
+    ? () => pagePresented() && getDesktopTabsSnapshot()?.windowMinimized !== true
+    : pagePresented;
+  let missed = false;
+  const tick = () => {
+    if (disposed) return;
+    if (deferCovered && !presented() && !options.keepAlive?.()) {
+      missed = true;
+      return;
+    }
+    missed = false;
+    refresh();
+  };
   const sync = () => {
     if (disposed) return;
     if (visible || options.keepAlive?.()) {
-      timer ??= window.setInterval(refresh, delay);
+      timer ??= window.setInterval(tick, delay);
     } else {
       window.clearInterval(timer);
       timer = undefined;
@@ -83,20 +106,26 @@ export function presentedInterval(
     sync();
     if (resuming) {
       resumedAt = performance.now();
-      refresh();
+      tick();
     }
   };
-  const visibility = () => changed(pageWorkAllowed());
+  const visibility = () => changed(!sleeping && (presentedWorkEnabled ? presented() : !document.hidden));
   sleepListeners.add(visibility);
-  const unsubscribe = presentedWorkEnabled ? onPresentationChange(presented => changed(!sleeping && presented)) : (() => {
+  const unsubscribe = presentedWorkEnabled ? watchPresentation(presented, shown => changed(!sleeping && shown)) : (() => {
     // Keep the original browser visibility boundary until shell visibility
     // has passed paired tests for split windows and presentation handoffs.
     document.addEventListener("visibilitychange", visibility);
     visibility();
     return () => document.removeEventListener("visibilitychange", visibility);
   })();
+  const stopCover = deferCovered ? watchPresentation(presented, shown => {
+    if (!disposed && visible && shown && missed) {
+      resumedAt = performance.now();
+      tick();
+    }
+  }) : undefined;
   const focus = () => {
-    if (visible && performance.now() - resumedAt > 250) refresh();
+    if (visible && performance.now() - resumedAt > 250) tick();
   };
   if (options.focus) window.addEventListener("focus", focus);
   return {
@@ -115,6 +144,7 @@ export function presentedInterval(
       sleepListeners.delete(visibility);
       window.clearInterval(timer);
       if (options.focus) window.removeEventListener("focus", focus);
+      stopCover?.();
       unsubscribe();
     },
   };

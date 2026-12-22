@@ -941,6 +941,7 @@ for (const entry of [
   "runtime-v2-background-worker.mjs",
   "runtime-v2-background-executor.mjs",
   "runtime-v2-gateway-http.mjs",
+  "runtime-v2-service-stop.mjs",
   "runtime-v2-telegram-gateway-service.mjs",
   "runtime-v2-whatsapp-gateway-service.mjs",
   "runtime-v2-agent-service.mjs",

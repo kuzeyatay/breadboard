@@ -51,7 +51,7 @@ test("repeated identical tokens survive the client's replay de-duplication", () 
   const end = text.indexOf('          } else if (event.type === "assistant.segment")', start);
   const code = ts.transpileModule(text.slice(start, end) + "          }",
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  const step = new Function("state", "event", "parseRuntimeRunDispatch", "getRuntimeRun", "emit", `
+  const step = new Function("state", "event", "voiceStatus", "emit", `
     let {assistantMessageId,assistantText,sawTurnOutput,deltaSequence,streamIntermediateResponses} = state;
     let forwardEvent = true; const streamRun = {id:'run'}; const narrationSegments = [];
     for (const once of [0]) {${code}}
@@ -64,7 +64,9 @@ test("repeated identical tokens survive the client's replay de-duplication", () 
     for (let i = 0; i < 2; i++) {
       const event = { type: "assistant.delta", sessionId: "s", messageId: "m",
         timestamp: "2026-11-25T10:00:00.000Z", payload: { text: " the" } };
-      if (step(state, event, () => ({}), () => ({ status: "active" }), () => {})) out.push(JSON.stringify(event));
+      if (step(state, event, null, () => assert.fail("Typed turns must not send speech"))) {
+        out.push(JSON.stringify(event));
+      }
     }
     return { out, state };
   }

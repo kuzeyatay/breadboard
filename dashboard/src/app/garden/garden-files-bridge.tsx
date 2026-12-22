@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
-import { ArrowLeft, Folder, File, Upload, X, Trash2 } from "lucide-react";
+import { ChevronLeft, Folder, File, Upload, X, Trash2 } from "lucide-react";
 import { gardenFileApi, gardenFileSize, type GardenFileEntry } from "@/lib/garden-files/types";
 import { gardenFileUploadQueue } from "@/lib/garden-files/upload-queue";
 import { fileRequest } from "@/lib/garden-files/client";
@@ -56,7 +56,7 @@ function FilesFolder({ target, files, canEdit, onOpen, onFolder, onClose, onAdd,
     finally { setBusy(false); }
   };
   return <section className={styles.viewer} aria-label={target.trash ? "Trash" : target.folder || "Garden files"}>
-    <header className={styles.toolbar}><button onClick={target.folder && !target.trash ? () => onFolder({ cluster: target.cluster, folder: target.folder.split("/").slice(0, -1).join("/") }) : onClose} aria-label="Back"><ArrowLeft size={17} /></button>
+    <header className={styles.toolbar}><button onClick={target.folder && !target.trash ? () => onFolder({ cluster: target.cluster, folder: target.folder.split("/").slice(0, -1).join("/") }) : onClose} aria-label="Back"><ChevronLeft size={17} /></button>
       <div className={styles.title}><strong>{target.trash ? "Trash" : target.folder || "Garden files"}</strong></div>
       {canEdit && !target.trash && <><button className={styles.labeled} onClick={onAdd}><Upload size={15} />Add files</button><details className={styles.menu}><summary aria-label="Folder actions">•••</summary><div><button onClick={onImportFolder}>Import folder</button><button onClick={() => { setNewFolder(true); setFolderAction(null); setName(""); }}>New folder</button>
         {currentFolder && <><button onClick={() => { setFolderAction("rename"); setNewFolder(false); setName(currentFolder.name); }}>Rename folder</button><button onClick={() => { setFolderAction("move"); setNewFolder(false); setName(currentFolder.folder); }}>Move folder to…</button><button disabled={busy} onClick={() => void mutate(currentFolder, "copy")}>Make a copy</button></>}

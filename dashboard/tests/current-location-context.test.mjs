@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import ts from "typescript";
 
 import {
   CURRENT_LOCATION_MAX_AGE_MS,
@@ -218,29 +219,35 @@ test("both chat transports share location preparation after the turn can be stop
   const client = source("../src/app/components/hermes/use-agent-session.ts");
   assert.match(
     client,
-    /const currentLocation = options\?\.internalAgentContinuation !== true\s*\? await getCurrentLocationForTurn\(trimmed\)\s*: undefined;\s*if \(turnWasStopped\(\)\) return;/,
+    /const currentLocation = !decisionTurn && options\?\.internalAgentContinuation !== true\s*\? await getCurrentLocationForTurn\(trimmed\)\s*: undefined;\s*if \(turnWasStopped\(\)\) return;/,
   );
   assert.doesNotMatch(client, /priorLocationRequests|requestUsesCurrentLocation/);
   assert.match(
     client,
     /streamDirectTurn\(\{[\s\S]{0,800}?currentLocation,/,
   );
-  const agentRequest = client.indexOf(
-    "/api/hermes/sessions/${activeSessionId}/messages",
-  );
-  const agentLocation = client.indexOf("currentLocation,", agentRequest);
-  assert.ok(agentRequest >= 0 && agentLocation > agentRequest);
-  assert.ok(agentLocation - agentRequest < 3_000);
-
-  const directRequest = client.indexOf(
-    "/api/hermes/sessions/${input.sessionId}/direct",
-  );
-  const directLocation = client.indexOf(
-    "currentLocation: input.currentLocation",
-    directRequest,
-  );
-  assert.ok(directRequest >= 0 && directLocation > directRequest);
-  assert.ok(directLocation - directRequest < 1_000);
+  // Assert the actual field of each payload. Growth in unrelated request
+  // fields must neither break the test nor let a nearby statement pass it.
+  const file = ts.createSourceFile("use-agent-session.ts", client, ts.ScriptTarget.Latest, true);
+  const sent = {};
+  const property = (object, name) => object?.properties?.find(p => p.name?.getText(file) === name);
+  function inspect(node) {
+    if (ts.isCallExpression(node)) {
+      const [url, options] = node.arguments;
+      const path = url?.getText(file);
+      if (path === "`/api/hermes/sessions/${activeSessionId}/messages`") {
+        sent.agent = property(options, "currentLocation")?.getText(file);
+      }
+      if (path === "`/api/hermes/sessions/${input.sessionId}/direct`") {
+        const body = property(options, "body")?.initializer;
+        assert.equal(body?.expression?.getText(file), "JSON.stringify");
+        sent.direct = property(body.arguments[0], "currentLocation")?.getText(file);
+      }
+    }
+    ts.forEachChild(node, inspect);
+  }
+  inspect(file);
+  assert.deepEqual(sent, { agent: "currentLocation", direct: "currentLocation: input.currentLocation" });
 });
 
 test("agent turns persist the base prompt but run with the ephemeral location prompt", () => {
@@ -258,7 +265,7 @@ test("agent turns persist the base prompt but run with the ephemeral location pr
   assert.match(liveDispatch, /system: runtimeSystem/);
   assert.match(
     turns,
-    /const runtimeSystem = \[systemWithProducts, currentLocationContext, browserContext\]/,
+    /const runtimeSystem = \[systemWithProducts, currentLocationContext, browserContext, codeOriginPrompt\(input\.conversation\.origin_label\)\]/,
   );
 });
 

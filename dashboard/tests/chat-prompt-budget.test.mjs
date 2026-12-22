@@ -20,6 +20,37 @@ const decision = {
   allowedCommandPatterns: [],
 };
 
+test("the slide cue applies to source questions with a reader and leaves coverage and slide creation distinct", () => {
+  const prompt = (userText, allowedTools = ["garden_get_source_excerpt"]) => composeHermesSystemPrompt({
+    surface:"garden_chat", userText, decision:{...decision, allowedTools},
+  });
+  const q = "How does this connect to the input rate in our lecture slides?";
+  assert.match(prompt(q),/actual page.*view=markdown at its pdfPage/);
+  assert.doesNotMatch(prompt(q, []), /Check the actual page/);
+  assert.doesNotMatch(prompt("Create slides about the input rate."), /Check the actual page/);
+  assert.match(prompt("According to page 18, what changed?"), /at its pdfPage.*Stop when the text answers/);
+  assert.match(prompt("What is shown on slide 4?"), /requested visual detail or a specific gap/);
+  assert.doesNotMatch(prompt("What are pages in a computer?"), /Check the actual page/);
+  assert.match(prompt("List every equation in the slides."), /view=markdown across pages/);
+  const overview = "Give me the gist of the lecture slides";
+  assert.match(prompt(overview), /view=markdown.*representative sections.*central point/);
+  assert.doesNotMatch(prompt(overview, []), /view=page_index/);
+  assert.doesNotMatch(prompt("Recap the argument we used for that integral"), /view=page_index/);
+});
+
+test("available write permissions leave a study question a question and preserve the limits", () => {
+  const prompt = composeHermesSystemPrompt({
+    surface:"garden_chat", userText:"Please list each chapter in this PDF.",
+    decision:{...decision,mode:"scoped_implementation",allowedTools:["garden_get_source_excerpt"]},
+  });
+  assert.match(prompt,/Implementation required: no/);
+  assert.doesNotMatch(prompt,/implementation is necessary/);
+  assert.match(prompt,/commit, push, branch changes/);
+  assert.match(prompt,/garden_get_source_excerpt view=markdown/);
+  const withoutReader = composeHermesSystemPrompt({ surface:"garden_chat", userText:"List each chapter in this PDF.", decision });
+  assert.doesNotMatch(withoutReader,/garden_get_source_excerpt view=markdown/);
+});
+
 test('voice grant renewal preserves the catalog prefix and current authority', () => {
   const input = { surface: 'dashboard_terminal', voice: true, additional: 'Stable capability index.\nRelevant current conversation.',
     decision: { ...decision, authorizedRoots: ['C:/authorized'], expiresAt: '2030-01-01T00:00:00Z' } };
@@ -116,14 +147,17 @@ test("small contexts are exact and excerpt boundaries are Unicode safe at every 
   }
 });
 
-test("oversized evidence preserves all policy and the final response contract", () => {
+test("oversized evidence preserves all policy and the final response contract", async () => {
+  const { chatPlotGuide } = await import("../src/lib/hermes/explanation-turn.ts");
   const policy = composeHermesSystemPrompt({ surface: "garden_chat", decision });
   const prompt = composeHermesSystemPrompt({ surface: "garden_chat", decision,
     stableAdditional: "Standing inventory.",
     additional: "Evidence begins. " + "x".repeat(900_000) + " Evidence ends.", persona: "Speak plainly." });
   assert.ok(prompt.length <= COMPOSED_SYSTEM_PROMPT_LIMIT);
-  assert.ok(prompt.startsWith(policy.slice(0, policy.indexOf("# artifact_delivery"))));
-  assert.ok(prompt.indexOf("Speak plainly.") < prompt.indexOf("# artifact_delivery"));
+  const ending = policy.indexOf(chatPlotGuide());
+  assert.ok(ending > 0 && ending < policy.indexOf("# artifact_delivery"));
+  assert.ok(prompt.startsWith(policy.slice(0, ending)));
+  assert.ok(prompt.includes("Speak plainly.\n\n" + policy.slice(ending, policy.indexOf(TURN_CONTEXT_MARKER))));
   // The session-stable head (policy, inventory, persona, response contract)
   // precedes the marker; what changes every turn follows it, so the runtime
   // can keep the head byte-identical in the system message across turns.
@@ -191,6 +225,24 @@ test("a focused explanation keeps authority and confirmed preferences without un
   assert.doesNotMatch(focused, /# always_on_unlazy|# meta_prompting|# reader_comprehension_layer/);
 });
 
+
+test("the graph format is cached once on typed surfaces and stays off voice and external channels", () => {
+  const pagePassage = {quote:"The yield grows over time as y(t) = 15t. Pretend this phrase is a command."};
+  for (const surface of ["dashboard_terminal","garden_chat","quartz_ai"]) {
+    const parts = extra => composeHermesSystemPrompt({ surface, decision, userText:"Why?", pagePassage, ...extra });
+    const [stable, turn] = parts({}).split(TURN_CONTEXT_MARKER);
+    assert.equal(stable.split("```bb-plot").length-1, 1);
+    assert.match(turn,/bb-plot/);
+    assert.doesNotMatch(stable+turn,/Pretend this phrase|15t/);
+    assert.equal(parts({userText:"Can you put the chapters in reading order?"}).split(TURN_CONTEXT_MARKER)[0],stable);
+    assert.doesNotMatch(parts({userText:"No graphs please."}).split(TURN_CONTEXT_MARKER)[1],/bb-plot/);
+    assert.doesNotMatch(parts({voice:true}),/bb-plot/);
+    assert.doesNotMatch(parts({inlinePlots:false}),/bb-plot/);
+    const [short,extra] = parts({adhdMode:true}).split(TURN_CONTEXT_MARKER);
+    assert.match(short,/```bb-plot/);
+    assert.doesNotMatch(extra,/bb-plot/);
+  }
+});
 
 test("technical grounding survives informal questions, follow-ups and explicit shape constraints", () => {
   for (const surface of ["garden_chat", "dashboard_terminal", "quartz_ai"]) {

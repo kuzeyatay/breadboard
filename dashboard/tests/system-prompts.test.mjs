@@ -25,6 +25,19 @@ function edit(id, content, userId = 701) {
   return updateSystemPrompt(userId, { id, content, revision: prompt.revision });
 }
 
+test("Garden edit instructions follow this turn's approval and the actual tool result", () => {
+  const input = { userId: 701, decision: { ...decision, allowedTools: ["garden_propose_page_revision"] } };
+  for (const surface of ["garden_chat", "dashboard_terminal"]) {
+    const auto = composeHermesSystemPrompt({ ...input, surface, gardenEditApproval: true });
+    assert.match(auto, /YOLO is on.*garden_propose_page_revision.*saves immediately/);
+    assert.match(auto, /Applied means saved.*Pending means awaiting review/);
+    const manual = composeHermesSystemPrompt({ ...input, surface, gardenEditApproval: false, commandBypass: true });
+    assert.match(manual, /use garden_propose_page_revision for review/);
+  }
+  const published = composeHermesSystemPrompt({ ...input, surface: "quartz_ai", gardenEditApproval: true });
+  assert.doesNotMatch(published, /YOLO is on.*garden_propose_page_revision/);
+});
+
 test("saved prompts apply immediately to every chat surface and stay private to their owner", () => {
   const before = systemPromptText("chat-core", 701);
   const changed = edit("chat-core", "Answer each question as a short poem. LIVE_CORE");

@@ -15,11 +15,11 @@ test("both checked-in garden chat UIs bind requests to Breadboard chat sessions"
   const assistant = read("dashboard/src/app/garden/garden-assistant.tsx");
   assert.match(
     workspace,
-    /fetch\("\/api\/chat"[\s\S]*chatSessionId:\s*sessionId/,
+    /fetchGardenChat\(sessionId[\s\S]*chatSessionId:\s*sessionId/,
   );
   assert.match(
     assistant,
-    /fetch\('\/api\/chat'[\s\S]*chatSessionId:\s*session\.id/,
+    /const init: RequestInit = \{[\s\S]{0,200}chatSessionId:\s*session\.id/,
   );
   assert.match(workspace, /event\.type === "runtime" && event\.fallback/);
   assert.match(assistant, /event\.type === 'runtime' && event\.fallback/);
@@ -172,7 +172,7 @@ test("terminal session hook restores a Breadboard session after refresh and abor
   );
   assert.match(
     terminal,
-    /session\.send\(displayText, \{[\s\S]*model,[\s\S]*reasoningEffort,[\s\S]*attachments: pendingAttachments,[\s\S]*onTurnPersisted:/,
+    /session\.send\(displayText, \{[\s\S]*model,[\s\S]*reasoningEffort,[\s\S]*attachments: \[[\s\S]{0,80}?\.\.\.pendingAttachments\],[\s\S]*onTurnPersisted:/,
   );
   const eventStream = read("dashboard/src/lib/hermes/event-stream.ts");
   assert.match(eventStream, /streamRun \?\?= getActiveRuntimeRun\(session\.row\.id\)/);
@@ -412,7 +412,7 @@ test("garden turn context states real capability instead of asserting none exist
     /Repository, shell, Git, package, build, test, deployment/,
   );
   assert.match(adapter, /Capabilities active for this turn/);
-  assert.match(adapter, /changed only through typed Breadboard proposals/);
+  assert.match(adapter, /through typed Breadboard proposals/);
 });
 
 test("Quartz graph emits bounded map context consumed only by dashboard proxy chat", () => {
@@ -458,18 +458,18 @@ test("the unified slash hub embeds Skills.sh discovery and the reviewed promotio
     catalog,
     /\/api\/hermes\/skills["?][\s\S]*skills\/detail[\s\S]*skills\/install[\s\S]*skills\/promote/,
   );
-  assert.match(catalog, /inactive quarantine/);
+  assert.match(catalog, /reviewStatus === "quarantined"/);
   assert.match(catalog, /aria-label=\{`Filter skills:/);
   assert.match(catalog, /role="menuitemradio"/);
   for (const label of [
-    "All",
+    "Discover",
     "Featured",
     "Scientific",
     "Official",
     "OpenCode",
     "Trending",
     "Hot",
-    "Installed",
+    "My skills",
     "Updates",
   ]) {
     assert.match(catalog, new RegExp(`label: "${label}"`));
@@ -528,7 +528,8 @@ test("quarantine review remains available without a terminal navbar control", ()
     review,
     /skills\/search[\s\S]*skills\/install[\s\S]*skills\/promote/,
   );
-  assert.match(review, /Files and SHA-256/);
+  assert.match(review, /<SkillAccessReview /);
+  assert.match(read("dashboard/src/app/components/hermes/skill-access-review.tsx"), /files and SHA-256/);
   assert.match(review, /approvedPermissions/);
   assert.match(promote, /getLatestCapabilityGap[\s\S]*skill\.available/);
   const turnService = read("dashboard/src/lib/conversations/turn-service.ts");

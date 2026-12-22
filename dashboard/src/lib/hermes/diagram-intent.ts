@@ -7,6 +7,7 @@ import { asksForImageMarks } from "../image-annotation-prompt.ts";
 import { interactiveVisualizerAvailable } from "./interactive-visualizer-config.ts";
 import { DIAGRAM_IN_CHAT_SKILL } from "./interactive-visualizer-skills.ts";
 import { requestProse } from "./request-language.ts";
+import { companionExclusion, currentQuestion, visualDirections, wantsFunctionGraph } from "./answer-scope.ts";
 export { DIAGRAM_IN_CHAT_SKILL } from "./interactive-visualizer-skills.ts";
 
 /** The first-party skill directory name, which is also its slash command. */
@@ -31,7 +32,7 @@ const DIAGRAM_NOUN =
  *   "redraw this .drawio at slide size"   an existing diagram source
  */
 const DRAW_VERB =
-  "(?:make|draw|create|generate|build|produce|render|design|sketch|redraw|redo|mock\\s+up|put\\s+together|whip\\s+up)";
+  "(?:make|draw|create|recreate|generate|build|produce|render|design|sketch|redraw|redo|mock\\s+up|put\\s+together|whip\\s+up)";
 const ASK_VERB =
   "(?:give\\s+me|show\\s+me|i\\s+(?:want|need)|(?:can|could)\\s+you\\s+(?:show|give))";
 const MAKE_VERB = `(?:${DRAW_VERB}|${ASK_VERB})`;
@@ -117,12 +118,8 @@ const DIAGRAM_CONTEXT =
 function drewADiagramRecently(
   priorMessages: ReadonlyArray<{ role: string; content: string }> | undefined,
 ): boolean {
-  return (priorMessages ?? [])
-    .slice(-8)
-    .some(
-      (message) =>
-        message.role === "assistant" && DIAGRAM_CONTEXT.test(message.content),
-    );
+  const last = priorMessages?.slice(-8).findLast(message => message.role === "assistant");
+  return Boolean(last && DIAGRAM_CONTEXT.test(last.content));
 }
 
 export interface DiagramIntentInput {
@@ -135,19 +132,21 @@ export interface DiagramIntentInput {
 
 export function shouldAutoSelectDiagramInChat(input: DiagramIntentInput): boolean {
   // Pasted code, quotes and documents are material, not the request.
-  const text = requestProse(input.text).trim();
+  const text = requestProse(currentQuestion(input.text)).trim();
   // Both conversational surfaces, and neither of the unauthenticated ones:
   // the diagram is filed as an artifact on the conversation. An explicit
   // command already says what the turn is, so never argue with one.
   const available = interactiveVisualizerAvailable(input.surface, input.authenticated);
   if (!available || !text || text.startsWith("/")) return false;
-  const prose = text.replace(ANY_URL, " ");
+  if (companionExclusion(text) || wantsFunctionGraph(text, input.priorMessages)) return false;
+  const prose = visualDirections(text.replace(ANY_URL, " "));
   // Keep drawing on a supplied image in the image-annotation tool.
   if (input.hasImageAttachment && asksForImageMarks(prose)) return false;
   if (
     DISCUSSION_ONLY.test(prose) ||
+    /\b(?:in|on) (?:the |this |my )?(?:chart|graph|diagram) (?:i sent|i uploaded|below)\b/i.test(prose) ||
     MARKUP_REQUEST.test(prose) ||
-    INTERACTIVE_REQUEST.test(prose) ||
+    INTERACTIVE_REQUEST.test(prose.split(/\b(?:of|about)\b/i)[0]) ||
     QUESTION_WITHOUT_REQUEST.test(prose)
   ) {
     return false;
@@ -167,7 +166,8 @@ export function shouldAutoSelectDiagramInChat(input: DiagramIntentInput): boolea
   }
   if (asks) return true;
   return (
-    REVISION_REQUEST.test(prose) && drewADiagramRecently(input.priorMessages)
+    REVISION_REQUEST.test(prose) && !/\b(?:explanation|essay|note|wording|proof|list|section|lesson|derivations?|markdown)\b/i.test(prose)
+    && drewADiagramRecently(input.priorMessages)
   );
 }
 

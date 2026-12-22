@@ -9,12 +9,13 @@
 
 import type { HermesSurface } from "./config.ts";
 
-// Read-only + proposal Breadboard tools for garden chat, plus two kinds of
+// Read-only and proposal tools for Garden chat, plus several kinds of
 // direct writer. `garden_save_note` adds a new note when the user asked for
 // exactly that. The `GARDEN_STRUCTURE_TOOLS` below move notes and manage
 // folders — they change where content lives, never what it says. Both are
 // absent from QUARTZ_TOOLS, and their server implementations additionally
-// require garden ownership.
+// require garden ownership. Page edits use the same tool on both surfaces,
+// with direct saves restricted to the owner's approved private chat.
 export const GARDEN_TOOLS = [
   "garden_list",
   "garden_search",
@@ -281,6 +282,8 @@ export const FEYNMAN_TOOLS = ["feynman_research"] as const;
 // code or third-party HTML.
 export const PRODUCT_SEARCH_TOOLS = ["product_search"] as const;
 
+export const BOOK_ARCHIVE_TOOLS = ["book_archive_search"] as const;
+
 // Search over the signed-in user's own durable chat history. The server
 // applies the active surface (and active Garden on Garden Chat), excludes
 // temporary conversations, and returns navigation-only UI resources.
@@ -508,7 +511,7 @@ export const DOCUMENT_SKILL_TOOLS = ["document_skill_read"] as const;
 
 export type GardenToolName = (typeof GARDEN_TOOLS)[number];
 
-/** Tools whose invocation produces a typed proposal rather than a mutation. */
+/** Tools that can create a typed proposal. A YOLO page edit may save directly. */
 export const PROPOSAL_TOOLS: readonly string[] = [
   "garden_create_note_proposal",
   "garden_propose_page_revision",
@@ -552,6 +555,7 @@ export function allowedToolsForSurface(surface: HermesSurface): string[] {
     ...FEYNMAN_TOOLS,
     ...PRODUCT_SEARCH_TOOLS,
     ...CHAT_SEARCH_TOOLS,
+    ...BOOK_ARCHIVE_TOOLS,
     ...CHAT_COORDINATION_TOOLS,
     ...BAMBU_TOOLS,
     ...PROCESS_STATUS_TOOLS,

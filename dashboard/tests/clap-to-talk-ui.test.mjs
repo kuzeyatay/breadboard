@@ -8,7 +8,7 @@ test('real worklet, foreground handoff, composer targeting and automatic voice i
  const h=await clapBrowser();
  try{
   let page=await h.context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.goto(h.url+'/new-tab?collapsed');await page.waitForFunction(()=>window.clapSnapshot?.().loaded);
+  await page.goto(h.url+'/terminal?collapsed');await page.waitForFunction(()=>window.clapSnapshot?.().loaded);
   assert.equal(await page.evaluate(()=>window.captures.length),0,'disabled default never captures');
   assert.equal(await page.evaluate(()=>window.prepares),0,'detector settings do not prepare speech');
   await page.getByRole('switch',{name:/^(Clap|Finger-snap) controls$/}).click();
@@ -24,7 +24,7 @@ test('real worklet, foreground handoff, composer targeting and automatic voice i
   await page.evaluate(()=>window.saveAction({prompt:'Open voice',action:{kind:'voice'}}));
   await page.waitForFunction(()=>window.clapSnapshot().status==='listening');const source=page;const popup=page.waitForEvent('popup');await page.evaluate(()=>window.emitClaps());page=await popup;
   await page.getByRole('dialog',{name:/voice/i}).waitFor();
-  assert.equal(new URL(page.url()).pathname,'/voice');assert.equal(new URL(source.url()).pathname,'/new-tab');assert.deepEqual(await page.evaluate(()=>window.navigated),[]);assert.equal(await source.locator('[data-clap-indicator],.clap-notice').count(),0);
+  assert.equal(new URL(page.url()).pathname,'/voice');assert.equal(new URL(source.url()).pathname,'/terminal');assert.deepEqual(await page.evaluate(()=>window.navigated),[]);assert.equal(await source.locator('[data-clap-indicator],.clap-notice').count(),0);
   await page.waitForFunction(()=>window.prepares===1&&Boolean(window.grantPermission));
   assert.equal(await page.evaluate(()=>window.greetings.length),0,'greeting waits for microphone permission');
   assert.equal(await page.evaluate(()=>window.captures.filter(c=>c.stream.getAudioTracks()[0].readyState==='live').length),0);
@@ -74,7 +74,7 @@ test('claps open fresh voice sessions after clap-started and manually opened voi
   await h.context.addInitScript(()=>{Math.random=()=>0;});
   let previousGreeting=null;
   source.on('pageerror',error=>errors.push(error.message));
-  await source.goto(h.url+'/new-tab');
+  await source.goto(h.url+'/terminal');
   for(const trigger of ['clap','clap','manual','clap']){
    await source.waitForFunction(()=>window.clapSnapshot?.().status==='listening');
    const opened=source.waitForEvent('popup');

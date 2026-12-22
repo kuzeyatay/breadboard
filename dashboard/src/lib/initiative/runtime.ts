@@ -33,9 +33,10 @@ import { readUsageUsedPercent } from "../hermes/usage-limit-meter.ts";
 import { usageLimitProvider } from "../hermes/usage-limit-wait.ts";
 import { sendOwnerText } from "../hermes/messaging-service.ts";
 import { BREADBOARD_USE_SKILL } from "../hermes/breadboard-use-intent.ts";
+import { executeBreadboardAction } from "../hermes/breadboard-use.ts";
 import { isExcluded } from "../recall/policy.ts";
 import { getRecallSettings } from "../recall/settings.ts";
-import { readRecommendationEvidence } from "../recommendations/sources.ts";
+import { connectionReader, readRecommendationEvidence } from "../recommendations/sources.ts";
 import type { RecommendationSource } from "../recommendations/types.ts";
 import { dashboardDataDir } from "../runtime-paths.ts";
 import { readUsageSlice, type UsageSlice } from "../screen-time/model.ts";
@@ -51,7 +52,16 @@ import { hasBotToken } from "../telegram/credentials.ts";
 import { writeForOwner } from "../telegram/owner-thread.ts";
 import { checkOwnerMessage } from "../telegram/voice-writer.ts";
 import type { InitiativeDeps, Signal } from "./engine.ts";
-import { localDay, typedByOwnerSql, type InitiativeSource } from "./gate.ts";
+import { EXTRA_SOURCES, localDay, ownerChatSql, sourceEnabled, sourcesRestricted, type InitiativeSource } from "./gate.ts";
+import { connectedFinding, connectedLeads, connectedWriterInput, connectedWriterSystem, connectedMorning,
+  CONNECTED_MORNING } from "./connected-opportunities.ts";
+import { readConnectedWork } from "./connected-work.ts";
+import { gardenDrafts } from "./connected-context.ts";
+import { enabledTools, possibleToolTopic, toolIdea } from "./connected-tools.ts";
+import { ownerMorningActivity, todayAgenda } from "./morning.ts";
+import { agenda } from "../calendar/agent-query.ts";
+import { getCalendarStore } from "../calendar/instance.ts";
+import { editedFinding, readerInput, READER_SYSTEM } from "./reader.ts";
 import {
   clockTime,
   dailyRhythm,
@@ -72,6 +82,7 @@ import {
   parseResearch,
   parseScout,
   researchPrompt,
+  sourceInstructions,
   SCOUT_SYSTEM,
   scoutUserContent,
 } from "./minds.ts";
@@ -116,7 +127,7 @@ function ownerActive(userId: number, minutes: number): boolean {
     SELECT 1 FROM conversation_messages m JOIN conversations c ON c.id = m.conversation_id
      WHERE c.user_id = ? AND m.role = 'user' AND m.created_at > datetime('now', ?)
        AND c.temporary = 0 AND c.scheduled_chat_job_id IS NULL AND c.hook_id IS NULL
-       AND ${typedByOwnerSql("m")}
+       AND ${ownerChatSql()}
      LIMIT 1
   `).get(userId, `-${minutes} minutes`));
 }
@@ -126,25 +137,26 @@ async function readWorkPlaces(userId: number, now = Date.now()): Promise<WorkPla
   return summarizePlaces(await readUsageSlices(userId, now), { now });
 }
 
-/** When their day starts, from the first time each day they opened Breadboard. */
-async function readRhythm(userId: number, now = Date.now()): Promise<DailyRhythm | null> {
-  const slices = await readUsageSlices(userId, now);
-  return slices.length ? dailyRhythm(slices, { now }) : null;
+/** A quick arrival check needs only this morning and the preceding night. */
+export async function readRhythm(userId: number, now = Date.now(), days = PLACES_LOOKBACK_DAYS, usage?: UsageSlice[]): Promise<DailyRhythm | null> {
+  const { sources } = getInitiativeStore().settings(userId);
+  const since = now - days * 86_400_000;
+  const slices = sources.recall === false ? [] : usage ?? await readUsageSlices(userId, now, since).catch(() => []);
+  const ownerActivity = sources.chats === false ? [] : ownerMorningActivity(db, userId, since);
+  return slices.length || ownerActivity.length ? dailyRhythm(slices, { now, days, ownerActivity }) : null;
 }
 
 /** Screen time for the lookback window, honouring its switch and exclusions. */
-async function readUsageSlices(userId: number, now = Date.now()): Promise<UsageSlice[]> {
+async function readUsageSlices(userId: number, now = Date.now(), since = now - PLACES_LOOKBACK_DAYS * 86_400_000): Promise<UsageSlice[]> {
   const settings = await getScreenTimeSettings(userId);
   if (!settings.enabled || !settings.useForSuggestions) return [];
-  let excluded = settings.excluded;
-  try {
-    excluded = [...excluded, ...getRecallSettings(userId).excludedWindows];
-  } catch { /* Screen time's own exclusions still hold. */ }
+  const recall = getRecallSettings(userId);
+  if (!recall.agentAccess) return [];
+  const excluded = [...settings.excluded, ...recall.excludedWindows];
   const directory = path.join(dashboardDataDir(), "screen-time", String(userId));
-  const since = now - PLACES_LOOKBACK_DAYS * 86_400_000;
   const slices: UsageSlice[] = [];
-  // Files are named by UTC date; one more day covers the window's edge.
-  for (let day = since - 86_400_000; day <= now + 86_400_000; day += 86_400_000) {
+  // Files are named by UTC date.
+  for (let day = Math.floor(since / 86_400_000) * 86_400_000; day <= now; day += 86_400_000) {
     const file = path.join(directory, `${new Date(day).toISOString().slice(0, 10)}.jsonl`);
     if (!fs.existsSync(file)) continue;
     const stream = createReadStream(file, { encoding: "utf8" });
@@ -170,6 +182,11 @@ async function readUsageSlices(userId: number, now = Date.now()): Promise<UsageS
       stream.destroy();
     }
   }
+  // Reading several days can take long enough for an exclusion or access
+  // setting to change. Apply the same boundary as screen-time suggestions.
+  const latest = getRecallSettings(userId);
+  if (!latest.agentAccess || JSON.stringify(latest.excludedWindows) !== JSON.stringify(recall.excludedWindows) ||
+      JSON.stringify(await getScreenTimeSettings(userId)) !== JSON.stringify(settings)) return [];
   return slices;
 }
 
@@ -221,10 +238,10 @@ function recentWork(userId: number, days = 7): string[] {
         JOIN conversation_messages m ON m.conversation_id = c.id
         LEFT JOIN clusters g ON g.id = c.default_garden_id
        WHERE c.user_id = ? AND c.temporary = 0 AND c.scheduled_chat_job_id IS NULL
-         AND c.buzz_room_id IS NULL
+         AND c.buzz_room_id IS NULL AND c.hook_id IS NULL
          AND (c.default_garden_id IS NULL OR (g.user_id = c.user_id AND COALESCE(g.memory_scope, '') <> 'garden_only'))
          AND m.role = 'user' AND m.created_at > datetime('now', ?)
-         AND ${typedByOwnerSql("m")}
+         AND ${ownerChatSql()}
        GROUP BY c.id
        ORDER BY last_at DESC
        LIMIT 14
@@ -232,17 +249,21 @@ function recentWork(userId: number, days = 7): string[] {
       id: number; title: string | null; surface: string; garden: string | null; last_at: string; typed: number;
     }>;
     const lastTyped = db.prepare(`
-      SELECT m.content FROM conversation_messages m
-       WHERE m.conversation_id = ? AND m.role = 'user' AND ${typedByOwnerSql("m")}
+      SELECT m.content, date(m.created_at, 'localtime') AS day FROM conversation_messages m
+        JOIN conversations c ON c.id=m.conversation_id
+       WHERE m.conversation_id = ? AND m.role = 'user' AND ${ownerChatSql()}
+         AND m.created_at > datetime('now', ?)
        ORDER BY m.order_index DESC LIMIT 3
     `);
     return chats.map((chat) => {
-      const said = (lastTyped.all(chat.id) as Array<{ content: string | null }>)
-        .map((row) => String(row.content ?? "").replace(/\s+/g, " ").trim().slice(0, 160))
-        .filter(Boolean)
+      const said = (lastTyped.all(chat.id, `-${days} days`) as Array<{ content: string | null; day: string }>)
+        .flatMap(row => {
+          const text = String(row.content ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
+          return text ? [`${row.day} "${text}"`] : [];
+        })
         .reverse();
       const where = chat.garden ? ` in the Garden "${chat.garden}"` : "";
-      return `- "${(chat.title ?? "Untitled").slice(0, 90)}"${where}, ${chat.typed} messages, last ${chat.last_at.slice(0, 10)}: ${said.map((line) => `"${line}"`).join(" / ")}`;
+      return `- "${(chat.title ?? "Untitled").slice(0, 90)}"${where}, ${chat.typed} messages: ${said.join(" / ")}`;
     });
   } catch {
     return [];
@@ -265,7 +286,10 @@ async function signals(userId: number, settings: { sources: Partial<Record<Initi
   const allowed = (source: InitiativeSource) => settings.sources[source] !== false;
   let evidence: Awaited<ReturnType<typeof readRecommendationEvidence>> = [];
   try {
-    evidence = await readRecommendationEvidence(userId, {}, { recall: allowed("recall"), initiative: true, sources: settings.sources });
+    // The full thread reader replaces snippets and keeps private messages
+    // separate from public research and generic scouting.
+    const sources = sourceEnabled(settings.sources, "mailFiles") ? { ...settings.sources, mail:false } : settings.sources;
+    evidence = await readRecommendationEvidence(userId, {}, { recall: allowed("recall"), initiative: true, sources });
   } catch {
     evidence = [];
   }
@@ -376,21 +400,18 @@ async function ownerModel(userId: number): Promise<string> {
       if (profile) parts.push(`Profile (from memory):\n${profile.slice(0, 1_500)}`);
     } catch { /* A missing profile leaves the rest. */ }
   }
-  if (allowed("recall")) {
+  if (allowed("recall") || allowed("chats")) {
+    const usage = allowed("recall") ? await readUsageSlices(userId, now).catch(() => []) : [];
     try {
-      const rhythm = await readRhythm(userId, now);
+      const rhythm = await readRhythm(userId, now, PLACES_LOOKBACK_DAYS, usage);
       if (rhythm?.typicalStartMinutes !== null && rhythm) {
         parts.push(
-          `Their day usually starts around ${clockTime(rhythm.typicalStartMinutes)} (when they first open Breadboard, over ${rhythm.daysObserved} days)${
-            rhythm.firstSeenTodayAt === null
-              ? "; they have not opened it yet today."
-              : `; today they first opened it at ${clockTime(new Date(rhythm.firstSeenTodayAt).getHours() * 60 + new Date(rhythm.firstSeenTodayAt).getMinutes())}.`
-          }`,
+          `Usual first activity around ${clockTime(rhythm.typicalStartMinutes)} over ${rhythm.daysObserved} recent mornings. Use only for timing. Do not claim to know when they woke up.`,
         );
       }
     } catch { /* Screen time is optional context. */ }
     try {
-      const places = renderPlaces(await readWorkPlaces(userId, now), now);
+      const places = renderPlaces(summarizePlaces(usage, { now }), now);
       if (places) {
         parts.push(
           `Where their days go (sites and apps they returned to over the last ${PLACES_LOOKBACK_DAYS} days, best first, with recent page titles). ` +
@@ -544,12 +565,14 @@ async function research(
   alreadyTold: readonly string[],
   readOnly = false,
 ): ReturnType<InitiativeDeps["research"]> {
-  const webEnabled = getInitiativeStore().settings(userId).sources.web !== false;
+  const { sources } = getInitiativeStore().settings(userId);
+  const webEnabled = sources.web !== false;
   const browserLead = /https?:\/\/|\b(website|browser|canvas|portal|web|online|site|pricing page)\b/i.test(
     [item.question, item.situation, item.sourceQuote].join(" "),
   );
   const correction = getInitiativeStore().fact(userId, item.key);
-  const prompt = researchPrompt(item, owner, new Date(), alreadyTold, readOnly || item.origin === "recheck", correction);
+  const prompt = researchPrompt(item, owner, new Date(), alreadyTold, readOnly || item.origin === "recheck", correction)
+    + (item.origin === "agent" ? "" : "\n" + sourceInstructions(sources));
   const answer = await unattendedTurn(
     userId,
     `Looking into: ${item.title}`,
@@ -562,18 +585,69 @@ async function research(
   return answer === "runtime_off" || answer === "turn_not_started" || answer === null ? answer : parseResearch(answer);
 }
 
+const connected: NonNullable<InitiativeDeps["connected"]> = async (userId, settings, context, now) => {
+  const { sources } = settings;
+  if (!EXTRA_SOURCES.some(key => sourceEnabled(sources,key))) return [];
+  try {
+    const signal = AbortSignal.timeout(25_000);
+    const access = await connectionReader(userId, signal);
+    const hint = context.filter(s => s.source === "calendar" || s.source === "task").slice(0, 12).map(s => s.title).join(" ");
+    const outlookInbox = () => executeBreadboardAction({ action:"initiative_outlook_inbox" }, "initiative-outlook", userId);
+    const observations = await readConnectedWork({ ...access, outlookInbox }, sources, now.getTime(), hint);
+    if (sourcesRestricted(sources, getInitiativeStore().settings(userId).sources)) return [];
+    const workspace = sources.projects === false ? [] : gardenDrafts(db,userId,now);
+    const tools = sourceEnabled(sources,"appIdeas") ? enabledTools(db,userId,access.slugs) : new Set<string>();
+    return connectedLeads(observations, [...context,...workspace], now, tools);
+  } catch {
+    // Offline services cannot block the rest of the morning or other sources.
+    return [];
+  }
+};
+
 /** The day's opening message, written by an agent turn that looked first. */
 async function brief(
   userId: number,
   owner: string,
   watching: readonly string[],
+  claimCall?: () => boolean,
 ): ReturnType<InitiativeDeps["brief"]> {
-  const answer = await unattendedTurn(userId, "Morning brief", briefPrompt(owner, watching, new Date()));
+  const now = new Date();
+  const settings = getInitiativeStore().settings(userId);
+  const { sources } = settings;
+  let today: ReturnType<typeof todayAgenda> | undefined;
+  if (sources.calendar !== false) {
+    try {
+      const schedule = agenda(getCalendarStore(), userId, { from: localDay(now), days: 1, limit: 100, includeDescriptions: true }, now);
+      today = todayAgenda(schedule.occurrences, now);
+    } catch { /* The brief can still use the other permitted sources. */ }
+  }
+  const agendaSignals = (today ?? []).map((event, index) => ({
+    id:String(index), source:"calendar", title:event.title, timestamp:event.start,
+    summary:[event.start, event.allDay && "(all day)", event.location, event.detail].filter(Boolean).join(" "),
+  }));
+  const details = (agendaSignals.length && (sourceEnabled(sources,"mailFiles") || sourceEnabled(sources,"drive"))) ||
+    sourceEnabled(sources,"outlookCalendar") || sourceEnabled(sources,"connectedTasks")
+    ? connected(userId, { ...settings, sources:{...sources, github:false, outlookWeb:false, teamMessages:false} }, agendaSignals, now) : [];
+  const prompt = briefPrompt(owner, watching, now, { today, sources });
+  const answer = await unattendedTurn(userId, "Morning brief", prompt, false, false);
   if (answer === "runtime_off" || answer === "turn_not_started" || answer === null) return answer;
   const text = parseBrief(answer);
-  if (text === null || !text) return text;
+  if (text === null) return text;
+  // The tool-using turn never receives attachment contents. A bounded,
+  // tool-free pass can add a verified instruction for today's actual event.
+  const lead = (await details).find(item => item.today && item.expiresAt > Date.now());
+  if (lead && claimCall && !sourcesRestricted(sources,getInitiativeStore().settings(userId).sources) && claimCall()) {
+    const result = await askBackgroundJson({
+      model:selectedModelForUser(userId), system:CONNECTED_MORNING,
+      user:JSON.stringify({ localTime:now.toString(), originalBrief:text, evidence:lead.record }),
+      maxTokens:650, claimRetry:claimCall,
+    });
+    const revised = connectedMorning(lead,result,text);
+    if (revised && !checkOwnerMessage(revised,{ maxChars:850 })) return revised;
+  }
+  if (!text) return "";
   // The same check every unprompted message passes: no label, no meta talk.
-  return checkOwnerMessage(text, { maxChars: 1_500 }) ? null : text;
+  return checkOwnerMessage(text, { maxChars: 850 }) ? null : text;
 }
 
 async function compose(
@@ -595,6 +669,18 @@ export function initiativeDeps(): InitiativeDeps {
     ownerActive,
     allowanceUsedPercent,
     signals,
+    connected,
+    readConnected: async (userId, lead, now, alreadyTold, claimRetry) => {
+      const request = { model:selectedModelForUser(userId), system:connectedWriterSystem(lead),
+        user:connectedWriterInput(lead,now,alreadyTold), maxTokens:1100, claimRetry };
+      const answer = await askBackgroundJson(request);
+      if (!answer) return null;
+      const result = connectedFinding(lead,answer);
+      if (result || !claimRetry()) return result;
+      const revised = await askBackgroundJson({ ...request, system:request.system +
+        "\nThe previous draft did not pass. Copy support from the primary record's latest field or its file text, relatedSupport from a related record, and extraSupport for each additional source. Do not switch them. If this isn't possible choose quiet." });
+      return revised ? connectedFinding(lead,revised) ?? connectedFinding(lead,{decision:"quiet"}) : null;
+    },
     ownerModel,
     scout: async (userId, input, claimRetry) => parseScout(await askBackgroundJson({
       model: selectedModelForUser(userId),
@@ -613,9 +699,34 @@ export function initiativeDeps(): InitiativeDeps {
       }) : Promise.resolve(null),
     }),
     brief,
-    rhythm: async (userId) => {
-      const settings = store.settings(userId);
-      return settings.sources.recall === false ? null : readRhythm(userId);
+    rhythm: (userId) => readRhythm(userId),
+    editSuggestion: async (userId, input, claimRetry) => {
+      // Look up names only after research, so a tool suggestion cannot steer
+      // private project details into web searches or trigger a provider call.
+      const {sources} = store.settings(userId);
+      const work = (input.item.triggers ?? []).filter(t=>
+        t.source==="chat" && sources.chats!==false || t.source==="task" && sources.tasks!==false)
+        .map(t=>[t.title,t.quote.split(/Last reply:|File in this chat:/)[0]].join(" "))
+        .find(possibleToolTopic);
+      let possibleOffer: string | undefined;
+      if (work && sourceEnabled(sources,"appIdeas")) {
+        const access = await connectionReader(userId,AbortSignal.timeout(1_500)).catch(()=>null);
+        const tools = enabledTools(db,userId,access?.slugs ?? new Set<string>());
+        if (sourceEnabled(store.settings(userId).sources,"appIdeas")) possibleOffer = toolIdea(tools,work)?.plan;
+      }
+      const user = readerInput({...input,possibleOffer});
+      const model = selectedModelForUser(userId);
+      const raw = await askBackgroundJson({ model, system: READER_SYSTEM, user, maxTokens: 1100, claimRetry });
+      if (!raw) return null;
+      const draft = editedFinding(raw, input.finding);
+      if (draft) return draft;
+      // One bounded repair for a malformed draft or non-verbatim evidence.
+      if (!claimRetry()) return null;
+      const repair = await askBackgroundJson({
+        model, system: READER_SYSTEM + "\nThe draft failed validation. Copy support exactly from evidence, keep each field short, and make the offer specific. Otherwise choose quiet.",
+        user, maxTokens: 1100, claimRetry,
+      });
+      return repair ? editedFinding(repair, input.finding) ?? { ...input.finding, worthTelling: false } : null;
     },
     judge: async (userId, input, claimRetry) => parseJudge(await askBackgroundJson({
       model: selectedModelForUser(userId),

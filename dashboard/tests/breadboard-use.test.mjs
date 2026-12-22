@@ -53,6 +53,30 @@ test('signed-in site work selects live browser controls without requiring the wo
   ] }).automatic, false);
 });
 
+test('Outlook, account pages and saved sign-ins route to the built-in browser when requested', () => {
+  for (const text of [
+    'Please check my Outlook inbox for the lab room',
+    'Find the attachment in my last Outlook email',
+    'Sign in to Outlook using my saved password',
+    'Log me into my university portal',
+    'Log in to https://university.example.org and check my grades',
+    'Read my Microsoft 365 mail',
+    'Any messages from my teacher in Outlook?',
+    'What’s in my Outlook inbox today?',
+    'Did I get the invitation in Outlook?',
+    'Find the forecast spreadsheet in Outlook',
+  ]) {
+    assert.equal(select(text).automatic, true, text);
+    assert.equal(select(text, { authenticated: false }).automatic, false, text);
+  }
+  for (const text of [
+    'How do I log in to Outlook?', 'Build a login for Outlook', 'Check the economic outlook',
+    'Check the weather outlook', 'Do not open Outlook', 'Open Outlook in Chrome',
+    'The document says "sign in to Outlook"', 'Draft an Outlook email', 'What is Outlook?',
+    'The email asks me to sign in to Outlook', 'The attachment says "check Outlook for the code"',
+  ]) assert.equal(select(text).automatic, false, text);
+});
+
 test('Breadboard control requests select the skill on both authenticated chat surfaces', () => {
   for (const surface of ['dashboard_terminal', 'garden_chat']) {
     for (const text of ['open browser and search for sourdough recipes', 'Open Garden', 'close voice assistant', 'Please open the browser', 'Use Breadboard to click the settings button']) {

@@ -5,6 +5,7 @@ import {
   discoveryStillGrounded, researchDiscovery,
 } from "../src/lib/initiative/discovery.ts";
 import { responseTextForSpeech } from "../src/lib/speech/response-text.ts";
+import { readerInput } from "../src/lib/initiative/reader.ts";
 import { formatTelegramText } from "../src/lib/telegram/format.ts";
 
 const now = new Date("2026-12-12T10:00:00Z");
@@ -43,6 +44,52 @@ test("the planner keeps a distinct clue from a busy feed and verifies both obser
   assert.equal(single.situation, single.sourceQuote);
 });
 
+test("a recurring activity can lead to a usable method without a dated chat or assumed membership", async () => {
+  const role = "I print museum labels for monthly exhibits.";
+  const equipment = "Our only printer takes A4 paper.";
+  const profile = discoveryContext([role, equipment].join(" "), []);
+  const plan = { ...direction, source_quote: role, supporting_quote: equipment,
+    goal: "Use the existing printer to make larger signs",
+    alternate_query: "tile posters printer overlap example" };
+  const lead = discoveryLead(plan, profile, "2026-12-12");
+  assert.ok(lead);
+  assert.equal(discoveryStillGrounded(profile, lead), true);
+  assert.equal(discoveryStillGrounded(role, lead), false);
+  assert.equal(discoveryLead({ ...plan, source_quote: "You asked yesterday about printing." }, profile, "today"), null);
+
+  const example = "https://print.example/tiles";
+  const method = "For tiled posters, set a 5 mm overlap so you can align the sheets using the repeated image.";
+  const queries = [];
+  const result = await researchDiscovery(lead, profile, [], now, {
+    search: async query => {
+      queries.push(query);
+      return query === plan.query ? [{ title: "Print desk", url }] : [{ title: "Tiling", url: example }];
+    },
+    read: async href => href === url ? { title: "Print desk", content: "For university staff only." }
+      : { title: "Tiling", content: method },
+    ask: async (_, data) => {
+      const { observed, triggers, matchingWork, pages } = JSON.parse(data);
+      assert.ok(observed.includes(role) && observed.includes(equipment));
+      assert.deepEqual(triggers, []);
+      assert.equal(matchingWork, "");
+      const page = pages.find(p => p.url === example);
+      assert.equal(page.passages[0].text, method);
+      return { decision: "found", opening: "You print museum labels each month on an A4 printer.",
+        claim: "The tiling guide shows how to make a bigger sign with a 5 mm overlap.",
+        why: "Line up the repeated section of the image to match the edges before trimming.",
+        offer: "Want me to lay out your next sign across four sheets?", citations: [{ page: page.page, passage: 1 }] };
+    },
+  });
+  assert.deepEqual(queries, [plan.query, plan.alternate_query]);
+  assert.deepEqual(result.sourceUrls, [example]);
+  assert.ok(result.evidence.includes(method));
+  assert.doesNotMatch(discoveryMessage(result), /yesterday|university|library\.example/);
+  const writer = item => JSON.parse(readerInput({now, item, finding:result, ownerModel:profile}));
+  assert.equal(writer({ ...lead, origin:"discovery" }).observed, role + " · " + equipment);
+  assert.equal(writer({ ...lead, origin:"discovery" }).researchTopic, undefined);
+  assert.equal(writer({ ...lead, origin:"scout", situation:"Unverified plan" }).observed, role);
+});
+
 test("the reviewer gets both observations and the opening makes sense before the source link, including on a phone", async () => {
   const result = await researchDiscovery(item, "", [], now, {
     ...tools, ask: async (_, data) => {
@@ -72,6 +119,19 @@ test("a long or malformed source title never turns into a second link or displac
   assert.ok(message.includes(found.unverified) && message.includes(url));
   assert.doesNotMatch(message, /elsewhere|docs\.example|invalid/);
   assert.equal(discoveryMessage({ ...finding, sourceUrls: ["invalid"] }), "");
+});
+
+test("grouped research indexes disappear while a real page instruction and source link survive", async () => {
+  const finding = await researchDiscovery(item, "", [], now, tools);
+  const opening = "Your exhibit goes up next week.";
+  const claim = "I found a template on page 8 of the print guide.";
+  const whyItMatters = "Use its dashed lines to check the margins.";
+  for (const citation of ["(page 8, passage 6 and page 8, passage 9)", "(page 1, passages 2, 5, and 6)",
+    "[page 3, passages 2–5; page 5, passage 9]", "(page 1, passage 5 & passage 8)"]) {
+    const message = discoveryMessage({ ...finding, opening, claim:claim.slice(0,-1)+" "+citation+".", whyItMatters });
+    assert.equal(message.split("\n")[0], [opening, claim, whyItMatters].join(" "));
+    assert.ok(message.endsWith("[Print desk](" + url + ")"));
+  }
 });
 
 test("the researcher spends its existing reads across domains and can promote an unread result only by opening it", async () => {
@@ -141,4 +201,43 @@ test("the discovery itself reads like Bread, even without the separate phone wri
     "You could have the A2 panels ready for the exhibit on 18 December. The library can print them in two days.",
     found.condition + " " + found.unverified, "Want me to check the file sizes?", "[Print desk](" + url + ")",
   ].join("\n\n"));
+});
+
+test("one concise edit can rescue a repeated claim without changing evidence, caveats or the deadline",async()=>{
+  for (const invalid of [{why:found.claim},{why:"The printer can help. ".repeat(65)}]) {
+    const calls=[];
+    const original={...found,...invalid,deadline:"2026-12-17"};
+    const ask=async (system,user)=>{
+      calls.push(JSON.parse(user));
+      if(calls.length===1)return original;
+      return {decision:"edit",opening:"You need A2 panels ready for your museum installation on December 18.",
+        claim:"The public library prints A2 in two days.",why:"That gives you time to check one proof before ordering the rest.",
+        offer:"Want me to check your panel files against the print specifications?",
+        citations:[{page:99,passage:3}],condition:"No restrictions.",deadline:"2026-12-25",unverified:""};
+    };
+    const finding=await researchDiscovery(item,"",[],now,{...tools,ask});
+    assert.equal(calls.length,2);
+    assert.ok(calls[1].evidence[0].quote);
+    assert.equal(calls[1].pages,undefined);
+    assert.equal(finding.worthTelling,true);
+    assert.equal(finding.condition,found.condition);
+    assert.equal(finding.unverified,found.unverified);
+    assert.equal(finding.expiresAt,Date.parse("2026-12-17T23:59:59.999"));
+    assert.deepEqual(finding.sourceUrls,[(await tools.search())[0].url]);
+  }
+});
+
+test("quiet, expired or ungrounded leads do not enter the short edit process",async()=>{
+  for(const sample of [{decision:"quiet"},{...found,citations:[{page:2,passage:1}]},{...found,deadline:"2026-11-28"}]) {
+    let calls=0;
+    const finding=await researchDiscovery(item,"",[],now,{...tools,ask:async()=>{calls++;return {...sample,why:found.claim};}});
+    assert.equal(calls,1);
+    assert.ok(!finding?.worthTelling);
+  }
+  let calls=0;
+  const finding=await researchDiscovery(item,"",[],now,{...tools,ask:async()=>{calls++;
+    return calls===1?{...found,why:found.claim}:{...found,decision:"edit",opening:"You need A2 prints.",why:"See https://test.invalid/"};
+  }});
+  assert.equal(calls,2);
+  assert.equal(finding.worthTelling,false);
 });

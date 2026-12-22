@@ -1,7 +1,7 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { ArrowLeft, Bell, RotateCw, Settings2, X } from "lucide-react";
+import { Bell, ChevronLeft, RotateCw, Settings2, X } from "lucide-react";
 import { startTransition, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
@@ -24,7 +24,7 @@ const NotificationApprovalReply = dynamic(() => import("./notification-approval-
 
 export interface NotificationCenterProps {
   notifications: ToastItem[];
-  status: "loading" | "ready" | "error";
+  status: "loading" | "ready" | "error" | "dismiss-error" | "read-error";
   onRefresh: () => Promise<void>;
   onDismiss: (id: string) => void;
   onRead: (id: string) => void;
@@ -87,7 +87,7 @@ export default function NotificationCenter({ notifications, status, onRefresh, o
           <header className={panelStyles.header}>
             <div className={styles.titleGroup}>
               {settingsOpen && <button type="button" className={panelStyles.iconButton} aria-label="Back to notifications" onClick={() => setSettingsOpen(false)}>
-                <ArrowLeft size={20} strokeWidth={1.7} aria-hidden="true" />
+                <ChevronLeft size={20} strokeWidth={1.7} aria-hidden="true" />
               </button>}
               <Dialog.Title className={panelStyles.heading}>{settingsOpen ? "Settings" : "Notifications"}</Dialog.Title>
             </div>
@@ -110,6 +110,8 @@ export default function NotificationCenter({ notifications, status, onRefresh, o
               <RotateCw size={18} aria-hidden="true" />
             </button>
           </div>}
+          {status === "dismiss-error" && <div className={styles.error} role="alert">Couldn’t dismiss your selection. Please try again.</div>}
+          {status === "read-error" && <div className={styles.error} role="alert">Couldn’t mark the notification as read. Please try again.</div>}
           <div className={panelStyles.scrollArea} data-notification-scroll>
             {notices.length ? <ul className={styles.list} aria-label="Notifications">
               {notices.map(notice => <NotificationCard key={notice.id} notice={notice} now={now}

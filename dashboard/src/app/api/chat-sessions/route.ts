@@ -643,8 +643,9 @@ async function readSessions(
               ) AS client_message_id, legacy.role,
               -- A browser snapshot saved while the answer was still held back
               -- left some mirrors blank; the finished canonical text wins.
-              CASE WHEN legacy.role = 'assistant' AND TRIM(legacy.content) = ''
-                    AND canonical.status = 'complete' AND TRIM(COALESCE(canonical.content, '')) <> ''
+              CASE WHEN legacy.role = 'assistant' AND TRIM(COALESCE(canonical.content, '')) <> ''
+                    AND (canonical.status = 'aborted' OR
+                      (canonical.status = 'complete' AND TRIM(legacy.content) = ''))
                 THEN canonical.content ELSE legacy.content END AS content,
               legacy.sources, CASE WHEN legacy.runtime_status = 'pending' AND canonical.client_message_id LIKE 'goal:%'
                 THEN COALESCE(canonical.token_usage, legacy.token_usage) ELSE legacy.token_usage END AS token_usage,

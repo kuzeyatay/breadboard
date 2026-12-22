@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireUserId, routeErrorResponse, RouteError } from "@/lib/server-auth";
 import { voiceboxJson } from "@/lib/speech/voicebox-client";
 import { getSpeechSettings } from "@/lib/speech/settings";
-import { subscriptionStatus } from "@/lib/speech/subscription-server";
+import { requireVoiceOrigin, subscriptionBridge, subscriptionStatus } from "@/lib/speech/subscription-server";
 import { elevenLabsCredentialStatus } from "@/lib/speech/elevenlabs-credentials";
 import { webSpeechStatus } from "@/lib/speech/web-speech";
 import { requiredModelName, type VoiceProfileLike } from '@/lib/speech/voice-model';
@@ -18,8 +18,18 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
   try {
     const userId = await requireUserId();
-    const startup = request ? (await request.json().catch(() => null))?.startup === true : false;
+    const body = request ? await request.json().catch(() => null) : null;
+    const startup = body?.startup === true;
     const settings = getSpeechSettings(userId);
+    if (body?.dictation === true) {
+      requireVoiceOrigin(request);
+      if (!settings.enabled || settings.speechProvider !== "chatgpt" || !readVoiceAssistantPreferences(db, userId).startVoiceOnStartup) {
+        return NextResponse.json({ ready: false, skipped: true });
+      }
+      // Prepare only the local CLI handshake. Never allocate a subscription
+      // session or launch a different provider from the hidden shortcut host.
+      return await subscriptionBridge(userId, "prepare", { method: "POST", signal: request.signal });
+    }
     if (startup && (!settings.enabled || !readVoiceAssistantPreferences(db, userId).startVoiceOnStartup)) {
       return NextResponse.json({ ready: false, skipped: true });
     }

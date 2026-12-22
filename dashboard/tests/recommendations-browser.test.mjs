@@ -6,7 +6,8 @@ import { build } from 'esbuild';
 import { chromium, expect } from '@playwright/test';
 import postcss from 'postcss';
 import tailwindcss from '@tailwindcss/postcss';
-import { parseRecommendations, selectRecommendations } from '../src/lib/recommendations/types.ts';
+import { evidenceRecommendations, parseRecommendations, selectRecommendations } from '../src/lib/recommendations/types.ts';
+import { connectedActionEvidence } from '../src/lib/recommendations/connected-actions.ts';
 
   const root=path.resolve(process.env.BREADBOARD_TEST_SOURCE_ROOT ?? path.resolve(import.meta.dirname,'..'));
 test('starter cards refresh, erase and type safely, preserve drafts, and immediately clear private context', {timeout:120_000},async t=>{
@@ -48,10 +49,11 @@ test('starter cards refresh, erase and type safely, preserve drafts, and immedia
   const browser=await chromium.launch({headless:true,...(process.platform==='win32'?{channel:'msedge'}:{})});t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:1100,height:650}});
   const errors=[];page.on('pageerror',error=>errors.push(error.message));t.after(()=>assert.deepEqual(errors,[]));
-  await page.clock.install({time:new Date('2026-11-07T10:30:00')});
+  // The installed clock runs until pauseAt. Leave time for the browser to process both calls.
+  await page.clock.install({time:new Date('2026-11-07T10:29:00')});
   await page.clock.pauseAt(new Date('2026-11-07T10:30:00'));
   const requests=[];let recall=true;let hold=false;let release;let account=1;let rotation=0;let offline=false;
-  let greetingRelease,greetingHeld=true;
+  let greetingRelease,greetingHeld=true,connectedBoard;
   await page.route('http://recommend.test/api/chat-greeting',async route=>{
     if(greetingHeld){greetingHeld=false;await new Promise(resolve=>{greetingRelease=resolve;});}
     await route.fulfill({json:{gardenCount:0,recentGardens:[],recentChats:[],promptsToday:0,daysSinceJoined:0}});
@@ -75,7 +77,7 @@ test('starter cards refresh, erase and type safely, preserve drafts, and immedia
     const evidence=[{id:'chat:calibration',source:'chat',title:'Encoder calibration',
       summary:'Last asked: How do I compare the encoder readings with the reference angle?',gardenSlug:body.gardenSlug}];
     const proposal={prompt:`Check the encoder readings against the reference angle in ${body.gardenSlug}.`,sourceIds:['chat:calibration']};
-    const result=body.gardenSlug?selectRecommendations(parseRecommendations([proposal],evidence),evidence,[],body):items();
+    const result=body.gardenSlug?selectRecommendations(parseRecommendations([proposal],evidence),evidence,[],body):connectedBoard??items();
     if(hold)await new Promise(resolve=>{release=resolve;});
     await route.fulfill({json:{recommendations:result}}).catch(()=>{});
   });
@@ -214,6 +216,40 @@ test('starter cards refresh, erase and type safely, preserve drafts, and immedia
   await page.evaluate(()=>{window.openAnother('conv_elsewhere');window.finishOpen();});
   await expect(draft).toHaveValue('');
 
+  // An actual private projection is explanatory, but only its question is
+  // pasted. No provider identifier or document text reaches the UI.
+  const date=new Date(2026,10,7,10,30);
+  const start='2026-11-07T11:30';
+  const work=connectedActionEvidence([{source:"gmail",id:"privateProviderId",title:"EE325 lab handout",
+    timestamp:new Date(date-300000).toISOString(),excerpt:"Please bring your graph.",
+    files:[{name:"Google Drive · lab sheet",text:"Plot the voltage in volts on the vertical axis and include the raw readings."}]}],[
+    {id:"calendar:lab",source:"calendar",title:"EE325 circuits lab",summary:"Bring a plot.",timestamp:start,
+      calendar:{kind:"event",start,end:"2026-11-07T12:30",status:"upcoming"}},
+    {id:"chat:demo",source:"chat",conversationId:"conv_demo",title:"A short cycling video",summary:"Last asked: Help me plan a storyboard.",timestamp:date.toISOString()},
+  ],[],new Set(["google-flow"]),date);
+  connectedBoard=evidenceRecommendations(work);
+  assert.equal(connectedBoard.length,2);
+  await page.evaluate(()=>window.configure({gardenSlug:null}));
+  await page.clock.runFor(2500);
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toHaveAccessibleDescription(/EE325 circuits lab.*11:30 today/);
+  await expect(cards.first()).toContainText("Gmail · Google Drive · Calendar");
+  await expect(cards.last()).toContainText("You recently asked about");
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await page.locator("main > div").first().screenshot({path:path.join(screenshotDir,"connected-narrow.png")});
+  await page.evaluate(()=>document.documentElement.dataset.theme="light");
+  await page.setViewportSize({width:980,height:720});
+  await page.clock.runFor(300);
+  await page.locator("main > div").first().screenshot({path:path.join(screenshotDir,"connected.png")});
+  await cards.first().click();
+  await expect(draft).toHaveValue(connectedBoard[0].prompt);
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+  assert.doesNotMatch(await page.locator("main").textContent(),/privateProviderId|include the raw readings/);
+  hold=true;release=undefined;connectedBoard=[];
+  await page.evaluate(()=>window.dispatchEvent(new StorageEvent("storage",{key:"breadboard:recommendations:refresh",newValue:"1"})));
+  await expect.poll(()=>Boolean(release)).toBe(true);
+  await expect(cards).toHaveCount(0);
+  hold=false;release();connectedBoard=undefined;
   // Cold garden load with every provider down: nothing grounded exists, so
   // no cards at all. Temporary mode and disabled personalization never
   // substitute general prompts either.

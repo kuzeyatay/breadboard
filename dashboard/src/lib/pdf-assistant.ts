@@ -366,6 +366,8 @@ export async function pdfDocumentExcerpt(
 
 export function pdfViewContext(input: {
   title: string;
+  documentSlug?: string;
+  wholeDocument?: boolean;
   pageCount?: number;
   pageNumber: number;
   pages: number[];
@@ -378,7 +380,9 @@ export function pdfViewContext(input: {
     type: "text",
     name: "PDF reading context.txt",
     context: "pdf",
-    pdfPage: { title: input.title, pageNumber: input.pageNumber },
+    pdfPage: { title: input.title, pageNumber: input.pageNumber,
+      ...(input.wholeDocument ? { wholeDocument: true as const } : {}),
+      ...(input.documentSlug ? { documentSlug: input.documentSlug } : {}) },
     text: [
       "The user is reading this PDF in Breadboard's full PDF viewer. Answer their question using the supplied PDF content. Cite PDF page numbers when useful.",
       "The page number and view are fixed to when this message was sent, even if the user has since navigated elsewhere.",

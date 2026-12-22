@@ -197,9 +197,9 @@ test("saved messages open draggable popups; right-click goes to the chat", { tim
   await expect(popup).toContainText('FINAL SENTENCE');
   await popup.getByRole('button', {name:'Close starred message'}).click();
   await savedButton.click({button:'right'});
-  await expect(page.getByRole('menuitem', {name:'Go to chat'})).toHaveAttribute('href','/dashboard?terminalChat=conv_pdf&message=msg_43');
+  await expect(page.getByRole('menuitem', {name:'Go to chat'})).toHaveAttribute('href','/terminal?terminalChat=conv_pdf&message=msg_43');
   await page.getByRole('menuitem', {name:'Go to chat'}).click();
-  await expect(page).toHaveURL('https://starred.test/dashboard?terminalChat=conv_pdf&message=msg_43');
+  await expect(page).toHaveURL('https://starred.test/terminal?terminalChat=conv_pdf&message=msg_43');
   assert.deepEqual(errors, []);
 });
 

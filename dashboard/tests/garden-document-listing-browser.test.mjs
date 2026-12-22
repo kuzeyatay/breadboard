@@ -68,8 +68,32 @@ test("Garden focus keeps empty listings stable and discovers disk changes", { ti
   const folders = ["notes", "lab"];
   await check({ documents: [], folders });
   await check({ documents: [doc], folders });
+  const stable = await page.evaluate(async () => {
+    const before = window.commits;
+    for (let i = 0; i < 10; i++) await window.refresh();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return window.commits - before;
+  });
+  assert.equal(stable, 0, "fresh but identical document rows must not rerender the workspace");
   const learned = { documents: [{ ...doc, understanding: { understood: true } }], folders };
   await check(learned);
+  const reordered = { documents: [{ slug: "other", linkCount: 1 }, ...learned.documents], folders };
+  await check(reordered);
+  await check({ documents: [{ slug: "other", linkCount: 2 }, ...learned.documents], folders });
+  // Hold a stale result until a later refresh has already returned.
+  await page.evaluate(async latest => {
+    const fetch = window.fetch;
+    let release;
+    window.fetch = () => new Promise(resolve => { release = resolve; });
+    const slow = window.refresh();
+    window.fetch = fetch;
+    window.payload = latest;
+    await window.refresh();
+    release(Response.json({ documents: [{ slug: "stale" }], folders: [] }));
+    await slow;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, learned);
+  assert.deepEqual(JSON.parse(await page.locator("output").textContent()), { ...learned, loadingDocs: false });
   await page.evaluate(async () => {
     window.statusCode = 503;
     window.payload = {};

@@ -19,7 +19,8 @@ const quartz = source(
 
 test("the shared composer sends on Enter without breaking commands or multiline input", () => {
   const start = composer.indexOf('onKeyDown={(event) => {');
-  const block = composer.slice(start, start + 1_200);
+  // The whole handler, up to the next prop.
+  const block = composer.slice(start, composer.indexOf("onFocus=", start));
   assert.ok(start >= 0);
   assert.match(block, /commandHubRef\.current\?\.handleKeyDown\(event\)/);
   assert.match(block, /onKeyDown\?\.\(event\)/);
@@ -30,21 +31,23 @@ test("the shared composer sends on Enter without breaking commands or multiline 
   assert.match(block, /if \(queueHeld\)/);
   assert.match(block, /queueSteer\(\)/);
   assert.match(block, /!canSubmit \|\| isSending \|\| disabled/);
-  assert.match(block, /onSubmit\(\)/);
+  assert.match(block, /submitMessage\(\)/);
 });
 
 test("Enter queues behind an external agent run, not only a chat turn", () => {
   // A blueprint/research/coding run lives in its own inline card and leaves
   // runState "idle", so gating on activeRun alone sent the next message
   // straight past the working agent.
-  assert.match(composer, /const runInFlight = activeRun \|\| externalRunActive/);
+  // A pending clarification takes plain text as its answer, not as a queued message.
+  assert.match(composer, /const runInFlight = \(activeRun \|\| externalRunActive\) &&/);
   assert.match(composer, /const queueHeld = loading \|\| runInFlight/);
   assert.match(composer, /externalRunActive = false,/);
   assert.match(runtime, /externalRunLaunching \|\|[\s\S]{0,100}?messages\.some\(externalAgentRunInFlight\)/);
   assert.match(runtime, /const runInFlight = activeRun \|\| externalRunActive/);
   assert.match(runtime, /const queueHeld = conversationLoading \|\| runInFlight/);
   assert.match(runtime, /runInFlight: queueHeld/);
-  assert.match(runtime, /externalRunActive=\{externalRunActive\}/);
+  // An "Ask here" answer being written holds the composer the same way.
+  assert.match(runtime, /externalRunActive=\{externalRunActive(?: \|\| respondingToInlineSelection)?\}/);
 });
 
 test("terminal and garden chats use the shared Enter behavior", () => {
@@ -62,7 +65,13 @@ test("the shared send button does not forward its click event as message text", 
   const clicks = composer.replace(/\s+/g, " ");
   assert.match(
     clicks,
-    /onClick=\{\(\) => formAgent \? submitFormAgent\(\) : queueHeld \? queueSteer\(\) : onSubmit\(\) \}/,
+    /onClick=\{\(\) => sendCurrentDraft\(\)\}/,
+  );
+  // Enter and the button share one dispatch: a form agent runs its request,
+  // a busy chat queues the draft, otherwise it is sent.
+  assert.match(
+    clicks,
+    /function sendCurrentDraft\(voice\?: VoiceRequestOptions\) \{ if \(presentUploadTurn\(voice\)\) return; if \(formAgent\) submitFormAgent\(\); else if \(queueHeld\) \{ if \(canSubmitDuringRun\) onSubmitDuringRun\?\.\(\); else queueSteer\(\); \} else submitMessage\(voice\); \}/,
   );
   // …and the shared submit dispatches to the agent that is selected.
   assert.match(

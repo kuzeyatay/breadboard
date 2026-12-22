@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import {
   BrowserWindow,
   desktopCapturer,
@@ -39,6 +40,9 @@ export interface HtmlDialogOptions {
   timeoutMs?: number;
   /** Takes the height of its content instead of `size.height`. */
   fit?: boolean;
+  /** Form fields delivered exclusively to main by a trusted local preload. */
+  secretFields?: readonly string[];
+  signal?: AbortSignal;
 }
 
 const DIALOG_STYLE = `:root{--bg:#f7fbf7;--fg:#13201b;--muted:#51635a;--line:#bccfc2;--accent:#4f6f68;--on-accent:#fff;--field:#fff;--danger:#a4311f}
@@ -70,7 +74,7 @@ export function showHtmlDialog(
   size: { width: number; height: number },
   options: HtmlDialogOptions = {},
 ): Promise<Record<string, string> | null> {
-  if (contents.isDestroyed()) return Promise.resolve(null);
+  if (contents.isDestroyed() || options.signal?.aborted) return Promise.resolve(null);
   return new Promise(resolve => {
     const parent = parentFor(contents);
     const dark = dialogTheme() === "dark";
@@ -81,7 +85,10 @@ export function showHtmlDialog(
         width: size.width, height: Math.round(size.height), useContentSize: true,
         frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true,
         autoHideMenuBar: true, title, show: false, backgroundColor: dark ? "#151916" : "#f7fbf7",
-        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: true },
+        webPreferences: {
+          sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: true,
+          ...(options.secretFields && { preload: path.join(__dirname, "../preload/secret-dialog-preload.js") }),
+        },
       });
     } catch {
       resolve(null);
@@ -95,23 +102,34 @@ export function showHtmlDialog(
       contents.removeListener("destroyed", dismiss);
       contents.removeListener("render-process-gone", dismiss);
       if (timer) clearTimeout(timer);
+      options.signal?.removeEventListener("abort", dismiss);
       resolve(value);
       if (!window.isDestroyed()) window.destroy();
     };
     const dismiss = () => finish(null);
+    options.signal?.addEventListener("abort", dismiss, { once: true });
     if (options.timeoutMs) timer = setTimeout(dismiss, options.timeoutMs);
     contents.once("destroyed", dismiss);
     contents.once("render-process-gone", dismiss);
     window.once("closed", dismiss);
     window.webContents.once("render-process-gone", dismiss);
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    if (options.secretFields) {
+      const fieldNames = options.secretFields;
+      window.webContents.ipc.on("breadboard:secret-dialog:submit", (event, value: unknown) => {
+        if (event.senderFrame !== window.webContents.mainFrame || !value || typeof value !== "object") return;
+        const values = value as Record<string, unknown>;
+        if (fieldNames.some(name => typeof values[name] !== "string" || values[name].length > 1024)) return;
+        finish(Object.fromEntries(fieldNames.map(name => [name, values[name] as string])));
+      });
+    }
     // The form "submits" to an address that is never loaded: the navigation is
     // the only channel, so this page needs no preload or IPC.
     window.webContents.on("will-navigate", (event, url) => {
       event.preventDefault();
       if (!url.startsWith(SUBMIT)) return;
       const parsed = new URL(url);
-      finish(parsed.pathname === "/ok" ? Object.fromEntries(parsed.searchParams) : null);
+      finish(!options.secretFields && parsed.pathname === "/ok" ? Object.fromEntries(parsed.searchParams) : null);
     });
     const place = (height: number) => {
       window.setContentSize(size.width, Math.round(height));
@@ -123,7 +141,7 @@ export function showHtmlDialog(
       );
     };
     const html = `<!doctype html><html data-theme="${dark ? "dark" : "light"}"><meta charset="utf-8"><title>${escapeHtml(title)}</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action ${SUBMIT}">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action ${options.secretFields ? "'none'" : SUBMIT}">
 <style>${DIALOG_STYLE}</style>
 <h1>${escapeHtml(title)}</h1>
 ${body}
@@ -158,6 +176,22 @@ export function showFormDialog(
   { width: 420, height: 160 + fields.length * 58 + Math.min(message.length, 400) / 2 }, { fit: true });
 }
 
+/** An app-controlled form whose values never travel in a URL. */
+export function showSecretFormDialog(
+  contents: WebContents,
+  title: string,
+  message: string,
+  fields: readonly Field[],
+  submit: string,
+  signal?: AbortSignal,
+): Promise<Record<string, string> | null> {
+  const inputs = fields.map((field, index) => `<label>${escapeHtml(field.label)}
+    <input name="${escapeHtml(field.name)}" type="${field.type ?? "text"}" autocomplete="off" maxlength="1024" ${index === 0 ? "autofocus" : ""}></label>`).join("");
+  return showHtmlDialog(contents, title, `<form autocomplete="off"><p>${escapeHtml(message)}</p>${inputs}
+<div class="row"><button type="button" data-cancel>Cancel</button><button type="submit" class="primary">${escapeHtml(submit)}</button></div></form>`,
+  { width: 440, height: 410 }, { fit: true, timeoutMs: 120_000, secretFields: fields.map(field => field.name), signal });
+}
+
 export interface ChoiceDialog {
   title: string;
   message: string;
@@ -174,6 +208,7 @@ export interface ChoiceDialog {
   modal?: boolean;
   corner?: boolean;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 /** Breadboard's replacement for a native message box. */
@@ -191,7 +226,7 @@ export async function showChoiceDialog(
 ${choice.detail ? `<p class="detail">${escapeHtml(choice.detail)}</p>` : ""}
 ${choice.checkbox ? `<label class="check"><input type="checkbox" name="checked" value="1">${escapeHtml(choice.checkbox)}</label>` : ""}
 <div class="${choice.stacked ? "col" : "row"}">${buttons}</div></form>`,
-  { width: 440, height: 220 }, { fit: true, modal: choice.modal, corner: choice.corner, timeoutMs: choice.timeoutMs });
+  { width: 440, height: 220 }, { fit: true, modal: choice.modal, corner: choice.corner, timeoutMs: choice.timeoutMs, signal: choice.signal });
   const response = Number(answer?.response);
   return answer && Number.isInteger(response) && response >= 0 && response < choice.buttons.length
     ? { response, checked: answer.checked === "1" }

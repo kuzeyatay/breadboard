@@ -100,7 +100,20 @@ test('shortcuts drag across rows, persist, sync and keep Add shortcut fixed at t
   const grid=page.locator('.browser-quick-links'),links=grid.locator('[data-shortcut-url]'),add=grid.getByRole('button',{name:'Add shortcut',exact:true});
   const names=()=>links.evaluateAll(nodes=>nodes.map(n=>n.innerText.trim()));
   const target=name=>grid.getByRole('button',{name,exact:true});
+  const fillShortcut=async(name,url)=>{
+    // The dialog focuses Name on the first frame. If we switch inputs
+    // before that frame, the website can be typed into the name field.
+    const label=page.getByLabel('Name',{exact:true}),website=page.getByLabel('Website',{exact:true});
+    await expect(label).toBeFocused();
+    await label.fill(name);
+    await website.fill(url);
+    await expect(label).toHaveValue(name);
+    await expect(website).toHaveValue(url);
+  };
   const fixedAdd=async()=>{
+    // Hover lifts the button by 2px. A drag onto Add or a viewport resize
+    // can leave the pointer on it, so measure the settled grid at rest.
+    await page.mouse.move(1,1);
     // Resize and pointer-release CSS transitions settle asynchronously. Read
     // both rectangles in one frame rather than mixing two viewport layouts.
     await expect.poll(()=>grid.evaluate(node=>{
@@ -129,7 +142,7 @@ test('shortcuts drag across rows, persist, sync and keep Add shortcut fixed at t
   if(process.env.BREADBOARD_SHORTCUT_SCREENSHOTS){fs.mkdirSync(process.env.BREADBOARD_SHORTCUT_SCREENSHOTS,{recursive:true});await page.screenshot({path:path.join(process.env.BREADBOARD_SHORTCUT_SCREENSHOTS,'shortcuts-narrow.png')});}
   await page.setViewportSize({width:1440,height:900});await fixedAdd();
   if(process.env.BREADBOARD_SHORTCUT_SCREENSHOTS)await page.screenshot({path:path.join(process.env.BREADBOARD_SHORTCUT_SCREENSHOTS,'shortcuts-wide.png')});
-  await add.click();await page.getByLabel('Name',{exact:true}).fill('Example');await page.getByLabel('Website',{exact:true}).fill('example.org');
+  await add.click();await fillShortcut('Example','example.org');
   await page.locator('dialog').getByRole('button',{name:'Add shortcut',exact:true}).click();await expect(links).toHaveCount(9);await fixedAdd();
   await page.waitForTimeout(300);await target('GitHub').click();assert.equal((await page.evaluate(()=>window.navigations)).at(-1),'https://github.com');
   const beforeRestart=await names();const restarted=http.createServer(handler);await new Promise(r=>restarted.listen(0,'127.0.0.1',r));t.after(()=>{restarted.closeAllConnections();restarted.close()});
@@ -147,7 +160,7 @@ test('shortcuts drag across rows, persist, sync and keep Add shortcut fixed at t
   const originalIndex=(await names()).indexOf('GitHub');
   await menu('GitHub');await action('Edit shortcut').click();
   await expect(page.getByLabel('Name',{exact:true})).toHaveValue('GitHub');
-  await page.getByLabel('Name',{exact:true}).fill('Code');await page.getByLabel('Website',{exact:true}).fill('https://github.com/explore');
+  await fillShortcut('Code','https://github.com/explore');
   await page.locator('dialog').getByRole('button',{name:'Save changes'}).click();
   await expect(target('Code')).toBeVisible();assert.equal((await names()).indexOf('Code'),originalIndex);
   assert.equal(await target('Code').getAttribute('data-shortcut-url'),'https://github.com/explore');
@@ -171,7 +184,7 @@ test('shortcuts drag across rows, persist, sync and keep Add shortcut fixed at t
   await menu('Code');await action('Open').click();assert.equal((await page.evaluate(()=>window.navigations)).at(-1),'https://github.com/explore');
   await menu('Code');await page.keyboard.press('Escape');await expect(page.getByRole('menu')).toHaveCount(0);
   // Deleted built-ins can be restored with Add shortcut.
-  await add.click();await page.getByLabel('Name',{exact:true}).fill('Inbox');await page.getByLabel('Website',{exact:true}).fill('mail.google.com');
+  await add.click();await fillShortcut('Inbox','mail.google.com');
   await page.locator('dialog').getByRole('button',{name:'Add shortcut',exact:true}).click();await expect(target('Inbox')).toBeVisible();await fixedAdd();
   const changed=await names();await page.goto(`http://127.0.0.1:${restarted.address().port}`);await expect.poll(names).toEqual(changed);
   await page.goto(base+'/?owner=two@test.local');await expect.poll(names).toEqual([...initial,'Example']);
@@ -179,7 +192,7 @@ test('shortcuts drag across rows, persist, sync and keep Add shortcut fixed at t
   custom=Array.from({length:8},(_,i)=>({title:'Custom '+i,url:'https://custom'+i+'.example/'}));
   await page.reload();await expect(target('Custom 7')).toHaveAttribute('draggable','true');
   await menu('Custom 0');await action('Delete shortcut').click();await expect(target('Custom 0')).toHaveCount(0);
-  await add.click();await page.getByLabel('Name',{exact:true}).fill('Replacement');await page.getByLabel('Website',{exact:true}).fill('replacement.example');
+  await add.click();await fillShortcut('Replacement','replacement.example');
   await page.locator('dialog').getByRole('button',{name:'Add shortcut',exact:true}).click();await expect(target('Replacement')).toBeVisible();
   assert.equal(custom.length,8,'deleting a custom shortcut frees a slot');await fixedAdd();
   assert.deepEqual(errors,[]);

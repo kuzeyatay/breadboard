@@ -289,16 +289,16 @@ test("the rail speaks row indices, not message indices", () => {
   // first delegated agent run onward.
   const text = source("src/app/gardens/[clusterSlug]/workspace-client.tsx");
   assert.match(text, /function buildTranscriptRows/);
+  assert.match(text, /const transcriptRows = useMemo\(\(\) => buildTranscriptRows\(messages\), \[messages\]\)/);
+  assert.equal((text.match(/buildTranscriptRows\(messages\)/g) ?? []).length, 1,
+    "the jump list, rail and input history share one projection");
   assert.match(
     text,
-    /buildTranscriptRows\(messages\)\.flatMap\(\(row, rowIndex\)/,
+    /transcriptRows\.flatMap\(\(row, rowIndex\)/,
     "rail items are numbered off the rows the virtualizer draws",
   );
-  // The transcript and the rail agree because they call the same builder.
-  assert.ok(
-    (text.match(/buildTranscriptRows\(/g) ?? []).length >= 3,
-    "the definition and both readers must share the same row projection",
-  );
+  assert.match(text, /const transcriptRows = buildTranscriptRows\(messages, corrections\)/);
+  assert.match(text, /<VirtualizedMessageList[^>]*items=\{transcriptRows\}/);
 });
 
 test("the virtualized list lends the rail a way to aim at one row", () => {

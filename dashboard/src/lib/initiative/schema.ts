@@ -165,6 +165,7 @@ export function ensureInitiativeSchema(db: Db): void {
     }
   };
   add("morning_brief", "INTEGER NOT NULL DEFAULT 1");
+  add("brief_on_activity", "INTEGER NOT NULL DEFAULT 0");
   add("call_first", "INTEGER NOT NULL DEFAULT 0");
   // Whether the owner picked the mode themselves. Until they do, the mode is
   // the product default (on), whatever an earlier build wrote into the row.

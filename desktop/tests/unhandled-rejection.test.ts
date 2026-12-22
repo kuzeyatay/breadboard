@@ -1,5 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import {
   AppLifecycle,
   DESKTOP_RUNTIME_EXIT_TIMEOUTS,
@@ -97,4 +101,50 @@ test("non-Error object rejections are classified without serializing their field
 
   assert.doesNotMatch(guard.diagnostics[0] ?? "", /must-not-be-written|token/);
   assert.match(guard.diagnostics[0] ?? "", /non-Error \[object Object\]/);
+});
+
+test("rejection handling never consults an object's toStringTag or Proxy traps", () => {
+  const guard = harness();
+  let touched = false;
+  const response = { get [Symbol.toStringTag]() { touched = true; return "private"; } };
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  for (const reason of [response, revoked.proxy, null, Symbol("private")]) guard.reject(reason);
+  assert.equal(touched, false);
+  assert.equal(guard.diagnostics.length, 4);
+  assert.doesNotMatch(guard.diagnostics.join(" "), /private/);
+});
+
+test("fatal desktop errors are reported once before exit even if logging and Runtime cleanup throw", t => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "bb-fatal-test-"));
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true, maxRetries: 5 }));
+  const program = `
+    const [lifeFile, reportsFile, root, kind] = process.argv.slice(1);
+    const life = new (require(lifeFile).AppLifecycle)("fixture", false);
+    life.crashReports = new (require(reportsFile).CrashReports)({ root, version: "fixture" });
+    life.logs = { forService() { throw new Error("log closed"); } };
+    life.runtime = { terminateNow() { throw new Error("already closed"); } };
+    life.registerFatalExitGuards();
+    const error = Object.assign(new TypeError("private message"), { code: "EPIPE" });
+    Object.defineProperty(error, "stack", { get() { throw new Error("bad formatter"); } });
+    if (kind === "rejection") Promise.reject(error);
+    else if (kind === "null") throw null;
+    else throw error;
+  `;
+  for (const kind of ["uncaught", "null", "rejection"]) {
+    const root = path.join(parent, kind);
+    const child = spawnSync(process.execPath, ["-e", program, require.resolve("../src/main/app-lifecycle"),
+      require.resolve("../src/main/crash-reports"), root, kind], { encoding: "utf8", timeout: 15_000, windowsHide: true });
+    assert.equal(child.status, 1, child.error?.message ?? child.stderr);
+    const directory = path.join(root, "Breadboard");
+    const files = fs.readdirSync(directory);
+    assert.equal(files.length, 1);
+    const text = fs.readFileSync(path.join(directory, files[0]!), "utf8");
+    const report = JSON.parse(text);
+    assert.equal(report.reason, kind === "rejection" ? "unhandledRejection" : "uncaughtException");
+    assert.equal(report.errorKind, kind === "null" ? "non-Error (null)" : "TypeError");
+    assert.equal(report.errorCode, kind === "null" ? undefined : "EPIPE");
+    assert.deepEqual(report.stack, []);
+    assert.doesNotMatch(text, /private|bad formatter|log closed|already closed/);
+  }
 });

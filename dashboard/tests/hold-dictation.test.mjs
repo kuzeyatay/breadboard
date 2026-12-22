@@ -41,6 +41,26 @@ test('release while permission is pending stops the late stream and never record
   assert.equal(f.recordings.length, 0); assert.equal(f.stopped.length, 1);
   assert.equal(f.reports[0].type, 'error');
 });
+test('a stuck permission prompt releases priority and cannot record over a later hold', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let held = 0, requests = 0;
+  const first = deferred();
+  const f = fixture({ holdPriority: () => { held++; return () => { held--; }; },
+    microphone: () => ++requests === 1 ? first.promise : Promise.resolve(f.stream) });
+  const old = f.recorder.start(1);
+  t.mock.timers.tick(15_000);
+  await tick();
+  assert.equal(held, 0);
+  assert.match(f.reports[0].message, /Microphone timed out/);
+  await f.recorder.start(2);
+  first.resolve({ late: true });
+  await old;
+  assert.deepEqual(f.stopped, [{ late: true }]);
+  assert.equal(held, 1);
+  assert.equal(f.recordings.length, 1);
+  assert.equal(f.recordings[0].state, 'recording');
+  f.recorder.cancel();
+});
 test('cancelled transcription cannot insert into a new focus or newer session', async () => {
   const result = deferred(); let signal;
   const f = fixture({ transcribe: async (_blob, s) => { signal = s; return result.promise; } });
@@ -138,17 +158,34 @@ test('local capture and unavailable live transport stop loading while the backup
   }
 });
 
-test('live words and corrections appear during the hold and a complete send command submits immediately', async () => {
+test('live corrections appear during the hold and only a confirmed send command submits immediately', async () => {
   const f = liveFixture(); await f.recorder.start(9); f.opened.resolve(f.voice); await tick();
   for (const text of ['Hello', 'Hello', 'Hello there', 'Hello café.', 'Hello café. Send']) f.transcript(text);
   assert.deepEqual(f.reports, ['Hello', 'Hello there', 'Hello café.'].map(text => ({ type: 'preview', id: 9, text })));
   assert.equal(f.recordings[0].state, 'recording');
   f.transcript('Hello café! Send message.', false);
+  assert.equal(f.recordings[0].state, 'recording');
+  assert.equal(f.reports.some(report => report.type === 'finish'), false);
+  f.transcript('Hello café! Send message.', true);
   assert.deepEqual(f.reports.at(-1), { type: 'result', id: 9, text: 'Hello café!', submit: true });
   assert.equal(f.recordings[0].state, 'inactive');
   assert.equal(f.calls.includes('final'), false, 'recognized command does not wait for a final turn');
   f.closed.resolve(); await tick();
   const count = f.reports.length; f.transcript('stale callback'); assert.equal(f.reports.length, count);
+});
+
+test('a rejected login reports the account fix and never replays the recording', async () => {
+  for (const status of [401, 403]) {
+    const f = liveFixture();
+    await f.recorder.start(42);
+    f.opened.reject(Object.assign(new Error('Reconnect your OpenAI account in Breadboard Accounts.'), { status }));
+    await tick();
+    f.recorder.stop(42);
+    await tick();
+    assert.deepEqual(f.reports, [{ type: 'error', id: 42, message: 'Reconnect your OpenAI account in Breadboard Accounts.' }]);
+    assert.equal(f.calls.some(call => call.startsWith('fallback:')), false);
+    assert.equal(f.stopped.length, 1);
+  }
 });
 
 test('retracted previews and cancellation cannot insert stale or disconnected recognition', async () => {
@@ -164,18 +201,18 @@ test('automatic punctuation in a spoken command is withheld and submits the live
   const f = liveFixture(); await f.recorder.start(14); f.opened.resolve(f.voice); await tick();
   for (const text of ['Words appear', 'Words appear while speaking.', 'Words appear while speaking. Send.', 'Words appear while speaking. Send. Messag']) f.transcript(text);
   assert.deepEqual(f.reports, ['Words appear', 'Words appear while speaking.'].map(text => ({ type: 'preview', id: 14, text })));
-  f.transcript('Words appear while speaking. Send. Message.');
-  f.transcript('Words appear while speaking. Send. Message.');
+  f.transcript('Words appear while speaking. Send. Message.', true);
+  f.transcript('Words appear while speaking. Send. Message.', true);
   f.closed.resolve(); await tick();
   assert.deepEqual(f.reports.filter(report => report.type === 'result'), [{ type: 'result', id: 14, text: 'Words appear while speaking.', submit: true }]);
   assert.equal(f.calls.some(call => call.startsWith('fallback:')), false);
 });
 
-test('a recognized send command finishes synchronously while held or released, with or without a provider final', async () => {
-  for (const released of [false, true]) for (const final of [false, true]) {
+test('a confirmed send command finishes synchronously while held or released', async () => {
+  for (const released of [false, true]) {
     const f = liveFixture(); await f.recorder.start(14); f.opened.resolve(f.voice); await tick();
     if (released) { f.recorder.stop(14); await tick(); }
-    f.transcript('Keep every final word. Send message.', final);
+    f.transcript('Keep every final word. Send message.', true);
     assert.deepEqual(f.reports.at(-1), { type: 'result', id: 14, text: 'Keep every final word.', submit: true }, 'Enter request is emitted in the recognition callback, before any pending promises resolve');
     f.transcript('Keep every final word. Send message.', true);
     f.transcript('More words after the command', false);
@@ -197,7 +234,7 @@ test('a recognized send command finishes synchronously while held or released, w
 test('a send command bypasses unfinished provider setup and a delayed recorder stop event', async () => {
   const f = liveFixture(); await f.recorder.start(17); await tick();
   f.recordings[0].stop = function () { this.state = 'inactive'; };
-  f.transcript('Keep the entire sentence. Send message.', false);
+  f.transcript('Keep the entire sentence. Send message.', true);
   assert.deepEqual(f.reports, [
     { type: 'finish', id: 17 },
     { type: 'result', id: 17, text: 'Keep the entire sentence.', submit: true },
@@ -211,6 +248,8 @@ test('a send command bypasses unfinished provider setup and a delayed recorder s
 
 test('completed interior or quoted command mentions do not stop dictation', async () => {
   const f = liveFixture(); await f.recorder.start(15); f.opened.resolve(f.voice); await tick();
+  f.transcript('I will send message', false);
+  assert.equal(f.recordings[0].state, 'recording', 'a provisional command can still be part of an ordinary sentence');
   f.transcript('I will send message details tomorrow.', true);
   f.transcript('The button says "send message".', true);
   assert.equal(f.recordings[0].state, 'recording');
@@ -334,9 +373,12 @@ test('voice priority lasts through provider cleanup and is released on failure o
   const denied = liveFixture({ holdPriority: () => { held++; return () => held--; } });
   await denied.recorder.start(21);
   denied.opened.reject(Object.assign(new Error('Voice connections are busy.'), { status: 429 })); await tick();
-  assert.equal(denied.recordings[0].state, 'inactive');
-  assert.deepEqual(denied.reports, [{ type: 'error', id: 21, message: 'Voice connections are busy.' }]);
+  assert.equal(denied.recordings[0].state, 'recording', 'a busy live service cannot cut off a working microphone');
+  assert.deepEqual(denied.reports, []);
   assert.equal(denied.calls.some(c => c.startsWith('fallback:')), false);
+  assert.equal(held, 1);
+  denied.recorder.stop(21); await tick();
+  assert.deepEqual(denied.reports, [{ type: 'result', id: 21, text: 'Backup words.', submit: true }]);
   assert.equal(held, 0);
 });
 

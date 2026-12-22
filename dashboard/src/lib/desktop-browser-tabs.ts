@@ -82,6 +82,7 @@ export interface DesktopTabsState {
   groups?: DesktopTabGroup[];
   savedGroups?: Array<DesktopTabGroup & { tabCount: number }>;
   windowFocused?: boolean;
+  windowMinimized?: boolean;
   /** Focused and someone is actually there (recent input, or pointer on this window's screen). */
   windowAttended?: boolean;
   /** Windows can show this account's notifications while the PC is in use. */
@@ -128,7 +129,14 @@ export interface DesktopBrowserExtension {
   name: string;
   version: string;
   iconUrl?: string;
-  action?: { title: string; badge: string; menus: Array<{id: string; title: string; checked?: boolean}> };
+  hasOptions?: boolean;
+  action?: {
+    title: string;
+    badge: string;
+    shortcut?: string;
+    menusOnly?: boolean;
+    menus: Array<{id: string; title: string; checked?: boolean}>;
+  };
 }
 
 export const TAB_GROUP_COLORS = {
@@ -242,6 +250,7 @@ type DesktopTabsAction =
   | { type: "browser-toolbar-error"; open: boolean; bottom?: number }
   | { type: "browser-extension-load" }
   | { type: "browser-extension-action"; id: string; menuId?: string }
+  | { type: "browser-extension-options"; id: string }
   | { type: "browser-extension-reload"; id: string }
   | { type: "browser-extension-remove"; id: string };
 
@@ -268,7 +277,7 @@ interface DesktopNavigationBridge {
   getBrowserShortcuts?: (ownerKey: string) => Promise<DesktopBrowserBookmark[] | null>;
   setBrowserShortcuts?: (ownerKey: string, shortcuts: DesktopBrowserBookmark[]) => Promise<boolean>;
   getBrowserRecentSearches?: (ownerKey: string) => Promise<string[] | null>;
-  getBrowserHistory?: () => Promise<DesktopBrowserHistorySnapshot>;
+  getBrowserHistory?: (scope?: "suggestions") => Promise<DesktopBrowserHistorySnapshot>;
   browserHistoryCommand?: (command: DesktopBrowserHistoryCommand) => Promise<boolean>;
   onBrowserHistoryChanged?: (listener: () => void) => () => void;
   setBrowserRecentSearches?: (ownerKey: string, searches: string[]) => Promise<boolean>;
@@ -353,7 +362,7 @@ export function browserHistoryControl() {
   const desktop = bridge();
   if (!desktop?.getBrowserHistory || !desktop.browserHistoryCommand || !desktop.onBrowserHistoryChanged) return null;
   return {
-    read: () => desktop.getBrowserHistory!(),
+    read: (scope?: "suggestions") => scope ? desktop.getBrowserHistory!(scope) : desktop.getBrowserHistory!(),
     command: (command: DesktopBrowserHistoryCommand) => desktop.browserHistoryCommand!(command),
     subscribe: (listener: () => void) => desktop.onBrowserHistoryChanged!(listener),
   };
@@ -769,8 +778,9 @@ export type DesktopTabKind =
   | "page";
 
 const ROUTE_LABELS: Record<string, { label: string; kind: DesktopTabKind }> = {
-  // The dashboard became the Terminal; its old address still opens it.
+  // /new-tab and /dashboard are the Terminal's old addresses; both forward to /terminal.
   "": { label: "Terminal", kind: "new" },
+  terminal: { label: "Terminal", kind: "new" },
   dashboard: { label: "Terminal", kind: "new" },
   "new-tab": { label: "Terminal", kind: "new" },
   "ai-tabs": { label: "AI tabs", kind: "page" },

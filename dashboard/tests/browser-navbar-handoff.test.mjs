@@ -16,6 +16,8 @@ const stubs = {
     export const DesktopTabIdentityContext = createContext(undefined);
     let state = null;
     export const setState = (next) => { state = next; };
+    export const useDesktopTabsReady = () => state !== null;
+    export const useDesktopToolbarTarget = () => state && { targetTabId: state.selfId ?? state.activeId };
     export const useDesktopTabs = () => state;`,
   "@/app/components/hermes/use-chat-greeting": `export const useChatGreeting = () => ({
     ready: false,
@@ -101,7 +103,7 @@ function toolbar(html) {
 
 test("plus preserves the outgoing browser navbar and grass/flowers while a non-browser tab loads", () => {
   const before = toolbar(render(browserTab));
-  const after = toolbar(render({ id: 3, title: "New tab", url: "/new-tab", loading: true }));
+  const after = toolbar(render({ id: 3, title: "New tab", url: "/terminal", loading: true }));
   assert.match(after, /class="grassBed"/);
   assert.match(after, /class="flowerHead"/);
   assert.match(after, /aria-label="Browser navigation"/);
@@ -117,7 +119,7 @@ test("switching between browser tabs does not change the retained page's address
 });
 
 test("a browser created in the background renders its own toolbar on its first snapshot", () => {
-  const html = render({ id: 1, title: "Dashboard", url: "/dashboard", loading: false });
+  const html = render({ id: 1, title: "Dashboard", url: "/terminal", loading: false });
   assert.match(html, /aria-label="Browser navigation"/);
   assert.doesNotMatch(html, /Starting Browser…/);
 });

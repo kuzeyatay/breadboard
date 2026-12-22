@@ -69,7 +69,8 @@ export default function SettingsMessagingNotifications({ channel, connected }: {
             Send notifications via {label}
           </label>
           <p id={descriptionId} className="mt-1 text-xs leading-relaxed text-[var(--ink-muted)]">
-            Get Breadboard questions, response alerts and Learn updates in your private chat.
+            When you’re away, get questions, approval requests, results and Learn updates in your private chat.
+            Review approvals in Breadboard on your computer.
           </p>
         </div>
         <button

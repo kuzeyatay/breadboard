@@ -245,21 +245,27 @@ function recentRequests(shared, classify) {
 function responds(port, timeoutMs) {
   return new Promise(resolve => {
     let settled = false;
+    let request;
     const finish = value => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      request.destroy();
+      request?.destroy();
       resolve(value);
     };
-    const request = http.get({ host: "127.0.0.1", port, path: "/api/health", agent: false }, response => {
-      response.resume();
-      // An HTTP error still proves the event loop is serving. Do not restart
-      // a responsive workspace because another dependency is unhealthy.
-      finish(true);
-    });
     const timer = setTimeout(() => finish(false), timeoutMs);
-    request.on("error", () => finish(false));
+    try {
+      request = http.get({ host: "127.0.0.1", port, path: "/api/health", agent: false }, response => {
+        response.resume();
+        // An HTTP error still proves the event loop is serving. Do not restart
+        // a responsive workspace because another dependency is unhealthy.
+        finish(true);
+      });
+      request.on("error", () => finish(false));
+    } catch {
+      // A synchronous socket allocation error must not end the probe loop.
+      finish(false);
+    }
   });
 }
 
@@ -271,6 +277,35 @@ const mb = bytes => `${Math.round(bytes / 1048576)} MB`;
 function record(text) {
   const line = `${new Date().toISOString()} pid=${process.pid} ${text}\n`;
   appendDiagnostic(dashboardLogPath("dashboard-watchdog.log"), line);
+}
+
+// Inspector shutdown can block the probe thread itself. Keep the backup
+// timer in a separate process, tied to this dashboard's private IPC channel.
+// If the dashboard exits first, retire the timer before its PID can be reused.
+export function armDashboardRecovery(timeoutMs) {
+  const unavailable = () => record("Recovery timer unavailable. The probe will stop the stalled process directly.");
+  try {
+    const timer = spawn(process.execPath, ["-e", `
+      const owner = Number(process.argv[1]);
+      if (!process.connected || process.ppid !== owner) process.exit(0);
+      const timer = setTimeout(() => {
+        if (process.connected && process.ppid === owner) {
+          try { process.kill(owner, "SIGKILL"); } catch {}
+        }
+        process.exit(0);
+      }, Number(process.argv[2]));
+      process.once("disconnect", () => clearTimeout(timer));
+    `, String(process.pid), String(timeoutMs)], {
+      windowsHide: true, stdio: ["ignore", "ignore", "ignore", "ipc"],
+      env: { SystemRoot: process.env.SystemRoot, ELECTRON_RUN_AS_NODE: "1" },
+    });
+    timer.on("error", unavailable);
+    timer.channel?.unref();
+    timer.unref();
+    return timer;
+  } catch {
+    unavailable();
+  }
 }
 
 /** What the stalled main thread is doing. Inspector messages reach a busy
@@ -387,11 +422,10 @@ if (!isMainThread && workerData?.port) {
         // by 2026-11-16 logged the header above and then neither a stack nor a kill,
         // the last one for twelve minutes. So the kill is armed first, in a process
         // that shares nothing with this one.
-        try {
-          spawn(process.execPath, ["-e", `setTimeout(() => { try { process.kill(${process.pid}, "SIGKILL"); } catch {} }, ${timeoutMs + 2_000})`],
-            { detached: true, stdio: "ignore", windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } }).unref();
-        } catch { /* the kill below is still tried */ }
-        record(await mainThreadSnapshot(timeoutMs));
+        const timer = armDashboardRecovery(timeoutMs + 2_000);
+        // Never block on the inspector without a backup if process creation
+        // already failed (e.g. Windows denied a spawn under commit pressure).
+        if (timer?.pid) record(await mainThreadSnapshot(timeoutMs));
         // process.exit in a worker only exits that thread. Terminate this one
         // service process; its existing supervisor reaps it and restarts it.
         process.kill(process.pid, "SIGKILL");

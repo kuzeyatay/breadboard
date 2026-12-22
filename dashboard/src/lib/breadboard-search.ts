@@ -26,7 +26,7 @@ export interface BreadboardSearchResponse {
 }
 
 export const SEARCH_PLACES = [
-  { title: "Terminal", href: "/new-tab", context: "Gardens, chats, search, and recent work" },
+  { title: "Terminal", href: "/terminal", context: "Gardens, chats, search, and recent work" },
   { title: "Plan", href: "/plan", context: "Projects, tasks, boards, and to-dos" },
   { title: "Organization", href: "/buzz", context: "Buzz, teams, rooms, and messages" },
   { title: "Calendar", href: "/plan?view=calendar", context: "Events, meetings, and schedule" },

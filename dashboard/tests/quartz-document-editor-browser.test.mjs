@@ -74,6 +74,9 @@ async function fixture(run, body = 'First paragraph.\n\nSecond paragraph.\n', op
       }
       if (route.request().method() === 'PATCH') {
         const patch = route.request().postDataJSON(); saves.push(patch);
+        if (options.busyOnce && saves.length === 1) return route.fulfill({ status: 409, json: {
+          code: 'GARDEN_MUTATION_BUSY', retryable: true, retryAfterMs: 100, error: 'Garden is busy with another write.',
+        } });
         if (fail) return route.fulfill({ status: 503, json: { error: 'Offline' } });
         if (options.pauseSaves) await new Promise(resolve => pendingSaves.push(resolve));
         if (patch.baseRevision !== document.revision) return route.fulfill({ status: 409, json: { ...document, error: 'Changed elsewhere' } });
@@ -128,6 +131,17 @@ test('source mode applies and undo restores the document', async () => fixture(a
   await frame.locator('.ProseMirror h2').waitFor(); await flush(frame); assert.match(document.body, /^## New heading/);
   await page.keyboard.press('Control+z'); await frame.locator('.ProseMirror p').filter({ hasText: 'First paragraph.' }).waitFor();
 }));
+test('a busy Garden automatically saves the draft without conflict controls', async () => fixture(async ({ page, frame, document, saves }) => {
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.type('Keep this edit. ');
+  await page.keyboard.press('Control+s');
+  await saved(frame);
+  assert.equal(saves.length, 2);
+  assert.deepEqual(saves[1], saves[0]);
+  assert.match(document.body, /^Keep this edit\. First/);
+  assert.equal(await frame.getByRole('button', {name:'Keep my version'}).count(), 0);
+  assert.equal(await frame.getByRole('button', {name:'Retry save'}).count(), 0);
+}, undefined, {busyOnce:true}));
 test('network failures and conflicts preserve the local draft', async () => fixture(async ({ page, frame, document, fail }) => {
   fail(true); await page.keyboard.press('Control+Home'); await page.keyboard.type('Mine '); await page.keyboard.press('Control+s');
   await frame.getByRole('button', { name: 'Retry save' }).waitFor(); assert.match(await draft(frame), /Mine First/);

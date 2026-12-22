@@ -9,13 +9,16 @@ import * as blobs from "../src/lib/conversations/document-blob-store.ts";
 import * as readings from "../src/lib/conversations/document-reading-store.ts";
 import * as formats from "../src/lib/document-attachments.ts";
 import { fileContentResponse } from "../src/lib/file-content-response.ts";
-import { readPdfAttachment } from "../src/lib/pdf-attachment-reader.ts";
+import { readPdfWithConversion } from "../src/lib/pdf-attachment-reader.ts";
+import { pagedGardenReading, unpagedGardenReading } from "../src/lib/reader-markdown.ts";
 import * as gardenReading from "../src/lib/pdf-garden-reading.ts";
 import { ApiError } from "../src/lib/hermes/route-core.ts";
 import { isSpiceNetlistArtifact } from "../src/lib/netlist-viewer/format.ts";
 import { explainFailure } from "../src/lib/failure-explanations.ts";
 
 const uploadScope = {
+  pagedGardenReading, unpagedGardenReading,
+  db: { prepare: () => ({ all: () => [] }) },
   STORE_ONLY_HEADER: "x-document-store-only",
   SOURCE_BLOB_HEADER: "x-document-source-blob",
   LOCAL_PATH_HEADER: "x-document-local-path",
@@ -40,7 +43,7 @@ async function pdf() {
   const document = await PDFDocument.create();
   const font = await document.embedFont(StandardFonts.Helvetica);
   document.addPage().drawText("The electric field exerts a force on a charged particle.", { font, x: 20, y: 400 });
-  document.addPage();
+  document.addPage().drawRectangle({ width: 120, height: 100 });
   return document.save();
 }
 
@@ -96,12 +99,12 @@ test("the upload handler reads scans, persists the reading, and rejects unreadab
   });
   let unavailable = false;
   const ocr = [];
-  const handler = functions("app/api/chat-attachments/documents/route.ts", ["POST", "DELETE"], {
+  const handler = functions("app/api/chat-attachments/documents/route.ts", ["POST", "DELETE", "pdfConversion", "readStoredPdf"], {
     ...blobs, ...readings, ...formats, ...gardenReading, ...uploadScope, fs, ApiError, NextResponse: Response,
     requireReadableCluster: () => { throw new Error("Unexpected Garden access"); },
     requireUserId: async () => 1,
     apiErrorResponse: error => Response.json({ code: error.code, message: error.message }, { status: error.status ?? 500 }),
-    readPdfAttachment: (bytes, options) => readPdfAttachment(bytes, { ...options, transcribe: async (_url, page) => {
+    readPdfWithConversion: (bytes, options) => readPdfWithConversion(bytes, { ...options, transcribe: async (_url, page) => {
       ocr.push(page);
       if (unavailable) throw new Error("Document reader unavailable");
       return "Handwritten notes explain that moving electric charge is current.";
@@ -137,7 +140,7 @@ test("the upload handler reads scans, persists the reading, and rejects unreadab
   unavailable = true;
   const failed = await handler.POST(request(true));
   assert.equal(failed.status, 422);
-  assert.match((await failed.json()).message, /page 1.*Document reader unavailable/);
+  assert.match((await failed.json()).message, /page [12].*Document reader unavailable/);
   assert.deepEqual(fs.readdirSync(path.join(root, "u1")), [], "an unreadable new upload must not leave a misleading attachment");
 });
 
@@ -158,11 +161,16 @@ test("Garden uploads authorize the source and reuse saved OCR through the real u
   fs.mkdirSync(path.join(garden, "sources"), { recursive: true });
   fs.mkdirSync(path.join(garden, "assets"));
   const bytes = await pdf();
-  fs.writeFileSync(path.join(garden, "assets/source.pdf"), bytes);
-  fs.writeFileSync(path.join(garden, "sources/notes.md"), '---\nsource_pdf: "/circuits/assets/source.pdf"\n---\n## Page 1\nSaved electric field explanation.\n## Page 2\nSaved transient state explanation.');
+  fs.writeFileSync(path.join(garden, "assets/notes-source.pdf"), bytes);
+  fs.writeFileSync(path.join(garden, "sources/notes.md"), '---\nsource_pdf: "/circuits/assets/notes-source.pdf"\n---\n## Page 1\nSaved electric field explanation.\n## Page 2\nSaved transient state explanation.');
   let allowed = true;
-  const handler = functions("app/api/chat-attachments/documents/route.ts", ["POST"], {
+  const handler = functions("app/api/chat-attachments/documents/route.ts", ["POST", "pdfConversion", "readStoredPdf"], {
     ...blobs, ...readings, ...formats, ...gardenReading, ...uploadScope, fs, ApiError, NextResponse: Response,
+    db: { prepare: query => ({ all: userId => {
+      assert.match(query,/WHERE user_id = \?/);
+      assert.equal(userId,1);
+      return [{slug:'circuits'}];
+    } }) },
     requireUserId: async () => 1,
     requireReadableCluster: (userId, slug) => {
       assert.equal(userId, 1); assert.equal(slug, "circuits");
@@ -170,7 +178,7 @@ test("Garden uploads authorize the source and reuse saved OCR through the real u
       return { slug };
     },
     apiErrorResponse: error => Response.json({ message: error.message }, { status: error.status ?? 500 }),
-    readPdfAttachment: (data, options) => readPdfAttachment(data, { ...options,
+    readPdfWithConversion: (data, options) => readPdfWithConversion(data, { ...options,
       transcribe: async () => assert.fail("Saved Garden OCR must prevent another OCR job"),
     }),
   });
@@ -184,6 +192,22 @@ test("Garden uploads authorize the source and reuse saved OCR through the real u
   assert.match(result.text, /\[\[Page 2\]\]\nSaved transient state explanation/);
   assert.deepEqual(result.warnings, []);
   assert.equal(readings.readStoredDocumentText({ userId: 1, blobId: result.blobId }), result.text);
+  const manual = request();
+  manual.headers.delete("referer");
+  const relinked = await (await handler.POST(manual)).json();
+  assert.equal(relinked.text, result.text);
+  assert.ok(pagedGardenReading(relinked.text));
+  // The + viewer may already have a stale plain extraction. Upgrade its
+  // reading using the verified course without uploading the bytes again.
+  readings.storeDocumentText({userId:1,blobId:relinked.blobId},'[[Page 1]]\nstale');
+  const reopened = await handler.POST(new Request("http://test/api/chat-attachments/documents", {
+    method:"POST", headers:{"x-document-filename":"renamed.pdf","x-document-source-blob":relinked.blobId,
+      "x-pdf-current-page":"2","x-pdf-ocr-pages":"[]"},
+  }));
+  const linked = await reopened.json();
+  assert.equal(linked.text, result.text);
+  assert.notEqual(linked.blobId,relinked.blobId);
+  for (const {blobId} of [linked,relinked]) blobs.removeDocumentBlob({userId:1,blobId});
   blobs.removeDocumentBlob({ userId: 1, blobId: result.blobId });
   allowed = false;
   assert.equal((await handler.POST(request())).status, 403);

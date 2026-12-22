@@ -5,7 +5,7 @@ import type { WebContents } from "electron";
 import { capturePageWithFreshFrame } from "./capture-page";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { BROWSER_SOURCE_MAX_BYTES, BROWSER_SOURCE_TIMEOUT_MS, fetchBrowserSource } from "./browser-source-download";
+import { BROWSER_SOURCE_TIMEOUT_MS, fetchBrowserSource } from "./browser-source-download";
 
 export interface BrowserTerminalAccess { port: number; token: string }
 type Target = () => WebContents | null;
@@ -139,8 +139,8 @@ export class BrowserTerminalBridge {
             new Transform({ transform(chunk, _encoding, callback) {
               try {
                 assertCurrent();
+                timer.refresh(); // Time out stalled transfers, including on slow connections.
                 bytes += chunk.length;
-                if (bytes > BROWSER_SOURCE_MAX_BYTES) throw new Error("The browser file exceeds the 64 MiB download limit.");
                 callback(null, chunk);
               } catch (error) { callback(error as Error); }
             }, flush(callback) {

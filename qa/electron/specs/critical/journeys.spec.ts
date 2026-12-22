@@ -151,7 +151,7 @@ test.describe.serial("critical actual-Electron user journeys", () => {
       await qa.page.waitForLoadState("load", { timeout: 120_000 });
       await qa.page.reload({ waitUntil: "domcontentloaded" });
       await assertAuthenticatedDashboard(qa.page);
-      expect(["/dashboard", "/new-tab"]).toContain(new URL(qa.page.url()).pathname);
+      expect(["/terminal"]).toContain(new URL(qa.page.url()).pathname);
       return {
         actual: "Local owner setup reached the dashboard and the authenticated session survived refresh.",
         evidence: [qa.diagnostics.eventLogPath],
@@ -291,7 +291,7 @@ test.describe.serial("critical actual-Electron user journeys", () => {
     qa,
   }) => {
     await Promise.all([
-      qa.page.waitForURL((url) => ["/dashboard", "/new-tab"].includes(url.pathname)),
+      qa.page.waitForURL((url) => ["/terminal"].includes(url.pathname)),
       workspaceHomeLink(qa.page).click(),
     ]);
 
@@ -368,7 +368,7 @@ test.describe.serial("critical actual-Electron user journeys", () => {
     qa,
   }) => {
     await Promise.all([
-      qa.page.waitForURL((url) => ["/dashboard", "/new-tab"].includes(url.pathname)),
+      qa.page.waitForURL((url) => ["/terminal"].includes(url.pathname)),
       workspaceHomeLink(qa.page).click(),
     ]);
     await assertAuthenticatedDashboard(qa.page, requireGarden(garden));

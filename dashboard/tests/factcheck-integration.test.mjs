@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import {
@@ -293,6 +294,29 @@ test("the pack rides the All tab rather than claiming a filter of its own", () =
     read("../src/app/components/hermes/skills-catalog-panel.tsx"),
     /bullshit/i,
   );
+});
+
+test("the supervisor's Windows workspace spelling works without allowing redirected output", async t => {
+  const workspace = temporaryWorkspace();
+  const other = temporaryWorkspace();
+  t.after(() => {
+    fs.rmSync(workspace, { recursive: true, force: true });
+    fs.rmSync(other, { recursive: true, force: true });
+  });
+  const reference = directory => runFactcheck({
+    arguments: ["reference", "RUBRIC.md"],
+    workspaceDirectory: path.toNamespacedPath(directory),
+    runtime: { cloneRoot: fileURLToPath(cloneRoot), executable: "unused", usesUv: false },
+  });
+  const result = await reference(workspace);
+  assert.equal(result.exitCode, 0);
+  assert.match(result.preview, /Source hierarchy/);
+  assert.equal(fs.statSync(path.join(workspace, result.outputPath)).size, result.outputBytes);
+  const destination = path.join(workspace, "empty");
+  fs.mkdirSync(destination);
+  fs.symlinkSync(destination, path.join(other, "factcheck"), "junction");
+  await assert.rejects(reference(other), { code: "factcheck_workspace_unavailable" });
+  assert.deepEqual(fs.readdirSync(destination), []);
 });
 
 test("the scripts run and their output is contained in the workspace", async (t) => {

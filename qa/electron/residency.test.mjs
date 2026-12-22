@@ -1,7 +1,55 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 import { stableGroup } from "../../desktop/tests/helpers/tab-resource-sampling.cjs";
 import { compare, compareBroadcasts, compareGraphics, compareMixedWorkspaces, compareQuiet, compareSurfaces, compareWorkspaces, firstClickBudget, readingWindow, returnTimings, summarize } from "./summarize-residency.mjs";
+
+test("tab presentation waits for acceptance and the requested group state", async () => {
+  const source = readFileSync(new URL("./residency.ts", import.meta.url), "utf8");
+  const { present } = await import("data:text/javascript;base64," +
+    Buffer.from(stripTypeScriptTypes(source)).toString("base64"));
+  const loose = { activeId: 1, presentedId: 1, tabs: [{ id: 1 }, { id: 2 }] };
+  const paired = { activeId: 2, presentedId: 2, groups: [{ id: "pair", split: true }],
+    tabs: loose.tabs.map(tab => ({ ...tab, groupId: "pair" })) };
+  const split = { type: "split-tabs", id: 2, targetId: 1, side: "right" };
+  const run = async (command, before, after, accepted) => {
+    let send;
+    let count = 0;
+    let clock = 0;
+    const bridge = {
+      onTabsState(next) {
+        send = next;
+        next(before);
+        return () => { count++; };
+      },
+      async tabs() {
+        clock = 2;
+        send(before);
+        clock = 5;
+        send(after);
+        clock = 10;
+        return accepted;
+      },
+      async getTabsState() { return after; },
+    };
+    const page = { evaluate: (fn, input) => runInNewContext(`(${fn})(input)`, {
+      input, breadboardDesktop: bridge, performance: { now: () => clock },
+      window: { setTimeout: fn => setTimeout(fn, 500), clearTimeout },
+    }) };
+    try {
+      return await present(page, command, 2);
+    } finally { assert.equal(count, 1); }
+  };
+  await assert.rejects(run(split, loose, paired, false), /Tab command rejected/);
+  const opened = await run(split, loose, paired, true);
+  assert.equal(opened.id, 2);
+  assert.equal(opened.ms, 5);
+  const closed = await run({ type: "group-action", groupId: "pair", action: "ungroup" }, paired, loose, true);
+  assert.equal(closed.id, 1);
+  assert.equal(closed.ms, 5);
+});
 
 test("workspace trials require matched helpers, a fixed controller and every first click in order", () => {
   const group = processes => ({ processes, expectedProcesses: processes, privateBytes: 1048576 * processes });

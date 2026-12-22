@@ -14,14 +14,16 @@ import { codeOriginPrompt } from "../conversations/origin-label.ts";
 import { hermesPromptText } from "../agent-runtime/hermes-prompt.ts";
 import { selectedGardenDocumentContext, selectedGardenDocumentQuestionPrompt } from "./garden-reader.ts";
 import { agentPreferencesContext } from "../agent-preferences/store.ts";
-import { retrieveTerminalGardenGrounding, withGardenConnections } from "./terminal-garden-grounding.ts";
-import { normalizeChatTextSelectionReference } from "../chat-text-selection.ts";
+import { retrieveTerminalGardenGrounding, withGardenConnections, type TerminalGardenGrounding } from "./terminal-garden-grounding.ts";
+import { chatSelectionText, normalizeChatTextSelectionReference } from "../chat-text-selection.ts";
 import { inlineQuestionTrail } from "../conversations/inline-questions.ts";
+import { inlineReplyContext } from "../conversations/inline-replies.ts";
+import { withSelectionPair } from "../conversations/ask-here-thread.ts";
+import { gardenInventoryContext, type InventoryRequest } from "./garden-inventory.ts";
 // Compatibility adapter for the existing garden workspace chat UI.
 // It preserves that UI's SSE contract while replacing its model transport with
 // an authorized, garden-scoped Hermes session.
 
-import path from "node:path";
 import db from "../db.ts";
 import { readerClarityTurn, reviseForReader } from "../conversations/reader-clarity.ts";
 import { tidyAnswerOpening } from "../conversations/answer-opening.ts";
@@ -32,6 +34,8 @@ import { normalizeChatTokenUsage } from "../chat-token-usage.ts";
 import { requireUserId } from "../server-auth.ts";
 import { getAgentRuntimeByKind } from "../agent-runtime/runtime.ts";
 import { resolveAvailableHermesEngine } from "./model-selection.ts";
+import { DECISIONS_MODEL } from "../ai-models.ts";
+import { localChatmockBaseUrl } from "../chatmock-server.ts";
 import { selectedModelForUser } from "../selected-model.ts";
 import {
   authorizeGardenAccess,
@@ -63,7 +67,7 @@ import { GOAL_MODE_CONNECTION, GOAL_MODE_SKILL, accountGoalModeTurn, clearGoalCo
 import { scheduleGoalContinuation } from "../goal-continuation.ts";
 import { recordGoalUsageLimitWait } from "../goal-usage-limit.ts";
 import { recordTaskRecoveryOutcome, scheduleTaskRecovery } from "./task-recovery.ts";
-import { recoveryToolFailure, toolOperation, type RecoveryToolResult } from "./task-recovery-policy.ts";
+import { recoveryToolFailure, recoveryOperation, type RecoveryToolResult } from "./task-recovery-policy.ts";
 import { isUsageLimitFailure, planUsageLimitWait, usageLimitNotice, usageLimitProvider, type UsageLimitWait } from "./usage-limit-wait.ts";
 import { readUsageLimitMeter } from "./usage-limit-meter.ts";
 import { goalCommandText, shouldAutoSelectGoal } from "./goal-intent.ts";
@@ -127,6 +131,7 @@ import { deliverCompletedHyperframes } from "../conversations/deliver-completed-
 import { loadConversationMemoryBundle } from "../conversations/memory.ts";
 import { personalTurnPrompt } from "../personal-context/resolve.ts";
 import { answerFeedbackContext } from "./answer-signals.ts";
+import { interruptedReplyContext } from "../conversations/interrupted-reply.ts";
 import { gardenInstructions } from "../garden-settings.ts";
 import {
   associateArtifactToolCall,
@@ -296,6 +301,8 @@ export async function openGardenAgentChat(
   let reservedUserOrderIndex: number;
   const submittedAttachments = parseChatAttachments(payload.attachments);
   const textSelection = normalizeChatTextSelectionReference(payload.textSelection);
+  const pageSelection = normalizeQuartzAssistantSelection(payload.selectedTextContext);
+  const selectedQuote = chatSelectionText(textSelection);
   if (suppliedClientMessageId) {
     const reserved = reserveConversationTurn({
       conversation,
@@ -303,6 +310,7 @@ export async function openGardenAgentChat(
       surface: "garden_chat",
       content: text,
       metadata: { gardenPreDispatch: true,
+        ...(payload.model === DECISIONS_MODEL ? { decisionTurn: true } : {}),
         ...(submittedAttachments.length ? { attachments: chatMessageAttachments(submittedAttachments),
           attachmentNames: submittedAttachments.map(attachment => attachment.name) } : {}),
         ...(textSelection ? { textSelection } : {}),
@@ -333,6 +341,28 @@ export async function openGardenAgentChat(
       conversationTurnWasCancelled(conversation.id, reservedClientMessageId)
     ) {
       throw new ApiError(409, "turn_cancelled", "This turn was stopped.");
+    }
+    if (payload.model === DECISIONS_MODEL) {
+      try {
+        const { answerDecisionTurn } = await import("../decisions/conversation.ts");
+        const attachments = await hydrateDocumentAttachments(userId, submittedAttachments, signal);
+        const slugs = parseSelectedDocumentSlugs(payload.selectedDocumentSlugs);
+        const root = process.env.QUARTZ_CONTENT_PATH;
+        const documents = root && slugs.length
+          ? await selectedGardenDocumentContext(root, clusterSlug, slugs, text) : "";
+        return await answerDecisionTurn({
+          conversation, clientMessageId: reservedClientMessageId, orderIndex: reservedUserOrderIndex,
+          text, attachments, personalize: payload.personalize !== false, internal: payload.internalAgentContinuation === true,
+          selectedText: [selectedQuote ?? (typeof payload.selectedText === "string" ? payload.selectedText : ""),
+            documents].filter(Boolean).join("\n\n"),
+        }, { baseURL: localChatmockBaseUrl(), signal });
+      } catch (error) {
+        failAssistantMessage({ conversationId: conversation.id, clientMessageId: reservedClientMessageId,
+          status: signal.aborted ? "aborted" : "failed",
+          error: signal.aborted ? "cancelled_by_user" : error instanceof Error ? error.message : "Decision failed.",
+          metadata: { backend: "direct-provider", model: DECISIONS_MODEL } });
+        throw error;
+      }
     }
     const planTurn = textSelection?.mode === "inline" || payload.internalAgentContinuation ? null
       : resolvePlanModeTurn({ conversationId: conversation.id, clientMessageId: reservedClientMessageId,
@@ -406,7 +436,7 @@ export async function openGardenAgentChat(
       reservationIsNew: true,
       preDispatchReserved: true,
       isInlineQuestion: textSelection?.mode === "inline" ||
-        normalizeQuartzAssistantSelection(payload.selectedTextContext)?.mode === "inline",
+        pageSelection?.mode === "inline",
     })) {
       conversation =
         (await generateAndApplyConversationTitle({
@@ -812,9 +842,10 @@ export async function openGardenAgentChat(
       surface: "garden_chat", temporary: conversation.temporary, personalize: payload.personalize !== false,
       internal: payload.internalAgentContinuation === true,
       suppliedSubject: Boolean(attachments.length || selectedSlugs.length || textSelection || page || payload.selectedTextContext || payload.selectedText),
+      hasConversation: priorRequests.length > 0,
     };
     const personalizeGardens = personalQuery.personalize && !personalQuery.temporary && !personalQuery.internal;
-    const earlierChats = earlierChatContext({ ...personalQuery, fast: payload.voice === true }).catch(() => "");
+    const earlierChats = earlierChatContext({ ...personalQuery, selectedQuote, fast: payload.voice === true }).catch(() => "");
     const webGroundingVerdict = await adjudicateWebGrounding({ userId,
       request: resolved.userText || text,
       plannerRequired: prepared.plan.requiresWebEvidence,
@@ -980,6 +1011,7 @@ export async function openGardenAgentChat(
     });
     const documents = await prepareDocumentContext({
       userId,
+      question: resolved.userText || text,
       conversationId: conversation.public_id,
       attachments,
       garden: { clusterSlug, selectedDocumentSlugs: selectedSlugs },
@@ -996,13 +1028,24 @@ export async function openGardenAgentChat(
         : [];
     const personalEvidence = personalTurnPrompt({ ...personalQuery, query: text, focus: page?.title });
     const activity = recentActivityContext({ ...personalQuery, allowedTools: decision.allowedTools });
-    const gardenSourceInventory = gardenSourceInventoryContext(clusterSlug);
+    const selectionText = selectedQuote ?? pageSelection?.text ??
+      (typeof payload.selectedText === "string" ? payload.selectedText : undefined);
+    const gardenSourceInventory = gardenSourceInventoryContext(clusterSlug, {
+      request: resolved.userText || text, selectedSlugs,
+      hasAttachments: Boolean(attachments?.length), selection: selectionText,
+    });
     // Ask here submits only its current question. Reconnect it to the selected
     // branch for explanation and recall without changing the tool plan.
+    const studyMessages = textSelection?.mode === "inline"
+      ? withSelectionPair(memory.recentMessages, conversation.id, reservedUserOrderIndex, textSelection.sourceMessageId)
+      : memory.recentMessages;
     const inlineBranch = textSelection?.mode === "inline"
-      ? inlineQuestionTrail(memory.recentMessages, conversation.id, reservedUserOrderIndex, textSelection.sourceMessageId)
+      ? inlineQuestionTrail(studyMessages, conversation.id, reservedUserOrderIndex, textSelection.sourceMessageId)
       : undefined;
-    const gardenGrounding = await retrieveTerminalGardenGrounding({
+    const resume = payload.internalAgentContinuation || selectionText || attachments?.length || selectedSlugs?.length
+      ? "" : interruptedReplyContext(text, conversation, reservedUserOrderIndex);
+    const gardenGrounding: TerminalGardenGrounding = resume
+      ? { attempted: false, sources: [], context: "" } : await retrieveTerminalGardenGrounding({
       // What was asked decides whether Garden material belongs in the turn,
       // not the reach Super Agent or YOLO added on top of it.
       userId, request: resolved.userText || text, plan: prepared.requestedPlan,
@@ -1014,12 +1057,17 @@ export async function openGardenAgentChat(
       personalize: personalizeGardens,
       bridge: personalizeGardens && payload.voice !== true,
       priorRequests: inlineBranch?.recall ?? priorRequests,
-      selection: textSelection?.quote ??
-        normalizeQuartzAssistantSelection(payload.selectedTextContext)?.text ??
-        (typeof payload.selectedText === "string" ? payload.selectedText : undefined),
+      selection: selectionText,
     });
+    const studyHistory = {
+      messages: studyMessages, conversationId: conversation.id,
+      before: reservedUserOrderIndex, selection: textSelection,
+    };
+    const replyContext = inlineReplyContext(memory.recentMessages, text, studyHistory,
+      !!runTools.memory_query && personalizeGardens && !payload.voice && !conversation.buzz_room_id);
     const runSystem = composeHermesSystemPrompt({
       commandBypass: preflight.commandBypass,
+      gardenEditApproval: preflight.gardenEditApproval,
       userId,
       surface: "garden_chat",
       decision,
@@ -1028,6 +1076,9 @@ export async function openGardenAgentChat(
       requiresWebEvidence: webGroundingVerdict.required,
       userText: resolved.userText || text,
       priorRequests: inlineBranch?.questions ?? priorRequests,
+      studyHistory: payload.internalAgentContinuation ? undefined : studyHistory,
+      pagePassage: !payload.internalAgentContinuation && !textSelection && selectionText
+        ? { quote: selectionText, prefix: pageSelection?.prefix, suffix: pageSelection?.suffix } : undefined,
       // Compatibility evidence input; original document text travels in turn context.
       suppliedEvidence: suppliedEvidenceText(documents.inlineAttachments),
       conversationPublicId: conversation.public_id,
@@ -1046,6 +1097,7 @@ export async function openGardenAgentChat(
         connectedApps.systemContext,
       ].filter(Boolean).join("\n\n"),
       additional: [
+        resume,
         payload.internalAgentContinuation === true ? "" : answerFeedbackContext(
           conversation, memory.recentMessages.filter(message => message.order_index < reservedUserOrderIndex), textSelection?.sourceMessageId,
         ),
@@ -1055,7 +1107,7 @@ export async function openGardenAgentChat(
         // is whether the material is already here.
         await gardenSourceInventory,
         gardenGrounding.context,
-        composeMemoryContext(memory, { includeProfile: false, deduplicateRuntimeHistory: true }),
+        composeMemoryContext(memory, { recentMessages: replyContext.messages, includeProfile: false, deduplicateRuntimeHistory: true }),
         await personalEvidence,
         // "We talked about X before": the earlier chat may be on any surface.
         await earlierChats,
@@ -1205,9 +1257,10 @@ export async function openGardenAgentChat(
           payload.voice === true && payload.personalize !== false && !conversation.temporary && !payload.internalAgentContinuation
             ? payload.voiceOpener : undefined,
         ),
-        normalizeQuartzAssistantSelection(payload.selectedTextContext) ?? payload.selectedText,
+        pageSelection ?? payload.selectedText,
         textSelection,
         inlineBranch?.anchor,
+        replyContext.selectedSource,
       ),
       selectedDocumentEvidence,
     ), gardenGrounding.connections);
@@ -1226,6 +1279,7 @@ export async function openGardenAgentChat(
         instruction: text,
         dispatch: {
           teamApproval: preflight.commandBypass,
+          gardenEditApproval: preflight.gardenEditApproval,
           ...(resolved.workflowSelection ? { workflowSelection: resolved.workflowSelection } : {}),
           ...(resolved.workflowCompletedWork ? { workflowCompletedWork: resolved.workflowCompletedWork } : {}),
           conversationPublicId: conversation.public_id,
@@ -1236,6 +1290,8 @@ export async function openGardenAgentChat(
           variant: engine.variant,
           tools: runTools,
           system: runSystem,
+          ...(replyContext.references.length ? { inlineReplies: replyContext.references } : {}),
+          ...(replyContext.thread ? { thread: replyContext.thread } : {}),
           capabilities: capabilitySelection,
           personalize: personalizeGardens,
           ...(gardenGrounding.attempted ? { gardenGrounding: {
@@ -1436,49 +1492,19 @@ function gardenInstructionsContext(clusterId: number | null): string {
   ].join("\n");
 }
 
-/**
- * Give Hermes a bounded, graph-native view of the same Thought Topology the UI
- * renders. The full scored subgraph remains available through
- * garden_get_graph_neighbors; this compact packet makes the current structure
- * legible even before Hermes decides to call a tool.
- */
-/**
- * What this Garden actually holds, by title.
- *
- * The topology packet above names concepts, never the user's uploaded sources,
- * so a turn asked for "a plan over the material I have to cover" saw topic
- * titles, concluded the material was missing, and asked the user to upload a
- * study guide the Garden had held since September. Titles are enough to stop
- * that: the model can see the source exists and read it with `garden_search` /
- * `garden_get_source_excerpt`. Bodies stay behind those tools — this is the
- * index, not the content.
- */
-async function gardenSourceInventoryContext(gardenSlug: string): Promise<string> {
+// Source titles keep an exam plan grounded in the uploaded material.
+// A local question needs only the matching titles and a way to look further.
+async function gardenSourceInventoryContext(gardenSlug: string, input: InventoryRequest): Promise<string> {
   const contentRoot = process.env.QUARTZ_CONTENT_PATH;
   if (!contentRoot) return "";
   try {
-    // Lazy, like the tool path: the scanner is the heavy module, and the
-    // small-talk fast path above must not pay for it.
-    const { scanClusterKnowledge } = await import("../knowledge.ts");
-    // A minute-stale inventory is still the right answer to "does this Garden
-    // already hold the material?", and the cache makes repeat turns free.
-    const knowledge = scanClusterKnowledge(contentRoot, gardenSlug, {
-      migrateSources: false,
-      maxStaleMs: 60_000,
+    return await gardenInventoryContext(gardenSlug, input, async () => {
+      const { scanClusterKnowledgeCooperatively } = await import("../knowledge.ts");
+      return scanClusterKnowledgeCooperatively(contentRoot, gardenSlug, {
+        migrateSources: false,
+        maxStaleMs: 60_000,
+      });
     });
-    const sources = knowledge.tree.slice(0, 20).map((item) => ({
-      title: item.source.title,
-      slug: item.source.slug,
-      kind: item.source.sourceType || item.source.type,
-      topics: item.topics.length,
-    }));
-    if (!sources.length) return "";
-    return [
-      "# active_garden_source_inventory",
-      `The active Garden already holds ${knowledge.stats.documents} source documents and ${knowledge.stats.topics} topic pages. This is a partial title index (${Math.min(20, knowledge.tree.length)} of ${knowledge.tree.length} entries), not source contents. Use garden_search or garden_list_files to find sources not shown.`,
-      "The user does not need to upload, paste, or re-send anything listed here. Read a source with garden_search, garden_get_page, or garden_get_source_excerpt before making any claim about what it contains.",
-      JSON.stringify(sources),
-    ].join("\n");
   } catch {
     // An unreadable garden directory is not a reason to lose the turn; the
     // read tools report the real failure when the model calls one.
@@ -1528,7 +1554,7 @@ function gardenTurnContext(
     prepared.pendingPermissions.length
       ? `The plan withheld ${[...new Set(prepared.pendingPermissions.map(permission => permission.capability))].join(", ")}. Continue with available tools. Only direct the user to an approval card when a tool reports a live request.`
       : "",
-    "Use garden_save_note when the user explicitly asks to save a new note in their own Garden. Revise existing Garden pages through typed Breadboard proposals.",
+    "Use garden_save_note for a requested new note. To edit an existing page, read it with garden_get_page and submit the exact change with garden_propose_page_revision. Report the returned status.",
   ]
     .filter(Boolean)
     .join("\n");
@@ -1595,6 +1621,10 @@ function legacyGardenEventStream(
       const emit = (value: unknown) =>
         sink.emit(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
       let assistantText = "";
+      sink.answerOnStop((conversationId, id) => {
+        if (session.row.conversation_id !== conversationId || id !== clientMessageId || !assistantText) return;
+        if (getRuntimeRun(runId)?.status === "active") return assistantText;
+      });
       let answerModel: string | undefined;
       let usedFallback = false;
       let reasoning = "";
@@ -1603,6 +1633,22 @@ function legacyGardenEventStream(
       const narrationSegments: string[] = [];
       const evidence: EvidenceRecord[] = [];
       const toolCalls: Array<Record<string, unknown>> = [];
+      // Tool rows are saved on the pending answer as the turn runs, like the
+      // notes and Thinking text. A garden turn that Breadboard restarted under
+      // used to keep its notes but finish with an empty tool list: the pump
+      // that took the run over only had what this adapter had saved.
+      let lastToolCheckpointAt = 0;
+      const checkpointToolCalls = (force = false) => {
+        if (session.row.conversation_id === null || toolCalls.length === 0) return;
+        const now = Date.now();
+        if (!force && now - lastToolCheckpointAt < 3_000) return;
+        lastToolCheckpointAt = now;
+        try {
+          persistAssistantProgress({ conversationId: session.row.conversation_id, clientMessageId, toolCalls });
+        } catch {
+          // A busy database gets the next checkpoint; the final write carries every row.
+        }
+      };
       const uiResources: GenerativeUiResource[] = [];
       let tokenUsage: unknown;
       function settleGoal(outcome: "completed" | "error", failureMessage?: string, usageLimitWait?: UsageLimitWait) {
@@ -1736,7 +1782,7 @@ function legacyGardenEventStream(
         // Nothing in the plan can run yet. Do not prompt the model: a turn that
         // cannot act must not produce prose that sounds like it acted.
         const reason = prepared.pendingPermissions[0]?.message ?? "This task needs your approval.";
-        const message = reason + "\n\n[Review this request in Terminal](/dashboard?terminalChat=" +
+        const message = reason + "\n\n[Review this request in Terminal](/terminal?terminalChat=" +
           encodeURIComponent(turnReference.conversationPublicId) + ")";
         emit({
           type: "blocked",
@@ -1893,7 +1939,9 @@ function legacyGardenEventStream(
               persistAssistantProgress({
                 conversationId: session.row.conversation_id,
                 clientMessageId, progressNotes: narrationSegments,
+                ...(toolCalls.length ? { toolCalls } : {}),
               });
+              lastToolCheckpointAt = Date.now();
             }
             // A segment closed by a tool call is provisional narration, not a
             // chat answer. Put it straight into the Thinking surface instead
@@ -1961,7 +2009,7 @@ function legacyGardenEventStream(
               toolName: event.payload.toolName,
               success: event.payload.success,
               summary: event.payload.summary,
-              operation: toolOperation(event.payload.details),
+              ...recoveryOperation(event.payload.toolName, event.payload.details),
               spotifyPlaybackPrepared: event.payload.spotifyPlaybackPrepared,
               ...(event.payload.success ? {} : { failure: recoveryToolFailure(event.payload) }),
               completedAt: event.timestamp,
@@ -1969,6 +2017,7 @@ function legacyGardenEventStream(
                 ? { uiResources: event.payload.uiResources }
                 : {}),
             });
+            checkpointToolCalls();
             for (const resource of normalizeGenerativeUiResources(
               event.payload.uiResources,
             )) {
@@ -2079,8 +2128,16 @@ function legacyGardenEventStream(
             event.type === "session.status" &&
             event.payload.status === "aborted"
           ) {
-            // The abort route owns the durable cancelled state. Exiting here
-            // prevents this detached pump from overwriting it as completed.
+            // Stop normally reads the open answer from this pump. If the
+            // request landed on a different worker, fill its empty sealed
+            // row from the terminal event. Never resurrect or complete it.
+            if (session.row.conversation_id !== null && assistantText.trim() &&
+                conversationTurnWasCancelled(session.row.conversation_id, clientMessageId)) {
+              failAssistantMessage({
+                conversationId: session.row.conversation_id, clientMessageId,
+                status: "aborted", content: assistantText, error: "cancelled_by_user", tokenUsage,
+              });
+            }
             return;
           }
           if (

@@ -12,6 +12,7 @@
 // Pure, so it is tested alone; reading the files lives in ./runtime.ts.
 
 import { usageCategory, type ActivityCategory, type UsageSlice } from "../screen-time/model.ts";
+import { morningHours } from "./gate.ts";
 
 export const PLACES_LOOKBACK_DAYS = 21;
 /** A place seen on fewer days than this is a visit, not where work lives. */
@@ -146,65 +147,78 @@ export function renderPlaces(places: readonly WorkPlace[], now: number): string 
 
 // ------------------------------------------------------------ daily rhythm
 
-/** A day starts at 04:00: a session at 1am belongs to the night before. */
-export const DAY_START_HOUR = 4;
-/** Fewer mornings than this say nothing about when someone usually starts. */
 export const RHYTHM_MIN_DAYS = 3;
+const RECENT_MORNINGS = 7;
+const NIGHT_BREAK = 3 * 60 * 60_000;
+const MIN_ACTIVE_MS = 2 * 60_000;
+const ACTIVE_WINDOW = 10 * 60_000;
 
 export interface DailyRhythm {
-  /** Median minute of the day they first opened Breadboard, or null. */
+  /** Local clock time of the median of recent confirmed starts. */
   typicalStartMinutes: number | null;
-  /** How many mornings that median is drawn from. */
   daysObserved: number;
-  /** When they first opened Breadboard today, or null if not yet. */
   firstSeenTodayAt: number | null;
 }
 
-function dayOf(at: number): string {
-  // Shift by the day's start so 01:30 counts as the previous day.
-  return dayKey(at - DAY_START_HOUR * 3_600_000);
-}
-
-function minuteOfDay(at: number): number {
-  const date = new Date(at);
-  return date.getHours() * 60 + date.getMinutes();
-}
-
-/**
- * When their day starts, learned from the first time they open Breadboard
- * each day. Nobody has to say "I get up at nine": the mornings say it.
- */
+/** A real message or sustained foreground activity after a long break.
+ * A screen waking up, a background turn or working past midnight cannot
+ * by itself trigger a quiet-hours interruption. Only times are needed. */
 export function dailyRhythm(
-  slices: readonly UsageSlice[],
-  options: { now: number; days?: number },
+  slices: readonly Pick<UsageSlice, "start" | "end">[],
+  options: { now: number; days?: number; ownerActivity?: readonly number[] },
 ): DailyRhythm {
   const since = options.now - (options.days ?? PLACES_LOOKBACK_DAYS) * 86_400_000;
+  const events = [
+    ...slices.filter(s => s.end > s.start).map(s => ({ start: s.start, end: Math.min(options.now, s.end), typed: false })),
+    ...(options.ownerActivity ?? []).map(at => ({ start: at, end: at, typed: true })),
+  ].filter(e => e.start >= since && e.start <= options.now).sort((a, b) => a.start - b.start);
   const first = new Map<string, number>();
-  for (const slice of slices) {
-    if (slice.app.trim().toLowerCase() !== "breadboard") continue;
-    if (slice.start < since || slice.start > options.now) continue;
-    const day = dayOf(slice.start);
-    const seen = first.get(day);
-    if (seen === undefined || slice.start < seen) first.set(day, slice.start);
+  let lastEnd = -Infinity;
+  let rested = false;
+  let active: { start: number; end: number }[] = [];
+  let duration = 0;
+  for (const event of events) {
+    const { start, end, typed } = event;
+    if (start - lastEnd >= NIGHT_BREAK) {
+      rested = morningHours(new Date(start));
+      active = [];
+      duration = 0;
+    }
+    const from = Math.max(start, lastEnd);
+    lastEnd = Math.max(end, lastEnd);
+    if (!rested || !morningHours(new Date(start))) continue;
+    const day = dayKey(start);
+    if (first.has(day)) continue;
+    // Ignore duplicate monitor samples and expire short, isolated glances.
+    while (active.length && active[0].end <= end - ACTIVE_WINDOW) {
+      const oldest = active.shift()!;
+      duration -= oldest.end - oldest.start;
+    }
+    if (active.length && active[0].start < end - ACTIVE_WINDOW) {
+      duration -= end - ACTIVE_WINDOW - active[0].start;
+      active[0].start = end - ACTIVE_WINDOW;
+    }
+    if (end > from) {
+      active.push({ start: from, end });
+      duration += end - from;
+    }
+    if (typed || duration >= MIN_ACTIVE_MS) {
+      first.set(day, active[0]?.start ?? start);
+      rested = false;
+    }
   }
-  const today = dayOf(options.now);
+
+  const today = dayKey(options.now);
   const firstSeenTodayAt = first.get(today) ?? null;
-  // Minutes after the day's start, so a 00:30 start sorts after 23:00.
-  const offset = DAY_START_HOUR * 60;
-  const starts = [...first.entries()]
-    .filter(([day]) => day !== today)
-    .map(([, at]) => (minuteOfDay(at) - offset + 1_440) % 1_440)
-    .sort((left, right) => left - right);
-  if (starts.length < RHYTHM_MIN_DAYS) {
-    return { typicalStartMinutes: null, daysObserved: starts.length, firstSeenTodayAt };
-  }
+  first.delete(today);
+  const starts = [...first.values()].slice(-RECENT_MORNINGS).map(at => {
+    const date = new Date(at);
+    return date.getHours() * 60 + date.getMinutes();
+  }).sort((a, b) => a - b);
   const middle = Math.floor(starts.length / 2);
-  const median = starts.length % 2 ? starts[middle] : Math.round((starts[middle - 1] + starts[middle]) / 2);
-  return {
-    typicalStartMinutes: (median + offset) % 1_440,
-    daysObserved: starts.length,
-    firstSeenTodayAt,
-  };
+  const typicalStartMinutes = starts.length < RHYTHM_MIN_DAYS ? null
+    : starts.length % 2 ? starts[middle] : Math.round((starts[middle - 1] + starts[middle]) / 2);
+  return { typicalStartMinutes, daysObserved: starts.length, firstSeenTodayAt };
 }
 
 export function clockTime(minutes: number): string {

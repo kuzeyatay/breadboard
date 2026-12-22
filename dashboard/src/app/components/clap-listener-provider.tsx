@@ -94,7 +94,7 @@ export default function ClapListenerProvider() {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'The gesture action could not run.');
       if (!signal.aborted) {
-        if (action.kind === 'assistant' && typeof result.href === 'string' && /^\/dashboard\?terminalChat=conv_[A-Za-z0-9_-]+$/.test(result.href)) router.replace(result.href);
+        if (action.kind === 'assistant' && typeof result.href === 'string' && /^\/terminal\?terminalChat=conv_[A-Za-z0-9_-]+$/.test(result.href)) router.replace(result.href);
         else if (result.failed) throw new Error(result.message);
         if (action.kind === 'music') window.dispatchEvent(new Event('breadboard:spotify-playback-changed'));
       }

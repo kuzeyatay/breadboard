@@ -114,7 +114,7 @@ test("browser startup reconnects and repairs a plain shell instead of becoming a
   assert.match(client, /openBrowserInDesktop\(\{ replaceCurrent: true \}\)/);
   assert.doesNotMatch(client, /Starting Browser|Connecting the address bar|browser-recovery-card|browser-start-status/);
   assert.match(client, /Try again/);
-  assert.match(client, /<Link href="\/new-tab">Back to home<\/Link>/);
+  assert.match(client, /<Link href="\/terminal">Back to home<\/Link>/);
   assert.doesNotMatch(client, /Browser tabs are available in the Breadboard desktop app/);
 });
 
@@ -190,7 +190,8 @@ test("browser home provides live dock data, search suggestions, and editable sho
 });
 
 test("browser home has daily quotes, an image-free default, and theme-specific backgrounds", () => {
-  assert.match(client, /usePageAppearance\(restoreOwnerKey, "browser"\)/);
+  assert.match(client, /useBrowserAppearance\(props\.restoreOwnerKey, tabs\?\.persistentShell\)/);
+  assert.match(client, /usePageAppearance\(ownerKey, "browser"\)/);
   assert.match(client, /<BrowserHomeAccessories ownerKey=\{restoreOwnerKey\}/);
   assert.match(homeAccessories, /<BrowserDailyQuote ownerKey=\{ownerKey\}/);
   assert.match(homeAccessories, /<BrowserDock [^>]*setPanelOpen=/);
@@ -254,7 +255,8 @@ test("Pixabay wallpaper search remains server-side, cached, safe, and attributed
 });
 
 test("browser bookmarks persist in desktop storage per profile and occupy trusted chrome", () => {
-  assert.match(client, /breadboard:browser-bookmarks:/);
+  assert.match(read("../src/app/browser/browser-bookmarks.ts"), /breadboard:browser-bookmarks:\$\{owner\}/);
+  assert.match(client, /bookmarksKey\(restoreOwnerKey\)/);
   assert.match(client, /useBrowserSavedItems\([\s\S]*?restoreOwnerKey,[\s\S]*?browserBookmarksControl,/);
   assert.match(read("../src/app/browser/browser-saved-items.ts"), /One-time migration from the former port-scoped renderer store/);
   assert.match(bridge, /getBrowserBookmarks\?: \(ownerKey: string\)/);
@@ -271,6 +273,9 @@ test("browser bookmarks persist in desktop storage per profile and occupy truste
   assert.match(extensionPopup, /type: "browser-extension-load"/);
   assert.match(extensionPopup, /type: "browser-extension-reload", id/);
   assert.match(extensionPopup, /type: "browser-extension-remove", id/);
+  assert.match(extensionPopup, /type: "browser-extension-action", id/);
+  assert.match(extensionPopup, /type: "browser-extension-options", id/);
+  assert.match(extensionPopup, /extension\.hasOptions/);
   assert.match(extensionPopup, /Install from a Chrome Web Store listing with “Add to Breadboard,”/);
   assert.match(extensionPopup, /Compatibility varies by extension/);
   assert.match(globals, /\.browser-extensions-menu\s*\{/);
@@ -382,7 +387,7 @@ test("browser home orbits counter-rotate and retain a reduced-motion shade drift
 });
 
 test("browser entry points are desktop-only and use product-neutral copy", () => {
-  assert.match(shortcut, /if \(!tabs\?\.enabled\) return null;/);
+  assert.match(shortcut, /const enabled = useDesktopTabsEnabled\(\);[\s\S]{0,80}if \(!enabled\) return null;/);
   assert.match(newTab, /function BrowserShortcut\([\s\S]*?if \(!tabs\?\.enabled\) return null;/);
   assert.match(newTab, /<BrowserShortcut query="" \/>/);
   assert.match(catalog, /key: "browser",\s*label: "Browser",\s*description:/);

@@ -16,9 +16,9 @@ test('full lesson requests keep writing preferences and normal tools without inj
   for (const surface of ['dashboard_terminal','garden_chat','quartz_ai']) {
     const prompt = composeHermesSystemPrompt({surface, decision, userText:'Form me a full lesson on LTI systems.'});
     assert.ok(prompt.includes(chatCorePrompt()));
-    assert.match(prompt,/Use negative contrasts only to address a real misconception/);
-    assert.match(prompt,/one References list at the end/);
-    assert.match(prompt,/Write to the reader in connected prose/);
+    assert.match(prompt,/Reserve negative contrasts for real misconceptions or requested distinctions/);
+    assert.match(prompt,/continuous lessons omit subheadings and end with one References list/);
+    assert.match(prompt,/Prefer connected sentences/);
     assert.match(prompt,/# server_capability_decision/);
     assert.doesNotMatch(prompt,/# Teaching workflow|teaching_preparation|reader_comprehension_layer|final quality gate/);
   }

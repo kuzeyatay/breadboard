@@ -97,6 +97,63 @@ test('busy after upload never queues or starts; uncertain dispatch never resends
   const restored=new BambuJobService(new BambuStore(h.store.db),path.join(h.root,'files'),h.adapter,h.credential);restored.recover();await restored.tick();assert.equal(h.adapter.writes.length,before);
   assert.equal(restored.view(job.id,1,'conv_test').job.id,job.id);
 });
+test('a cancellation while checking status prevents the pending upload', async t => {
+  const h = await harness(t), job = h.approve(await h.prepared());
+  const observing = Promise.withResolvers(), release = Promise.withResolvers();
+  const observe = h.adapter.observe.bind(h.adapter);
+  h.adapter.observe = async (...args) => {
+    observing.resolve();
+    await release.promise;
+    return observe(...args);
+  };
+  const pending = h.service.tick();
+  await observing.promise;
+  h.service.cancelDraft(job.id, 1, 'conv_test');
+  release.resolve();
+  await pending;
+  assert.deepEqual(h.adapter.writes, []);
+  assert.equal(h.store.isLocked('physical1'), false);
+});
+
+test('missing size verification blocks dispatch and never replays it on recovery', async t => {
+  const h = await harness(t), job = h.approve(await h.prepared());
+  const upload = h.adapter.upload.bind(h.adapter);
+  h.adapter.upload = async (...args) => { await upload(...args); return {}; };
+  await h.service.tick();
+  assert.equal(h.store.get(job.id).state, 'blocked');
+  assert.equal(h.store.get(job.id).attempt.startIntentAt, null);
+  h.service.recover();
+  await h.service.tick();
+  assert.deepEqual(h.adapter.writes.map(w => w.action), ['upload']);
+});
+
+test('a missing staged file blocks the attempt without exposing the local path', async t => {
+  const h = await harness(t), job = h.approve(await h.prepared());
+  await fs.unlink(h.service.artifactPath(job.file.id));
+  await h.service.tick();
+  const blocked = h.store.get(job.id);
+  assert.equal(blocked.state, 'blocked');
+  assert.equal(blocked.message.includes(h.root), false);
+  assert.match(blocked.message, /staged file/i);
+  assert.deepEqual(h.adapter.writes, []);
+});
+
+test('a growing staged file is rejected before loading it into memory', async t => {
+  const h = await harness(t), job = h.approve(await h.prepared());
+  const staged = h.service.artifactPath(job.file.id);
+  await fs.appendFile(staged, Buffer.of(1));
+  const readFile = fs.readFile.bind(fs);
+  let reads = 0;
+  t.mock.method(fs, 'readFile', async (file, ...args) => {
+    if (file === staged) reads++;
+    return readFile(file, ...args);
+  });
+  await h.service.tick();
+  assert.equal(h.store.get(job.id).state, 'blocked');
+  assert.deepEqual(h.adapter.writes, []);
+  assert.equal(reads, 0);
+});
+
 test('a crash before start, or a cancelled upload, never replays upload/start',async t=>{
   const h=await harness(t),job=h.approve(await h.prepared());h.service.recover();await h.service.tick();assert.equal(h.adapter.writes.length,0);
   h.approve(h.service.review(job.id,1,'conv_test',h.store.get(job.id).revision,h.review));

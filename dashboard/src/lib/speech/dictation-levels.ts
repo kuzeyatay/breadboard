@@ -1,6 +1,6 @@
 /** Match the microphone meter in SpeechDictationButton, without changing pill size. */
-export function watchDictationLevels(stream: MediaStream, paint: (rms: number) => void): () => void {
-  const context = new AudioContext();
+export function watchDictationLevels(stream: MediaStream, paint: (rms: number) => void, shared?: AudioContext): () => void {
+  const context = shared ?? new AudioContext();
   const source = context.createMediaStreamSource(stream);
   const analyser = context.createAnalyser(); analyser.fftSize = 512;
   source.connect(analyser);
@@ -13,8 +13,14 @@ export function watchDictationLevels(stream: MediaStream, paint: (rms: number) =
     paint(Math.sqrt(energy / samples.length));
     frame = requestAnimationFrame(update);
   };
-  void context.resume().catch(() => {}); update();
-  return () => { stopped = true; cancelAnimationFrame(frame); source.disconnect(); analyser.disconnect(); void context.close(); paint(0); };
+  if (!shared) void context.resume().catch(() => {});
+  update();
+  return () => {
+    stopped = true; cancelAnimationFrame(frame);
+    source.disconnect(); analyser.disconnect();
+    if (!shared) void context.close();
+    paint(0);
+  };
 }
 
 export function paintDictationLevels(bars: readonly (HTMLSpanElement | null)[], rms: number) {

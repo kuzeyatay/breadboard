@@ -117,6 +117,62 @@ def _workspace() -> Path:
     return path
 
 
+# --------------------------------------------------------------------------
+# Updates, without a terminal window
+# --------------------------------------------------------------------------
+#
+# Left alone, agy checks for an update at most every 15 minutes by starting a
+# detached copy of itself (``agy --bg-updater``). A detached process has no
+# console, so the ``agy --version`` that copy runs is given a new, visible one:
+# a Windows Terminal window flashed up whenever a chat or a model-list probe
+# crossed the 15-minute mark (caught 2026-12-19). Every copy Breadboard starts
+# therefore runs with agy's own switch for that turned on, and Breadboard runs
+# the official ``agy update`` itself on the same cadence, hidden, where the
+# version check stays inside the hidden console it inherits.
+
+_UPDATE_INTERVAL_SECONDS = 15 * 60
+_UPDATE_TIMEOUT_SECONDS = 10 * 60
+_HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+_update_lock = threading.Lock()
+_last_update: float | None = None
+
+
+def _environment() -> Dict[str, str]:
+    env = dict(os.environ)
+    # agy 1.6.1 accepts "true"; "1" is ignored.
+    env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+    return env
+
+
+def _keep_current() -> None:
+    """Start ``agy update`` in the background, at most once per interval."""
+    global _last_update
+    if (os.environ.get("AGY_CLI_DISABLE_AUTO_UPDATE") or "").strip().lower() == "true":
+        return  # the person turned agy's updates off themselves
+    with _update_lock:
+        now = time.monotonic()
+        if _last_update is not None and now - _last_update < _UPDATE_INTERVAL_SECONDS:
+            return
+        _last_update = now
+    threading.Thread(target=_update, name="agy-update", daemon=True).start()
+
+
+def _update() -> None:
+    try:
+        subprocess.run(
+            [executable(), "update"],
+            capture_output=True,
+            timeout=_UPDATE_TIMEOUT_SECONDS,
+            stdin=subprocess.DEVNULL,
+            cwd=str(_workspace()),
+            env=_environment(),
+            check=False,
+            creationflags=_HIDDEN,
+        )
+    except (ProviderError, OSError, subprocess.SubprocessError):
+        pass
+
+
 def _kill(process: "subprocess.Popen[bytes]") -> None:
     if process.poll() is not None:
         return
@@ -156,6 +212,7 @@ def available_models(*, refresh: bool = False) -> List[str]:
     with _models_lock:
         if not refresh and _models_cache and time.time() - _models_cache[0] < _MODELS_TTL_SECONDS:
             return list(_models_cache[1])
+    _keep_current()
     try:
         completed = subprocess.run(
             [executable(), "models"],
@@ -163,7 +220,9 @@ def available_models(*, refresh: bool = False) -> List[str]:
             timeout=_MODELS_TIMEOUT_SECONDS,
             stdin=subprocess.DEVNULL,
             cwd=str(_workspace()),
+            env=_environment(),
             check=False,
+            creationflags=_HIDDEN,
         )
         slugs = parse_models(completed.stdout.decode("utf-8", "replace")) if completed.returncode == 0 else []
     except (ProviderError, OSError, subprocess.SubprocessError):
@@ -294,13 +353,15 @@ def run_turn(
         "--model", slug,
         "--print-timeout", f"{_turn_seconds()}s",
     ]
+    _keep_current()
     process = subprocess.Popen(
         command,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         cwd=str(_workspace()),
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        env=_environment(),
+        creationflags=_HIDDEN,
     )
     stderr_lines: List[str] = []
 

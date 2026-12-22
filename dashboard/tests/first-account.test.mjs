@@ -4,8 +4,10 @@
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import Database from "better-sqlite3";
 
 const root = path.resolve(import.meta.dirname, "..");
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), "utf8");
@@ -41,6 +43,35 @@ test("skipping the password is desktop only and on by default", () => {
 test("a second account cannot be made, even by two setups racing", () => {
   assert.match(registerRoute, /db\.transaction\(\(\) => \{\s*if \(countUsers\(\) > 0\) return false;/);
   assert.match(registerRoute, /status: 409/);
+});
+
+test("a background write cannot invalidate the first account check", t => {
+  const dir = fs.mkdtempSync(path.join(tmpdir(), "bb-first-account-"));
+  const filename = path.join(dir, "isolated.db");
+  const db = new Database(filename);
+  const writer = new Database(filename, { timeout: 0 });
+  t.after(() => {
+    writer.close();
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  db.pragma("journal_mode = WAL");
+  db.exec("CREATE TABLE users(username, email, password_hash, first_name, created_at); CREATE TABLE activity(n)");
+  const body = registerRoute.match(/const created = (db\.transaction\([\s\S]*?\}\)(?:\.immediate)?\(\));/)?.[1];
+  assert.ok(body);
+  const create = new Function("db", "countUsers", "username", "passwordHash", "cleanName", "return " + body);
+  let deferred = false;
+  function countUsers() {
+    const count = db.prepare("SELECT COUNT(*) FROM users").pluck().get();
+    try { writer.prepare("INSERT INTO activity VALUES (1)").run(); }
+    catch (error) { assert.equal(error.code, "SQLITE_BUSY"); deferred = true; }
+    return count;
+  }
+  assert.equal(create(db, countUsers, "fixture", "unused", "Fixture"), true);
+  assert.equal(deferred, true);
+  assert.equal(writer.prepare("INSERT INTO activity VALUES (1)").run().changes, 1);
+  assert.equal(create(db, countUsers, "second", "unused", "Second"), false);
+  assert.equal(db.prepare("SELECT COUNT(*) FROM users").pluck().get(), 1);
 });
 
 test("the login page sets up a new computer and locks an existing one", () => {

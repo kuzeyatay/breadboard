@@ -5,7 +5,7 @@ import BodyConstructor from "./Body"
 import { JSResourceToScriptElement, StaticResources, linkSharedResources } from "../util/resources"
 import { FullSlug, RelativeURL, joinSegments, normalizeHastElement } from "../util/path"
 import { clone } from "../util/clone"
-import { visit } from "unist-util-visit"
+import { visitHtmlElements } from "../util/visitHtmlElements"
 import { Root, Element, ElementContent } from "hast"
 import { GlobalConfiguration } from "../cfg"
 import { i18n } from "../i18n"
@@ -82,7 +82,7 @@ function renderTranscludes(
   visited: Set<FullSlug>,
 ) {
   // process transcludes in componentData
-  visit(root, "element", (node, _index, _parent) => {
+  visitHtmlElements(root, (node) => {
     if (node.tagName === "blockquote") {
       const classNames = (node.properties?.className ?? []) as string[]
       if (classNames.includes("transclude")) {
@@ -144,13 +144,16 @@ function renderTranscludes(
               },
             ]
           }
-        } else if (blockRef?.startsWith("#") && page.htmlAst) {
+        } else if (blockRef?.startsWith("#")) {
+          // htmlAst can be a getter that decodes the whole referenced page.
+          const referenced = page.htmlAst
+          if (!referenced) return
           // header transclude
           blockRef = blockRef.slice(1)
           let startIdx = undefined
           let startDepth = undefined
           let endIdx = undefined
-          for (const [i, el] of page.htmlAst.children.entries()) {
+          for (const [i, el] of referenced.children.entries()) {
             // skip non-headers
             if (!(el.type === "element" && el.tagName.match(headerRegex))) continue
             const depth = Number(el.tagName.substring(1))
@@ -174,7 +177,7 @@ function renderTranscludes(
           }
 
           node.children = [
-            ...(page.htmlAst.children.slice(startIdx, endIdx) as ElementContent[]).map((child) =>
+            ...(referenced.children.slice(startIdx, endIdx) as ElementContent[]).map((child) =>
               normalizeHastElement(child as Element, slug, transcludeTarget),
             ),
             {
@@ -186,7 +189,9 @@ function renderTranscludes(
               ],
             },
           ]
-        } else if (page.htmlAst) {
+        } else {
+          const referenced = page.htmlAst
+          if (!referenced) return
           // page transclude
           node.children = [
             {
@@ -204,7 +209,7 @@ function renderTranscludes(
                 },
               ],
             },
-            ...(page.htmlAst.children as ElementContent[]).map((child) =>
+            ...(referenced.children as ElementContent[]).map((child) =>
               normalizeHastElement(child as Element, slug, transcludeTarget),
             ),
             {
@@ -228,10 +233,11 @@ export function renderPage(
   componentData: QuartzComponentProps,
   components: RenderComponents,
   pageResources: StaticResources,
+  freshTree = false,
 ): string {
-  // make a deep copy of the tree so we don't remove the transclusion references
-  // for the file cached in contentMap in build.ts
-  const root = clone(componentData.tree) as Root
+  // Watch mode and callers that share the tree must retain the original
+  // transclusion references for future pages or incremental rebuilds.
+  const root = (freshTree ? componentData.tree : clone(componentData.tree)) as Root
   const visited = new Set<FullSlug>([slug])
   renderTranscludes(root, cfg, slug, componentData, visited)
 

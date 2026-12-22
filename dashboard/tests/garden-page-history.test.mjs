@@ -107,6 +107,17 @@ test("Hermes resolves saved notes and reads bounded, owned creation evidence", a
     assert.deepEqual((await call()).data.history.events, []);
     fs.unlinkSync(path.join(root, "content/em1/Other", `${slug}.md`));
   });
+  await t.test("a YOLO edit is recorded against the saved path without a proposal", async () => {
+    message(editChat, 2, "assistant", "Saved the change.", [{ success: true, details: {
+      toolName: "garden_propose_page_revision", args: { pageSlug: slug },
+      result: { status: "applied", saved: true, gardenId: "em1", relPath },
+    } }]);
+    const last = (await call()).data.history.events.at(-1);
+    assert.equal(last.status, "applied");
+    assert.equal(last.identityMatch, "exact_path");
+    assert.equal(last.pathAtTime, relPath);
+    assert.equal(last.proposalId, undefined);
+  });
   await t.test("history pages remain bounded and complete without duplicate events", async () => {
     for (let i = 6; i < 70; i++) message(chat, i, "assistant", "Recorded move", [{ success: true,
       details: { toolName: "garden_move_page", args: { slug: relPath }, result: { gardenId: "em1", moved: true, relPath } } }]);
@@ -119,7 +130,7 @@ test("Hermes resolves saved notes and reads bounded, owned creation evidence", a
       ids.push(...result.data.history.events.map(event => event.messageId));
       historyOffset = result.data.history.nextOffset;
     } while (historyOffset !== null);
-    assert.equal(ids.length, 67);
+    assert.equal(ids.length, 68);
     assert.equal(new Set(ids).size, ids.length);
   });
 });

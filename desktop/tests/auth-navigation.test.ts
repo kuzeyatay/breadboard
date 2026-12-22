@@ -7,7 +7,7 @@ test("login returns to a local screen and rejects external, credential and auth-
   const origin = "http://127.0.0.1:3000";
   assert.equal(authReturnPath("/gardens/one?chat=4#reply", origin), "/gardens/one?chat=4#reply");
   for (const url of ["https://evil.example", "//evil.example", "/\\evil.example", "javascript:alert(1)", "/auth/login", "/api/auth/signout", "http://user@127.0.0.1:3000/profile"]) {
-    assert.equal(authReturnPath(url, origin), "/dashboard");
+    assert.equal(authReturnPath(url, origin), "/terminal");
   }
   assert.equal(isAuthenticationUrl("https://example.com/auth/login", origin), false);
   assert.equal(saveTab({ url: origin + "/auth/login", title: "Login", anchored: false }, origin), null);

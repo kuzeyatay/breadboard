@@ -1,6 +1,5 @@
 import { openDictationProvider } from './dictation-provider';
-import { AUDIO_FOCUS_EVENT, audioFocusChannel, otherForegroundAudioActive } from './clap/audio-focus';
-import { onSpeechSettingsChanged } from './settings-client';
+import { otherForegroundAudioActive } from './clap/audio-focus';
 import type { SubscriptionVoice } from './subscription-live';
 
 type Connection = { voice: SubscriptionVoice; controller: AbortController; closing?: Promise<void>; releaseFocus?: () => void };
@@ -125,7 +124,7 @@ export function createDictationProviderCache(connect = openDictationProvider, op
             ended = true; signal.removeEventListener('abort', abort);
             try {
               owned.voice.setListening(false); owned.voice.setCallbacks({});
-              if (!reusable || signal.aborted || !owned.voice.isHealthy() || options.otherAudio?.()) { await retire(owned); return; }
+              if (options.idleMs === 0 || !reusable || signal.aborted || !owned.voice.isHealthy() || options.otherAudio?.()) { await retire(owned); return; }
               keep(owned);
             } finally { returnedToCache(); }
           },
@@ -141,17 +140,10 @@ export function createDictationProviderCache(connect = openDictationProvider, op
 }
 
 const cache = createDictationProviderCache(openDictationProvider, {
-  // Connect only after a shortcut, and retain a completed hold for at most 20s.
+  // Only the local audio graph and unauthenticated worker stay warm. A muted
+  // subscription connection still consumes the user's voice allowance.
+  idleMs: 0,
   otherAudio: otherForegroundAudioActive,
-  watchIdle: discard => {
-    if (typeof window === 'undefined') return () => {};
-    audioFocusChannel();
-    const focus = () => { if (otherForegroundAudioActive()) discard(); };
-    const settings = onSpeechSettingsChanged(discard);
-    window.addEventListener(AUDIO_FOCUS_EVENT, focus);
-    window.addEventListener('pagehide', discard);
-    return () => { settings(); window.removeEventListener(AUDIO_FOCUS_EVENT, focus); window.removeEventListener('pagehide', discard); };
-  },
 });
 export const openHeldDictationProvider = cache.open;
 export const closeHeldDictationProvider = cache.clear;

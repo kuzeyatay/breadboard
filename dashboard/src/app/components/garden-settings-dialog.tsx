@@ -737,7 +737,7 @@ export default function GardenSettingsDialog({
                       // A hard navigation, not router.push: the garden this page
                       // is rendering no longer exists, so re-rendering it would
                       // race the redirect against a 404.
-                      window.location.assign("/dashboard");
+                      window.location.assign("/terminal");
                     } catch (cause) {
                       setError(
                         cause instanceof Error ? cause.message : "Could not delete the garden.",

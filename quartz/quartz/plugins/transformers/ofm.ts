@@ -12,6 +12,7 @@ import { Element, Literal, Root as HtmlRoot } from "hast"
 import { ReplaceFunction, findAndReplace as mdastFindReplace } from "mdast-util-find-and-replace"
 import rehypeRaw from "rehype-raw"
 import { SKIP, visit } from "unist-util-visit"
+import { visitHtmlElements } from "../../util/visitHtmlElements"
 import path from "path"
 import { splitAnchor } from "../../util/path"
 import { JSResource, CSSResource } from "../../util/resources"
@@ -280,7 +281,9 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<Partial<Options>>
                 // treat as broken link if slug not in ctx.allSlugs
                 if (opts.disableBrokenWikilinks) {
                   const slug = slugifyFilePath(fp as FilePath)
-                  const exists = ctx.allSlugs && ctx.allSlugs.includes(slug)
+                  const exists = ctx.slugIndex?.slugs === ctx.allSlugs
+                    ? ctx.slugIndex.has(slug)
+                    : ctx.allSlugs?.includes(slug)
                   if (!exists) {
                     return {
                       type: "html",
@@ -550,7 +553,7 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<Partial<Options>>
           return (tree: HtmlRoot, file) => {
             file.data.blocks = {}
 
-            visit(tree, "element", (node, index, parent) => {
+            visitHtmlElements(tree, (node, index, parent) => {
               if (blockTagTypes.has(node.tagName)) {
                 const nextChild = parent?.children.at(index! + 2) as Element
                 if (nextChild && nextChild.tagName === "p") {
@@ -622,7 +625,7 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<Partial<Options>>
       if (opts.enableYouTubeEmbed) {
         plugins.push(() => {
           return (tree: HtmlRoot) => {
-            visit(tree, "element", (node) => {
+            visitHtmlElements(tree, (node) => {
               if (node.tagName === "img" && typeof node.properties.src === "string") {
                 const match = node.properties.src.match(ytLinkRegex)
                 const videoId = match && match[2].length == 11 ? match[2] : null
@@ -659,7 +662,7 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<Partial<Options>>
       if (opts.enableCheckbox) {
         plugins.push(() => {
           return (tree: HtmlRoot, _file) => {
-            visit(tree, "element", (node) => {
+            visitHtmlElements(tree, (node) => {
               if (node.tagName === "input" && node.properties.type === "checkbox") {
                 const isChecked = node.properties?.checked ?? false
                 node.properties = {
@@ -677,7 +680,7 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<Partial<Options>>
       if (opts.mermaid) {
         plugins.push(() => {
           return (tree: HtmlRoot, _file) => {
-            visit(tree, "element", (node: Element, _idx, parent) => {
+            visitHtmlElements(tree, (node: Element, _idx, parent) => {
               if (
                 node.tagName === "code" &&
                 ((node.properties?.className ?? []) as string[])?.includes("mermaid")

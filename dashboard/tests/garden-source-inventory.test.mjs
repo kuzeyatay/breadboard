@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import ts from "typescript";
 import { composeHermesSystemPrompt } from "../src/lib/hermes/system-prompts.ts";
+import { gardenInventoryContext } from "../src/lib/hermes/garden-inventory.ts";
 
 // A Garden Chat turn asked for a 13-day exam plan "based on the material I
 // need to cover" against a Garden holding 60 sources, including the study
@@ -47,14 +48,16 @@ test("the supplied Garden inventory identifies existing material and directs sou
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
   const documents = Array.from({ length: 60 }, (_, i) => ({ source: { title: `Source ${i}`, slug: `source-${i}`, type: 'source-document' }, topics: [] }));
-  const inventory = new Function('process', 'knowledgeModule', `${code}\nreturn gardenSourceInventoryContext;`)(
+  const inventory = new Function('process', 'knowledgeModule', 'gardenInventoryContext', `${code}\nreturn gardenSourceInventoryContext;`)(
     { env: { QUARTZ_CONTENT_PATH: '/test/content' } },
-    { scanClusterKnowledge: () => ({ tree: documents, stats: { documents: 60, topics: 0 } }) },
+    { scanClusterKnowledgeCooperatively: async () => ({ tree: documents, stats: { documents: 60, topics: 0 } }) },
+    gardenInventoryContext,
   );
+  const userText = "form me a 13 day study plan from the material for this exam";
   const prompt = composeHermesSystemPrompt({
     surface: "garden_chat", decision: decision(),
-    userText: "form me a 13 day study plan from the material for this exam",
-    additional: await inventory('course'),
+    userText,
+    additional: await inventory('course',{request:userText}),
   });
   const flat = prompt.replace(/\s+/g, " ");
   assert.match(flat, /active_garden_source_inventory/);
@@ -66,9 +69,35 @@ test("the supplied Garden inventory identifies existing material and directs sou
   assert.ok(!flat.includes('source-20'));
 });
 
+test("a local question gets only relevant titles, including sources past the first 20", async () => {
+  const tree = Array.from({length:56},(_,i)=>({
+    source:{title:`Lecture_0${i}.pdf`, slug:`lecture-${i}`, sourceType:"pdf"},
+    topics:[],
+  }));
+  const knowledge = {tree,stats:{documents:56,topics:0}};
+  let scans=0;
+  const show = (request,extra={})=>gardenInventoryContext("course",{request,...extra},async()=>{ scans++; return knowledge; });
+  const lookup = await show("What is the cooling rule in lecture 41?");
+  assert.match(lookup,/1 of 56 entries/);
+  assert.deepEqual(JSON.parse(lookup.split("\n").at(-1)),[["Lecture_041.pdf","lecture-41","pdf",0]]);
+  const local = await show("What does this mean?",{selection:"A reservoir has two outlets."});
+  assert.match(local,/garden_search/);
+  assert.doesNotMatch(local,/Lecture_/);
+  assert.doesNotMatch(await show("What does 3.14 mean here?"),/Lecture_/);
+  assert.equal(await show("Use only this excerpt.",{selection:"c = 4"}),"");
+  assert.equal(scans,1);
+  await show("What does this mean in chapter4.md?");
+  assert.equal(scans,2);
+  assert.match(await show("What is the cooling rule?",{selectedSlugs:["lecture-54"]}),/lecture-54/);
+  const all = await show("List all the lectures. Start with lecture 41.");
+  assert.equal(JSON.parse(all.split("\n").at(-1))[0][1],"lecture-41");
+  assert.match(all,/20 of 56 entries/);
+  assert.ok(local.length * 4 < all.length);
+});
+
 test("the inventory reaches the turn without the whole Garden topology packet", () => {
   const adapter = source("src/lib/hermes/garden-chat-adapter.ts");
-  assert.match(adapter, /const gardenSourceInventory = gardenSourceInventoryContext\(clusterSlug\)/);
+  assert.match(adapter, /const gardenSourceInventory = gardenSourceInventoryContext\(clusterSlug, \{\s*request: resolved.userText \|\| text, selectedSlugs,/);
   const additional = adapter.slice(adapter.indexOf("additional: ["));
   assert.ok(additional.includes("await gardenSourceInventory,"), "the inventory resolves before the prompt is composed");
   assert.doesNotMatch(additional, /gardenTopologyContext\(clusterSlug/);

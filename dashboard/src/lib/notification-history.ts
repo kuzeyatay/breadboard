@@ -1,4 +1,5 @@
-import { chatNotificationKind, isChatNotificationTarget, isNotificationClarification, type NotificationClarification, type ChatNotificationRecord, type ChatNotificationTarget } from './chat-notification-inbox.ts';
+import { chatNotificationKind, isChatNotificationTarget, isNotificationApproval, isNotificationClarification,
+  type NotificationApproval, type NotificationClarification, type ChatNotificationRecord, type ChatNotificationTarget } from './chat-notification-inbox.ts';
 
 export interface NotificationHistoryItem {
   id: string;
@@ -9,6 +10,8 @@ export interface NotificationHistoryItem {
   notificationId?: string;
   question?: boolean;
   clarification?: NotificationClarification;
+  /** Reattached only for an active request in the owner's conversation. */
+  approval?: NotificationApproval;
   target?: ChatNotificationTarget;
   website?: { id: string; origin: string };
   progressPercent?: number;
@@ -22,7 +25,7 @@ export function notificationHistoryItem(record: ChatNotificationRecord, read = f
     id: `chat-notification:${record.id}`, notificationId: record.id,
     title: record.title, type: record.type, target: record.target, updatedAt: record.updatedAt, read,
     message: learn && record.message?.trim() ? `${record.chatTitle} · ${record.message.trim()}` : record.chatTitle,
-    response: learn ? undefined : record.response,
+    response: learn ? undefined : record.approval?.description ?? record.response,
     question: chatNotificationKind(record) === 'chat_question', progressPercent: record.progressPercent,
     clarification: record.clarification,
   };
@@ -34,6 +37,7 @@ export function isNotificationHistoryItem(value: unknown): value is Notification
   return typeof row.id === 'string' && typeof row.message === 'string' &&
     (row.type === 'success' || row.type === 'error') && typeof row.read === 'boolean' &&
     typeof row.updatedAt === 'string' && (row.target === undefined || isChatNotificationTarget(row.target)) &&
+    (row.approval === undefined || isNotificationApproval(row.approval)) &&
     (row.clarification === undefined || isNotificationClarification(row.clarification));
 }
 

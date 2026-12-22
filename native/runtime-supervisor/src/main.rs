@@ -1226,6 +1226,7 @@ const SCRIBERR_ENVIRONMENT_NAMES: &[&str] = &[
     "PORT",
     "APP_ENV",
     "SCRIBERR_LAZY_MODEL_INIT",
+    "OMP_WAIT_POLICY",
     "PYTHONUTF8",
     "PYTHONIOENCODING",
     "PYTHONUNBUFFERED",
@@ -1242,6 +1243,7 @@ const SCRIBERR_ENVIRONMENT_NAMES: &[&str] = &[
     "YTDLP_PATH",
 ];
 const DEEP_RESEARCH_ENVIRONMENT_NAMES: &[&str] = &[
+    "BREADBOARD_RUNTIME_V2_ACTIVE",
     "DEEP_RESEARCH_HOST",
     "DEEP_RESEARCH_PORT",
     "DEEP_RESEARCH_SECRET",
@@ -1333,6 +1335,7 @@ const DASHBOARD_ENVIRONMENT_NAMES: &[&str] = &[
     "BREADBOARD_DASHBOARD_BUNDLER",
     "BREADBOARD_DATA_DIR",
     "BREADBOARD_DEVELOPMENT_DASHBOARD_DIR",
+    "BREADBOARD_GARDEN_VECTOR_READER",
     "BREADBOARD_REPO_ROOT",
     "QUARTZ_CONTENT_PATH",
     "COUNCIL_LEDGER_DIR",
@@ -1655,10 +1658,22 @@ enum EnvironmentProfile {
 
 impl EnvironmentProfile {
     #[cfg(any(windows, test))]
-    fn send_graceful_stop(self, stdin: impl FnOnce() -> bool, console: impl FnOnce() -> bool) -> bool {
-        // CLIProxyAPI consumes Windows console signals. A successful write to its
-        // inherited stdin pipe does not mean that it received a shutdown request.
-        if self == Self::Cliproxy {
+    fn needs_private_ctrl_c(self) -> bool {
+        matches!(
+            self,
+            Self::Recall | Self::Voicebox | Self::Comfyui | Self::Acestep | Self::DeerFlow
+        )
+    }
+
+    #[cfg(any(windows, test))]
+    fn send_graceful_stop(
+        self,
+        stdin: impl FnOnce() -> bool,
+        console: impl FnOnce() -> bool,
+    ) -> bool {
+        // These programs consume Windows console signals. A successful
+        // write to an unread pipe is not a delivered shutdown request.
+        if matches!(self, Self::Cliproxy | Self::Scriberr) || self.needs_private_ctrl_c() {
             console() || stdin()
         } else {
             stdin() || console()
@@ -2907,7 +2922,10 @@ mod windows_runtime {
         GetExtendedTcpTable, MIB_TCP_STATE_LISTEN, TCP_TABLE_OWNER_PID_LISTENER,
     };
     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
-    use windows_sys::Win32::System::Console::{GenerateConsoleCtrlEvent, CTRL_BREAK_EVENT};
+    use windows_sys::Win32::System::Console::{
+        GenerateConsoleCtrlEvent, GetConsoleProcessList, SetConsoleCtrlHandler, CTRL_BREAK_EVENT,
+        CTRL_C_EVENT,
+    };
     use windows_sys::Win32::System::JobObjects::{
         CreateJobObjectW, IsProcessInJob, JobObjectAssociateCompletionPortInformation,
         JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation,
@@ -5143,6 +5161,111 @@ mod windows_runtime {
         }
     }
 
+    // Windows cannot address Ctrl+C to a process group. Require a console
+    // initially occupied only by this supervisor. Python venv launchers can
+    // add their interpreter, which must also be in the job we created.
+    struct PrivateServiceConsole {
+        allow_interpreter: bool,
+    }
+
+    impl PrivateServiceConsole {
+        fn members_match(
+            members: &[u32],
+            supervisor: u32,
+            target: Option<u32>,
+            job_members: Option<&[usize]>,
+        ) -> bool {
+            let Some(pid) = target else {
+                return members == [supervisor];
+            };
+            pid != 0
+                && pid != supervisor
+                && members.contains(&supervisor)
+                && members.contains(&pid)
+                && members.iter().enumerate().all(|(index, id)| {
+                    *id != 0
+                        && !members[..index].contains(id)
+                        && (*id == supervisor
+                            || *id == pid
+                            || job_members.is_some_and(|job| job.contains(&(*id as usize))))
+                })
+        }
+
+        fn exclusive(target: Option<u32>, job_members: Option<&[usize]>) -> bool {
+            let mut ids = [0u32; 16];
+            // SAFETY: the OS receives the size of this fixed output buffer.
+            let count = unsafe { GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) };
+            ids.get(..count as usize).is_some_and(|members| {
+                Self::members_match(members, std::process::id(), target, job_members)
+            })
+        }
+
+        fn prepare(profile: EnvironmentProfile) -> Option<Self> {
+            if !profile.needs_private_ctrl_c() || !Self::exclusive(None, None) {
+                return None;
+            }
+            // A custom handler protects only the supervisor. The inheritable
+            // ignore-Ctrl+C bit must be clear when the target is created.
+            unsafe extern "system" fn keep_supervising(signal: u32) -> i32 {
+                i32::from(signal == CTRL_C_EVENT)
+            }
+            // SAFETY: this process-lifetime callback has no borrowed state.
+            let ready = unsafe {
+                SetConsoleCtrlHandler(Some(keep_supervising), 1) != 0
+                    && SetConsoleCtrlHandler(None, 0) != 0
+            };
+            ready.then_some(Self {
+                allow_interpreter: profile != EnvironmentProfile::Recall,
+            })
+        }
+
+        fn stop(&self, pid: u32, job: HANDLE) -> bool {
+            // SAFETY: the job and target handles are still owned by the
+            // supervision loop. Never trust a process list supplied over IPC.
+            let Some(job_members) = (unsafe { job_process_ids(job) }) else {
+                return false;
+            };
+            if !job_members.contains(&(pid as usize)) {
+                return false;
+            }
+            let allowed = self.allow_interpreter.then_some(job_members.as_slice());
+            // SAFETY: verify the same private console immediately before
+            // delivery. Never attach to a caller's console or a PID from IPC.
+            Self::exclusive(Some(pid), allowed)
+                && unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) != 0 }
+        }
+    }
+
+    #[test]
+    fn recall_console_requires_exact_membership_before_start_and_stop() {
+        let matches = |members: &[u32], target| {
+            PrivateServiceConsole::members_match(members, 1, target, None)
+        };
+        assert!(matches(&[1], None));
+        assert!(!matches(&[1, 2], None));
+        assert!(matches(&[2, 1], Some(2)));
+        assert!(matches(&[1, 2], Some(2)));
+        for members in [&[][..], &[1], &[2], &[1, 3], &[1, 1], &[1, 2, 3]] {
+            assert!(!matches(members, Some(2)));
+        }
+        assert!(!matches(&[1, 1], Some(1)));
+        assert!(!matches(&[1, 0], Some(0)));
+        let managed = |members: &[u32]| {
+            PrivateServiceConsole::members_match(members, 1, Some(2), Some(&[2, 3]))
+        };
+        assert!(managed(&[3, 1, 2]));
+        for invalid in [
+            &[2, 3][..],
+            &[1, 3],
+            &[1, 2, 0],
+            &[1, 2, 2],
+            &[1, 2, 4],
+            &[1, 2, 3, 4],
+        ] {
+            assert!(!managed(invalid));
+        }
+    }
+
     pub fn run(options: Options) -> Result<u32, (&'static str, String)> {
         // The helper can be spawned before its parent assigns it to the outer
         // generation Job Object. It must remain inert until the parent proves
@@ -5268,6 +5391,13 @@ mod windows_runtime {
             startup.StartupInfo.hStdError = stderr_write.0;
             startup.lpAttributeList = attributes.pointer;
             let mut process_info: PROCESS_INFORMATION = zeroed();
+            let private_console = PrivateServiceConsole::prepare(options.environment_profile);
+            // CREATE_NEW_PROCESS_GROUP disables Ctrl+C in the new group.
+            let group_flag = if private_console.is_some() {
+                0
+            } else {
+                CREATE_NEW_PROCESS_GROUP
+            };
             let created = CreateProcessW(
                 application.as_ptr(),
                 command_line_wide.as_mut_ptr(),
@@ -5275,7 +5405,7 @@ mod windows_runtime {
                 null(),
                 1,
                 CREATE_SUSPENDED
-                    | CREATE_NEW_PROCESS_GROUP
+                    | group_flag
                     | CREATE_UNICODE_ENVIRONMENT
                     | EXTENDED_STARTUPINFO_PRESENT,
                 environment.as_ptr().cast::<c_void>(),
@@ -5507,7 +5637,11 @@ mod windows_runtime {
                                                 .and_then(|_| control.flush())
                                                 .is_ok()
                                         }),
-                                        || GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, process_info.dwProcessId) != 0,
+                                        || match &private_console {
+                                            Some(console) => console.stop(process_info.dwProcessId, job.0),
+                                            None if options.environment_profile.needs_private_ctrl_c() => false,
+                                            None => GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, process_info.dwProcessId) != 0,
+                                        },
                                     );
                                     if delivered {
                                         stop_outcome = Some("graceful");
@@ -7524,12 +7658,19 @@ mod tests {
     }
 
     #[test]
-    fn cli_proxy_uses_its_console_handler_while_other_profiles_prefer_stdin() {
+    fn console_services_use_their_handlers_while_other_profiles_prefer_stdin() {
         use std::cell::RefCell;
         for (profile, stdin, console, order, delivered) in [
             (EnvironmentProfile::Cliproxy, true, true, "c", true),
             (EnvironmentProfile::Cliproxy, true, false, "cs", true),
             (EnvironmentProfile::Cliproxy, false, false, "cs", false),
+            (EnvironmentProfile::Recall, true, true, "c", true),
+            (EnvironmentProfile::Recall, true, false, "cs", true),
+            (EnvironmentProfile::Scriberr, true, true, "c", true),
+            (EnvironmentProfile::Voicebox, true, true, "c", true),
+            (EnvironmentProfile::Comfyui, true, true, "c", true),
+            (EnvironmentProfile::DeerFlow, true, true, "c", true),
+            (EnvironmentProfile::Acestep, true, true, "c", true),
             (EnvironmentProfile::Dashboard, true, true, "s", true),
             (EnvironmentProfile::Worker, false, true, "sc", true),
         ] {

@@ -879,7 +879,7 @@ impl TrustedServiceEnvironmentSet {
         let pending_hermes_config = match write_hermes_runtime_config(mode, paths, &hermes_yaml) {
             Ok(()) => None,
             Err(_) => {
-                eprintln!("[runtime-services] Hermes configuration unavailable; will retry on Hermes launch");
+                runtime_log!("[runtime-services] Hermes configuration unavailable; will retry on Hermes launch");
                 Some(hermes_yaml)
             }
         };
@@ -1100,7 +1100,7 @@ impl TrustedServiceEnvironmentSet {
         // should only prevent proxy activation, and can be retried on first use.
         let cliproxy_config_ready = write_cliproxy_runtime_config(paths, &cliproxy).is_ok();
         if !cliproxy_config_ready {
-            eprintln!("[runtime-services] CLIProxy configuration unavailable; will retry on proxy launch");
+            runtime_log!("[runtime-services] CLIProxy configuration unavailable; will retry on proxy launch");
         }
         let quartz = build_quartz_environment(mode, paths, endpoints, os_environment)?;
         let ui_tars = build_ui_tars_environment(
@@ -6273,6 +6273,9 @@ fn build_scriberr_environment(
     )?;
     builder.insert("APP_ENV", "production")?;
     builder.insert("SCRIBERR_LAZY_MODEL_INIT", "true")?;
+    // Let the speech recognizer's OpenMP workers sleep between parallel
+    // regions. Leave its configured thread count and batch size unchanged.
+    builder.insert("OMP_WAIT_POLICY", "PASSIVE")?;
     // WhisperX writes detected-language transcripts to stdout. On Windows the
     // inherited console encoding can be cp1252, which makes otherwise valid
     // Unicode speech crash the transcription process while it is only logging.
@@ -6322,6 +6325,7 @@ fn build_deep_research_environment(
         paths,
         os_environment,
     )?;
+    builder.insert("BREADBOARD_RUNTIME_V2_ACTIVE", "1")?;
     builder.insert("DEEP_RESEARCH_HOST", "127.0.0.1")?;
     builder.insert(
         "DEEP_RESEARCH_PORT",
@@ -6838,6 +6842,7 @@ fn build_gateway_environment(
                     | "GOOGLE_DRIVE_API_KEY"
                     | "BREADBOARD_LOCAL_ACCOUNT"
                     | "BREADBOARD_DASHBOARD_BUNDLER"
+                    | "BREADBOARD_GARDEN_VECTOR_READER"
                     | "BREADBOARD_SUPERVISOR_CONTROL_URL"
                     | "BREADBOARD_SUPERVISOR_CONTROL_TOKEN"
                     | "BREADBOARD_MEMORY_DIAGNOSTIC_TOKEN"
@@ -7311,6 +7316,7 @@ fn render_hermes_runtime_config(
             "      - garden_get_source_excerpt\n",
             "      - document_skill_read\n",
             "      - chat_search\n",
+            "      - book_archive_search\n",
             "      - bread_dm_send\n",
             "      - browser_terminal\n",
             "      - weather_forecast\n",
@@ -7528,6 +7534,12 @@ fn build_dashboard_environment(
         } else {
             paths.app_root().join("dashboard").into_os_string()
         },
+    )?;
+    // Runtime and app assets can use distinct roots in development. Pin
+    // the reader to this host, never to a user-provided command or PATH.
+    builder.insert(
+        "BREADBOARD_GARDEN_VECTOR_READER",
+        std::env::current_exe().unwrap_or_default().into_os_string(),
     )?;
     builder.insert("BREADBOARD_REPO_ROOT", paths.app_root().as_os_str())?;
     builder.insert(
@@ -8622,6 +8634,7 @@ mod tests {
             let environment = values(&build_deep_research_environment(
                 mode, &paths, &endpoints(), "research-token-0123456789-abcdef", &os_environment,
             ).unwrap());
+            assert_eq!(environment["BREADBOARD_RUNTIME_V2_ACTIVE"], "1");
             assert_eq!(environment["DEEP_RESEARCH_STATE_DIR"],
                 paths.data_root().join("runtime").join("deep-research").to_string_lossy());
             assert!(!environment.contains_key("DEEP_RESEARCH_LEGACY_STATE_DIR"));
@@ -9950,6 +9963,7 @@ mod tests {
         assert_eq!(scriberr_service["PYTHONUTF8"], "1");
         assert_eq!(scriberr_service["PYTHONIOENCODING"], "utf-8");
         assert_eq!(scriberr_service["PYTHONUNBUFFERED"], "1");
+        assert_eq!(scriberr_service["OMP_WAIT_POLICY"], "PASSIVE");
         #[cfg(windows)]
         for name in [
             "DATABASE_PATH",
@@ -10413,6 +10427,7 @@ mod tests {
                 "HOSTNAME",
                 "BREADBOARD_DATA_DIR",
                 "BREADBOARD_DEVELOPMENT_DASHBOARD_DIR",
+                "BREADBOARD_GARDEN_VECTOR_READER",
                 "BREADBOARD_REPO_ROOT",
                 "QUARTZ_CONTENT_PATH",
                 "NEXT_PUBLIC_QUARTZ_URL",
@@ -10959,6 +10974,7 @@ mod tests {
                 "      - garden_get_source_excerpt\n",
                 "      - document_skill_read\n",
                 "      - chat_search\n",
+                "      - book_archive_search\n",
                 "      - bread_dm_send\n",
                 "      - browser_terminal\n",
                 "      - weather_forecast\n",

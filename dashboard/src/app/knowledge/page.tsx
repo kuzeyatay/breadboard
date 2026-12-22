@@ -43,7 +43,7 @@ export default async function KnowledgePage({
         showFlowers={getNavbarFlowers(userId)}
         showActions={false}
         heading
-        backFallback={<BackLink iconOnly fallbackHref="/new-tab" fallbackLabel="Back to home" />}
+        backFallback={<BackLink iconOnly fallbackHref="/terminal" fallbackLabel="Back to home" />}
         trailingActions={<TerminalBrowserControls ownerKey={ownerKey} />}
       />
       <main className="mx-auto w-full max-w-[1600px] flex-1 px-3 py-4 sm:px-5 sm:py-6">

@@ -1,4 +1,5 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
+import { unpagedGardenReading } from "./reader-markdown.ts";
 
 /** Unedited PDFs need their existing bytes, not a save that visits every page. */
 export function currentPdfDocumentBytes(
@@ -58,9 +59,13 @@ const UNTRANSCRIBED_PAGE = "[This page has not been transcribed.";
  */
 export function pdfReadingCovers(
   text: string,
-  need: { wholeDocument: boolean; page?: number },
+  need: { wholeDocument: boolean; page?: number; viewPage?: number },
 ): boolean {
-  if (need.wholeDocument) return !text.includes(UNTRANSCRIBED_PAGE);
+  // The reader supplies the live page separately for unpaginated conversions.
+  if (unpagedGardenReading(text)) return true;
+  if (need.wholeDocument) return !text.includes(UNTRANSCRIBED_PAGE) && !text.includes("[Document reading incomplete:");
+  if (need.viewPage && text.includes("the attachment text limit was reached") &&
+      !text.includes(`[[Page ${need.viewPage}]]\n`)) return false;
   if (need.page === undefined) return true; // A sent screenshot shows the view.
   const start = text.indexOf(`[[Page ${need.page}]]\n`);
   if (start < 0) return false; // Past the text limit, or never read.
@@ -80,7 +85,7 @@ export function pdfUploadTimeoutMs(byteLength: number, pageCount: number, wholeD
  */
 export function pdfReadingPages(text: string): Record<number, string> {
   const pages: Record<number, string> = {};
-  for (const block of text.split(/\n\n(?=\[\[Page \d+\]\]\n)/)) {
+  for (const block of text.replace(/^<!-- breadboard:garden-markdown:pages -->\n/, "").split(/\n\n(?=\[\[Page \d+\]\]\n)/)) {
     const match = /^\[\[Page (\d+)\]\]\n([\s\S]*)$/.exec(block);
     if (!match || match[2].includes(UNTRANSCRIBED_PAGE)) continue;
     const body = match[2].replace(/\n*\[Document reading incomplete:[\s\S]*$/, "").trim();

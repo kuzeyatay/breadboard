@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
 import db from "@/lib/db.ts";
 import { requireUserId, routeErrorResponse, RouteError } from "@/lib/server-auth.ts";
-import { getConversationForUser, getConversationForLegacyChatSession } from "@/lib/conversations/store.ts";
-import { swarmStore } from "@/lib/swarm/service.ts";
-import { wakeSwarm } from "@/lib/swarm/pump.ts";
+import { findOwnedConversation, findOwnedGardenConversation } from "@/lib/conversations/owned-lookup.ts";
+import { SwarmStore } from "@/lib/swarm/store.ts";
 import { requireSameOrigin } from "@/lib/request-origin.ts";
 
 export const runtime = "nodejs";
@@ -13,15 +12,15 @@ export async function GET(request: Request) {
   try {
     const userId = await requireUserId();
     const id = new URL(request.url).searchParams.get("conversationId") ?? "";
-    const conversation = id.startsWith("conv_") ? getConversationForUser(id, userId) :
-      /^\d+$/u.test(id) ? getConversationForLegacyChatSession(Number(id), userId) : null;
+    const conversation = id.startsWith("conv_") ? findOwnedConversation(db, id, userId) :
+      /^\d+$/u.test(id) ? findOwnedGardenConversation(db, Number(id), userId) : null;
     if (!conversation) throw new RouteError(404, "Conversation not found.");
-    const store = swarmStore();
-    const latest = db.prepare("SELECT id FROM swarm_runs WHERE user_id=? AND conversation_id=? ORDER BY created_at DESC LIMIT 1")
-      .get(userId, conversation.id) as { id: string } | undefined;
+    const store = new SwarmStore(db);
+    const latest = store.latestRunId(userId, conversation.id);
     if (!latest) return NextResponse.json({ ok: true, team: null });
-    wakeSwarm(userId, latest.id);
-    return NextResponse.json({ ok: true, team: store.snapshot(userId, latest.id) });
+    const { wakeSwarm } = await import("@/lib/swarm/pump.ts");
+    wakeSwarm(userId, latest);
+    return NextResponse.json({ ok: true, team: store.snapshot(userId, latest) });
   } catch (error) { return routeErrorResponse(error); }
 }
 
@@ -34,7 +33,8 @@ export async function POST(request: Request) {
     let body: { runId?: string; action?: string; taskKey?: string; brief?: string };
     try { body = JSON.parse(text); } catch { throw new RouteError(400, "Invalid JSON."); }
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new RouteError(400, "An action object is required.");
-    const store = swarmStore();
+    const { wakeSwarm } = await import("@/lib/swarm/pump.ts");
+    const store = new SwarmStore(db);
     const runId = String(body.runId ?? "");
     store.get(userId, runId);
     if (body.action === "approve") store.approve(userId, runId, String(body.taskKey ?? ""));

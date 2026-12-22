@@ -24,16 +24,72 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, Transact
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 #[cfg(test)]
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
 const SCHEMA_VERSION: i64 = 15;
+const STORE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// A poll can defer its work to the next tick. Do not let a second writer
+/// block all reads and worker heartbeats behind the connection mutex. Only
+/// BEGIN IMMEDIATE is nonblocking. Restore the normal timeout before exposing
+/// the transaction, including when SQLite refused to begin one.
+pub(crate) fn begin_poll_write(connection: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
+    connection.busy_timeout(Duration::ZERO)?;
+    let result = Transaction::new_unchecked(connection, TransactionBehavior::Immediate);
+    connection.busy_timeout(STORE_BUSY_TIMEOUT)?;
+    result
+}
+
+pub(crate) fn writer_busy(error: &rusqlite::Error) -> bool {
+    error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+}
+
+/// Keep the same worker claim, event or exit proof on this lane while another
+/// connection owns SQLite's writer slot. Only retry BEGIN IMMEDIATE. Once the
+/// transaction starts, every error (including COMMIT) propagates exactly once.
+/// The local guard has to outlive the borrowed Transaction, hence a macro.
+macro_rules! begin_worker_write {
+    ($store:expr, $transaction:ident) => {
+        let mut connection;
+        let $transaction = {
+            let started = Instant::now();
+            let mut reported = false;
+            loop {
+                connection = $store.connection.lock().expect("job store mutex poisoned");
+                let error = match begin_poll_write(&mut connection) {
+                    Ok(transaction) => break transaction,
+                    Err(error) => error,
+                };
+                // In particular, do not block status reads or another lane's
+                // shutdown checks while an unrelated writer is stalled.
+                drop(connection);
+                let elapsed = started.elapsed();
+                let budget = if $store.generation_shutdown.load(Ordering::Acquire) {
+                    Duration::from_secs(3)
+                } else {
+                    Duration::from_secs(45)
+                };
+                if !writer_busy(&error) || elapsed >= budget {
+                    return Err(error.into());
+                }
+                if !reported && elapsed >= Duration::from_secs(1) {
+                    reported = true;
+                    crate::runtime_log!("[worker-dispatcher] waiting to persist worker state: database busy");
+                }
+                let backoff = (Duration::from_millis(8) + elapsed / 4).min(Duration::from_millis(100));
+                std::thread::sleep(backoff.min(budget - elapsed));
+            }
+        };
+    };
+}
+
 const JOB_COLUMNS: &str = "job_id, job_type, worker_kind, resource_class, owner_principal, user_id, garden_id, conversation_id, state, stage, attempt, worker_instance_id, input_manifest_path, workspace_path, checkpoint_path, result_path, created_at, started_at, updated_at, finished_at, last_heartbeat_at, last_worker_sequence, progress_current, progress_total, failure_code, failure_message, cancellation_requested, idempotency_key, request_digest, (SELECT evidence.resource FROM runtime_job_resource_exhaustion evidence WHERE evidence.job_id=runtime_jobs.job_id), (SELECT evidence.required_headroom_mb FROM runtime_job_resource_exhaustion evidence WHERE evidence.job_id=runtime_jobs.job_id), (SELECT evidence.available_headroom_mb FROM runtime_job_resource_exhaustion evidence WHERE evidence.job_id=runtime_jobs.job_id)";
 const ADMISSION_RESOURCE_EXHAUSTED_FAILURE_CODE: &str = "BREADBOARD_RESOURCE_EXHAUSTED";
 const ADMISSION_RESOURCE_EXHAUSTED_FAILURE_MESSAGE: &str =
@@ -71,6 +127,14 @@ pub enum IdempotencyCancellationQuotaScope {
     Global,
 }
 
+// EOF and the reaped supervisor prove containment, but neither proves what
+// the target accomplished before it stopped. Never replay it automatically.
+const LOST_WORKER_OUTCOME: (JobState, &str, &str) = (
+    JobState::Uncertain,
+    "WORKER_SUPERVISION_LOST",
+    "The worker supervisor exited without a final report. Check the result before retrying.",
+);
+
 struct SharedRuntimeStoreState {
     database_path: PathBuf,
     database_pin: Arc<TrustedFilePin>,
@@ -78,6 +142,7 @@ struct SharedRuntimeStoreState {
     admission_open: Arc<Mutex<bool>>,
     trusted_service_bootstrap_open: Arc<Mutex<bool>>,
     service_launches: Arc<Mutex<crate::service_store::RetainedServiceAuthorities>>,
+    deferred_input_cleanup: Arc<Mutex<VecDeque<String>>>,
 }
 
 impl SharedRuntimeStoreState {
@@ -92,6 +157,7 @@ impl SharedRuntimeStoreState {
             service_launches: Arc::new(Mutex::new(
                 crate::service_store::RetainedServiceAuthorities::default(),
             )),
+            deferred_input_cleanup: Arc::default(),
         }
     }
 }
@@ -205,6 +271,45 @@ pub enum StoreError {
 }
 
 impl StoreError {
+    pub fn is_database_busy(&self) -> bool {
+        matches!(self, Self::Database(error) if writer_busy(error))
+    }
+
+    /// Stable, non-identifying classifications for native crash diagnostics.
+    /// Never include SQLite text, filesystem paths, or request and job IDs.
+    pub fn diagnostic_category(&self) -> &'static str {
+        use rusqlite::ErrorCode;
+        match self {
+            Self::Database(error) => match error.sqlite_error_code() {
+                Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => "database busy",
+                Some(ErrorCode::SystemIoFailure | ErrorCode::CannotOpen) => "database IO",
+                Some(ErrorCode::DiskFull) => "disk full",
+                Some(ErrorCode::ReadOnly | ErrorCode::PermissionDenied) => "database access",
+                Some(ErrorCode::OutOfMemory) => "database memory",
+                Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => "database corrupt",
+                Some(ErrorCode::ConstraintViolation) => "database constraint",
+                _ => "database error",
+            },
+            Self::Path(crate::PathError::Io(_)) => "file IO",
+            Self::Path(_) => "file validation",
+            Self::GenerationAuthorityMismatch | Self::GenerationDatabaseConflict => "generation",
+            Self::CorruptState(_) => "inconsistent state",
+            Self::StaleWorker(_) => "stale worker",
+            Self::OutOfOrderWorkerEvent { .. } | Self::ConflictingWorkerEvent { .. } => {
+                "event order"
+            }
+            Self::MissingAdmissionReservation(_)
+            | Self::InvalidAdmissionReservationState { .. } => "reservation",
+            Self::MissingCompletionIntent(_)
+            | Self::PendingCompletionIntent(_)
+            | Self::ConflictingCompletionEvidence(_) => "completion evidence",
+            Self::Transition(_) => "state transition",
+            Self::SystemCommitRead(_) => "system memory probe",
+            Self::AdmissionClosed => "admission closed",
+            _ => "store error",
+        }
+    }
+
     /// Classifies only deterministic semantic rejections at the worker-event
     /// persistence boundary. Database, fencing, sequencing, generation, and
     /// corrupt-state errors remain generation-fatal because their commit
@@ -517,6 +622,20 @@ pub struct JobRecord {
 }
 
 impl JobRecord {
+    fn waits_for_capacity(&self) -> bool {
+        matches!(self.job_type.as_str(), "document-ingestion" | "thought-topology")
+    }
+
+    // A wall clock correction must never create an invalid durable row. Keep
+    // the floor local to the job so a future time cannot advance other jobs,
+    // service leases, idempotency expiry or the scheduler.
+    fn transition_time(&self, wall_ms: i64) -> i64 {
+        wall_ms
+            .max(self.updated_at)
+            .max(self.started_at.unwrap_or(0))
+            .max(self.last_heartbeat_at.unwrap_or(0))
+    }
+
     pub fn is_owned_by(&self, context: &AuthenticatedJobContext) -> bool {
         self.owner_principal == context.owner.principal
             && self.garden_id.as_deref() == context.garden_id()
@@ -672,9 +791,12 @@ pub enum JobAdmissionResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerDispatchCandidate {
     job_id: String,
+    job_type: String,
     worker_kind: String,
     resource_class: String,
     created_at: i64,
+    pending_commit_mb: Option<u64>,
+    retry_commit_mb: u64,
 }
 
 /// Opaque proof that Registry selected one exact manifest-declared service
@@ -762,6 +884,14 @@ impl QueuedAdmissionCandidate {
 impl WorkerDispatchCandidate {
     pub fn job_id(&self) -> &str {
         &self.job_id
+    }
+
+    pub fn job_type(&self) -> &str {
+        &self.job_type
+    }
+
+    pub(crate) fn matches_estimate(&self, estimate_mb: u64) -> bool {
+        self.pending_commit_mb == Some(estimate_mb.max(self.retry_commit_mb))
     }
 
     pub fn worker_kind(&self) -> &str {
@@ -984,10 +1114,14 @@ enum PreResidencyClaimDisposition {
 
 pub struct JobStore {
     pub(crate) connection: Mutex<Connection>,
+    // The single dispatcher scans this connection. The clock here is only
+    // for future-dated memory waits. No timestamp in another row is changed.
+    next_skewed_memory_scan: Mutex<Option<Instant>>,
     pub(crate) generation_shutdown: Arc<AtomicBool>,
     pub(crate) admission_open: Arc<Mutex<bool>>,
     pub(crate) trusted_service_bootstrap_open: Arc<Mutex<bool>>,
     pub(crate) service_launches: Arc<Mutex<crate::service_store::RetainedServiceAuthorities>>,
+    pub(crate) deferred_input_cleanup: Arc<Mutex<VecDeque<String>>>,
     pub(crate) generation_scope: RuntimeGenerationScope,
     _database_pin: Arc<TrustedFilePin>,
 }
@@ -1034,17 +1168,19 @@ impl JobStore {
             connection.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
         }
         connection.pragma_update(None, "foreign_keys", "ON")?;
-        connection.busy_timeout(std::time::Duration::from_secs(5))?;
+        connection.busy_timeout(STORE_BUSY_TIMEOUT)?;
         initialize_schema(&mut connection)?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
         database_pin.revalidate()?;
         let shared = shared_runtime_store_state(&generation_scope, database_pin)?;
         Ok(Self {
             connection: Mutex::new(connection),
+            next_skewed_memory_scan: Mutex::new(None),
             generation_shutdown: Arc::clone(&shared.generation_shutdown),
             admission_open: Arc::clone(&shared.admission_open),
             trusted_service_bootstrap_open: Arc::clone(&shared.trusted_service_bootstrap_open),
             service_launches: Arc::clone(&shared.service_launches),
+            deferred_input_cleanup: Arc::clone(&shared.deferred_input_cleanup),
             generation_scope,
             _database_pin: Arc::clone(&shared.database_pin),
         })
@@ -1404,7 +1540,11 @@ impl JobStore {
             )));
         }
         let mut connection = self.connection.lock().expect("job store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = match begin_poll_write(&mut connection) {
+            Ok(transaction) => transaction,
+            Err(error) if writer_busy(&error) => return Ok(0),
+            Err(error) => return Err(error.into()),
+        };
         let deleted = delete_expired_idempotency_cancellations_tx(&transaction, now_ms(), limit)?;
         transaction.commit()?;
         Ok(deleted)
@@ -1504,7 +1644,7 @@ impl JobStore {
             .lock()
             .expect("job admission gate mutex poisoned");
         let mut connection = self.connection.lock().expect("job store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = begin_poll_write(&mut connection)?;
         let current = query_job(&transaction, job_id)?;
         require_registered_admission_matches(&current, admission)?;
 
@@ -1571,18 +1711,10 @@ impl JobStore {
             .iter()
             .filter(|definition| definition.as_str() == admission.definition_key.as_str())
             .count();
-        let retry_commit_mb: Option<u64> = if current.stage.as_deref() == Some("waiting-memory") {
-            transaction.query_row(
-                "SELECT MAX(json_extract(payload_json,'$.retryCommitMb')) FROM runtime_job_events
-                 WHERE job_id=?1 AND event_type='queued'",
-                params![job_id], |row| row.get(0),
-            )?
-        } else {
-            None
-        };
+        let retry_mb = worker_retry_commit_mb(&transaction, job_id, &current.job_type)?;
         let request = AdmissionRequest {
             resource_class: admission.resource_class,
-            estimated_cold_start_commit_mb: admission.estimated_cold_start_commit_mb.max(retry_commit_mb.unwrap_or(0)),
+            estimated_cold_start_commit_mb: admission.estimated_cold_start_commit_mb.max(retry_mb),
             reserve_floor_mb: None,
         };
         let evaluation = evaluate_global_admission(
@@ -1613,7 +1745,7 @@ impl JobStore {
             return finish_admission_denial_tx(transaction, &current, denial);
         }
 
-        let now = now_ms();
+        let now = current.transition_time(now_ms());
         transaction.execute(
             "INSERT INTO runtime_admission_reservations (
                 subject_kind, subject_id, definition_key, resource_class,
@@ -1665,13 +1797,25 @@ impl JobStore {
         &self,
         limit: usize,
     ) -> Result<Vec<QueuedAdmissionCandidate>, StoreError> {
-        self.queued_admission_candidates_at(limit, now_ms())
+        self.queued_admission_candidates_at(limit, now_ms(), None)
+    }
+
+    /// Old queued requests remain cancellable and may resume on a compatible
+    /// build. Filter before LIMIT so even a full page of obsolete definitions
+    /// cannot starve the first runnable job. Never rewrite their bindings.
+    pub fn queued_admission_candidates_for_registry(
+        &self,
+        limit: usize,
+        registry: &crate::Registry,
+    ) -> Result<Vec<QueuedAdmissionCandidate>, StoreError> {
+        self.queued_admission_candidates_at(limit, now_ms(), Some(registry.queue_bindings()))
     }
 
     fn queued_admission_candidates_at(
         &self,
         limit: usize,
         now: i64,
+        bindings: Option<&str>,
     ) -> Result<Vec<QueuedAdmissionCandidate>, StoreError> {
         if !(1..=MAX_DISPATCH_CANDIDATES).contains(&limit) {
             return Err(StoreError::InvalidInput(format!(
@@ -1679,18 +1823,35 @@ impl JobStore {
             )));
         }
         let connection = self.connection.lock().expect("job store mutex poisoned");
+        // A wall clock correction can put a waiting job's durable timestamp
+        // hours into the future. Probe those rows at most once per retry
+        // interval, including after another denial keeps the timestamp floor.
+        // Apply both filters before LIMIT so other jobs can still make progress.
+        let tick = Instant::now();
+        let mut next = self.next_skewed_memory_scan.lock().expect("memory scan mutex poisoned");
+        let future_cutoff = if next.is_none_or(|due| tick >= due) {
+            *next = tick.checked_add(Duration::from_millis(DOCUMENT_MEMORY_RECHECK_MS as u64));
+            now
+        } else {
+            i64::MAX
+        };
+        drop(next);
         let mut statement = connection.prepare(&format!(
             "SELECT jobs.job_id, jobs.job_type, jobs.worker_kind, jobs.resource_class,
                     jobs.created_at
              FROM runtime_jobs AS jobs INDEXED BY runtime_jobs_queued_fifo_idx
              WHERE jobs.state='queued'
-               AND (jobs.stage IS NOT 'waiting-memory' OR jobs.updated_at <= ?2)
+               AND (jobs.stage IS NOT 'waiting-memory' OR jobs.updated_at <= ?2 OR jobs.updated_at > ?4)
+               AND (?3 IS NULL OR (jobs.job_type, jobs.worker_kind, jobs.resource_class) IN (
+                   SELECT json_extract(value,'$[0]'), json_extract(value,'$[1]'),
+                          json_extract(value,'$[2]') FROM json_each(?3)
+               ))
                AND (jobs.job_type <> 'thought-topology' OR jobs.garden_id NOT IN ({ACTIVE_TOPOLOGY_GARDENS}))
              ORDER BY CASE WHEN jobs.user_id IS NOT NULL THEN 0 ELSE 1 END ASC,
                       jobs.created_at ASC, jobs.job_id ASC
              LIMIT ?1",
         ))?;
-        let rows = statement.query_map(params![limit as i64, now - DOCUMENT_MEMORY_RECHECK_MS], |row| {
+        let rows = statement.query_map(params![limit as i64, now.saturating_sub(DOCUMENT_MEMORY_RECHECK_MS), bindings, future_cutoff], |row| {
             Ok(QueuedAdmissionCandidate {
                 job_id: row.get(0)?,
                 job_type: row.get(1)?,
@@ -1720,7 +1881,13 @@ impl JobStore {
         }
         let connection = self.connection.lock().expect("job store mutex poisoned");
         let mut statement = connection.prepare(
-            "SELECT jobs.job_id, jobs.worker_kind, jobs.resource_class, jobs.created_at
+            "SELECT jobs.job_id, jobs.worker_kind, jobs.resource_class, jobs.created_at,
+                    jobs.job_type, (
+                        SELECT CASE WHEN lifecycle_state='pending' THEN estimated_pending_commit_mb END
+                        FROM runtime_admission_reservations
+                        WHERE subject_kind='job' AND subject_id=jobs.job_id
+                          AND lifecycle_state IN ('pending','resident')
+                    )
              FROM runtime_jobs AS jobs INDEXED BY runtime_jobs_admitted_fifo_idx
              WHERE jobs.state='admitted'
              ORDER BY CASE WHEN jobs.user_id IS NOT NULL THEN 0 ELSE 1 END ASC,
@@ -1733,10 +1900,17 @@ impl JobStore {
                 worker_kind: row.get(1)?,
                 resource_class: row.get(2)?,
                 created_at: row.get(3)?,
+                job_type: row.get(4)?,
+                pending_commit_mb: row.get(5)?,
+                retry_commit_mb: 0,
             })
         })?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        let mut candidates = rows.collect::<Result<Vec<_>, _>>()?;
+        for candidate in &mut candidates {
+            candidate.retry_commit_mb =
+                worker_retry_commit_mb(&connection, &candidate.job_id, &candidate.job_type)?;
+        }
+        Ok(candidates)
     }
 
     /// Atomically claims an admitted job for one fresh worker identity. The
@@ -1759,7 +1933,13 @@ impl JobStore {
             return Ok(WorkerClaimOutcome::NotClaimable);
         }
         let mut connection = self.connection.lock().expect("job store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = match begin_poll_write(&mut connection) {
+            Ok(transaction) => transaction,
+            // No process or identity has been assigned. The dispatcher can
+            // revisit this admitted job without holding the launch gate.
+            Err(error) if writer_busy(&error) => return Ok(WorkerClaimOutcome::NotClaimable),
+            Err(error) => return Err(error.into()),
+        };
         let current = query_job(&transaction, job_id)?;
         if current.state != JobState::Admitted {
             transaction.commit()?;
@@ -1799,7 +1979,7 @@ impl JobStore {
         };
         identity.validate()?;
         let workspace_path = worker_attempt_workspace_path(&identity)?;
-        let now = now_ms();
+        let now = current.transition_time(now_ms());
         let changed = transaction.execute(
             "UPDATE runtime_jobs SET state='starting', attempt=?2, worker_instance_id=?3,
              workspace_path=?4, started_at=COALESCE(started_at, ?5), updated_at=?5, finished_at=NULL,
@@ -1973,8 +2153,7 @@ impl JobStore {
         if resident_identity != &claim.identity {
             return Err(StoreError::StaleWorker(claim.identity.job_id.clone()));
         }
-        let mut connection = self.connection.lock().expect("job store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        begin_worker_write!(self, transaction);
         let current = query_job(&transaction, &claim.identity.job_id)?;
         require_identity(&current, &claim.identity)?;
         require_dispatch_claim_matches_job(claim, &current)?;
@@ -1986,7 +2165,7 @@ impl JobStore {
                 state: reservation.lifecycle_state,
             });
         }
-        let now = now_ms();
+        let now = current.transition_time(now_ms());
         let changed = transaction.execute(
             "UPDATE runtime_admission_reservations
              SET lifecycle_state='resident', settled_at=?2, updated_at=?2
@@ -2047,8 +2226,7 @@ impl JobStore {
             ProcessExitClassification::TargetExit | ProcessExitClassification::Stopped => None,
         };
 
-        let mut connection = self.connection.lock().expect("job store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        begin_worker_write!(self, transaction);
         let current = query_job(&transaction, &identity.job_id)?;
         require_identity(&current, &identity)?;
         let reservation_state = latest_job_reservation_state_tx(&transaction, &identity.job_id)?
@@ -2083,7 +2261,7 @@ impl JobStore {
             return Err(StoreError::PendingCompletionIntent(identity.job_id.clone()));
         }
 
-        let now = now_ms();
+        let now = current.transition_time(now_ms());
         if let Some((target, code, message)) = authoritative_override {
             transaction.execute(
                 "UPDATE runtime_jobs SET state=?2, failure_code=?3, failure_message=?4,
@@ -2135,24 +2313,27 @@ impl JobStore {
         if !event.matches_generation_scope(&self.generation_scope) {
             return Err(StoreError::GenerationAuthorityMismatch);
         }
-        self.apply_worker_event_inner(event.event())
+        self.apply_worker_event_inner(event.event(), event.acknowledges_stop())
     }
 
     /// Unit tests exercise raw event semantics without opening a public path
     /// around the process-owner authority required in production.
     #[cfg(test)]
     fn apply_worker_event(&self, event: &WorkerEvent) -> Result<JobRecord, StoreError> {
-        self.apply_worker_event_inner(event)
+        self.apply_worker_event_inner(event, false)
     }
 
-    fn apply_worker_event_inner(&self, event: &WorkerEvent) -> Result<JobRecord, StoreError> {
+    fn apply_worker_event_inner(
+        &self,
+        event: &WorkerEvent,
+        acknowledges_stop: bool,
+    ) -> Result<JobRecord, StoreError> {
         event.validate()?;
         let identity = event.identity();
-        let mut connection = self.connection.lock().expect("job store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        begin_worker_write!(self, transaction);
         let current = query_job(&transaction, &identity.job_id)?;
         require_identity(&current, identity)?;
-        let now = now_ms();
+        let now = current.transition_time(now_ms());
         let payload = serde_json::to_value(event).map_err(|_| StoreError::WorkerEventRejected)?;
         let payload_json =
             canonical_json_string(&payload).map_err(|_| StoreError::WorkerEventRejected)?;
@@ -2366,10 +2547,13 @@ impl JobStore {
                 }
             }
             WorkerEvent::CancellationAcknowledged { .. } => {
-                // Workers acknowledge the same supervisor stop for user cancellation
-                // and generation shutdown. During shutdown only record the receipt.
-                // The fenced tree exit still decides the outcome and releases the job.
-                if !cancellation_wins && self.generation_shutdown.load(Ordering::Acquire) {
+                // Deadline stops, user cancellation and shutdown share the
+                // same wire message. A receipt after an owner-issued stop is
+                // not a user cancellation or a protocol fault. Only a fenced
+                // tree exit can settle the job and release the reservation.
+                if !cancellation_wins
+                    && (acknowledges_stop || self.generation_shutdown.load(Ordering::Acquire))
+                {
                     require_worker_event_state(
                         &current,
                         &[
@@ -2432,23 +2616,29 @@ impl JobStore {
 
     /// Rejects a durable completion intent after the authoritative owner has
     /// proved the exact worker tree empty but result validation could not mint
-    /// `WorkerCompletionProof`. The pending intent is fenced and the failed
-    /// terminal transition and reservation release commit atomically.
+    /// `WorkerCompletionProof`. The terminal decision and reservation release
+    /// commit atomically. Loss of the final report leaves completion uncertain.
     pub fn reject_worker_completion_after_tree_exit(
         &self,
         tree_exit: &ProcessTreeExit,
     ) -> Result<JobRecord, StoreError> {
         self.require_process_tree_exit_scope(tree_exit)?;
-        let code = "WORKER_COMPLETION_VALIDATION_FAILED";
-        let message = "Durable worker completion could not be validated after process-tree exit";
+        let (target, code, message) = if tree_exit.supervision_lost() {
+            LOST_WORKER_OUTCOME
+        } else {
+            (
+                JobState::Failed,
+                "WORKER_COMPLETION_VALIDATION_FAILED",
+                "Durable worker completion could not be validated after process-tree exit",
+            )
+        };
         let identity = tree_exit.worker_identity().cloned().ok_or_else(|| {
             StoreError::InvalidInput(
                 "service process-tree exit cannot reject worker completion".into(),
             )
         })?;
         identity.validate()?;
-        let mut connection = self.connection.lock().expect("job store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        begin_worker_write!(self, transaction);
         let current = query_job(&transaction, &identity.job_id)?;
         require_identity(&current, &identity)?;
         if matches!(current.state, JobState::Cancelling | JobState::Cancelled) {
@@ -2460,7 +2650,7 @@ impl JobStore {
         if current.cancellation_requested {
             return Err(StoreError::CorruptState(identity.job_id.clone()));
         }
-        if current.state == JobState::Failed
+        if current.state == target
             && current.failure_code.as_deref() == Some(code)
             && current.failure_message.as_deref() == Some(message)
         {
@@ -2495,22 +2685,24 @@ impl JobStore {
             });
         }
 
-        let now = now_ms();
+        let now = current.transition_time(now_ms());
         transaction.execute(
-            "UPDATE runtime_jobs SET state='failed', failure_code=?2, failure_message=?3,
+            "UPDATE runtime_jobs SET state=?5, failure_code=?2, failure_message=?3,
              updated_at=?4, finished_at=?4 WHERE job_id=?1",
-            params![identity.job_id, code, message, now],
+            params![identity.job_id, code, message, now, state_name(target)],
         )?;
         append_event_tx(
             &transaction,
             &identity.job_id,
             identity.attempt,
             Some(&identity.worker_instance_id),
-            "failed",
+            state_name(target),
             &serde_json::json!({
                 "code": code,
                 "message": message,
                 "completionSequence": intent.sequence,
+                "completionUncertain": target == JobState::Uncertain,
+                "retryable": false,
                 "treeExited": true
             }),
             now,
@@ -2528,7 +2720,7 @@ impl JobStore {
             "reservation-released",
             &serde_json::json!({
                 "reservationState": "released",
-                "reason": "completion-validation-failed"
+                "reason": if tree_exit.supervision_lost() { "supervision-lost" } else { "completion-validation-failed" }
             }),
             now,
         )?;
@@ -2547,8 +2739,7 @@ impl JobStore {
     ) -> Result<JobRecord, StoreError> {
         identity.validate()?;
         result.validate()?;
-        let mut connection = self.connection.lock().expect("job store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        begin_worker_write!(self, transaction);
         let current = query_job(&transaction, &identity.job_id)?;
         require_identity(&current, identity)?;
         require_exact_job_result_path(&current, result.result_path())?;
@@ -2633,7 +2824,7 @@ impl JobStore {
             completion_sequence,
             result,
         )?;
-        let now = now_ms();
+        let now = current.transition_time(now_ms());
         transaction.execute(
             "UPDATE runtime_jobs SET state='succeeded', failure_code=NULL, failure_message=NULL,
              updated_at=?2, finished_at=?2 WHERE job_id=?1",
@@ -2759,8 +2950,7 @@ impl JobStore {
             )
         })?;
         identity.validate()?;
-        let mut connection = self.connection.lock().expect("job store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        begin_worker_write!(self, transaction);
         let current = query_job(&transaction, &identity.job_id)?;
         require_identity(&current, &identity)?;
         confirm_cancelled_tx(&transaction, &current, &identity)?;
@@ -2777,6 +2967,9 @@ impl JobStore {
     ) -> Result<JobRecord, StoreError> {
         self.require_process_tree_exit_scope(tree_exit)?;
         let (target, code, message) = match tree_exit.classification() {
+            ProcessExitClassification::SupervisorFailure if tree_exit.supervision_lost() => {
+                LOST_WORKER_OUTCOME
+            }
             ProcessExitClassification::ResourceExhausted => (
                 JobState::ResourceExhausted,
                 "WORKER_RESOURCE_EXHAUSTED",
@@ -2826,17 +3019,26 @@ impl JobStore {
             "WORKER_START_FAILED"
         };
         let message = "Worker failed to start before process-tree assignment";
-        let mut connection = self.connection.lock().expect("job store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        begin_worker_write!(self, transaction);
         let current = query_job(&transaction, job_id)?;
         if current.attempt != 0 || current.worker_instance_id.is_some() {
             return Err(StoreError::InvalidInput(format!(
                 "job {job_id} already has a worker identity"
             )));
         }
+        // Cancellation can commit while the dispatcher is pinning the
+        // executable or waiting for a dependency. Its terminal record wins.
+        if current.state == JobState::Cancelled
+            && current.cancellation_requested
+            && current.started_at.is_none()
+            && active_job_reservation_tx(&transaction, job_id)?.is_none()
+        {
+            transaction.commit()?;
+            return Ok(current);
+        }
         validate_transition(current.state, target)?;
         require_pending_job_reservation_tx(&transaction, &current)?;
-        let now = now_ms();
+        let now = current.transition_time(now_ms());
         transaction.execute(
             "UPDATE runtime_jobs SET state=?2, failure_code=?3, failure_message=?4,
              updated_at=?5, finished_at=?5 WHERE job_id=?1",
@@ -2910,8 +3112,7 @@ impl JobStore {
         } else {
             "A required Runtime service dependency was unavailable"
         };
-        let mut connection = self.connection.lock().expect("job store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        begin_worker_write!(self, transaction);
         let current = query_job(&transaction, job_id)?;
         if current.state != JobState::Admitted {
             transaction.commit()?;
@@ -2923,7 +3124,7 @@ impl JobStore {
             )));
         }
         require_pending_job_reservation_tx(&transaction, &current)?;
-        let now = now_ms();
+        let now = current.transition_time(now_ms());
         if resource_exhausted && current.job_type == "document-ingestion" {
             requeue_document_for_memory_tx(&transaction, &current, None, now)?;
             transaction.commit()?;
@@ -3023,8 +3224,7 @@ impl JobStore {
             return Err(StoreError::GenerationAuthorityMismatch);
         }
         claim.identity.validate()?;
-        let mut connection = self.connection.lock().expect("job store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        begin_worker_write!(self, transaction);
         let current = query_job(&transaction, &claim.identity.job_id)?;
         require_identity(&current, &claim.identity)?;
         if current.request_digest != claim.job.request_digest
@@ -3052,7 +3252,7 @@ impl JobStore {
         let caller_selected_test_cancellation = false;
         let cancellation_wins =
             current.state == JobState::Cancelling || caller_selected_test_cancellation;
-        let now = now_ms();
+        let now = current.transition_time(now_ms());
         if cancellation_wins && current.state == JobState::Starting {
             validate_transition(JobState::Starting, JobState::Cancelling)?;
             let changed = transaction.execute(
@@ -3249,8 +3449,7 @@ impl JobStore {
             ));
         }
         let classification = tree_exit.classification();
-        let mut connection = self.connection.lock().expect("job store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        begin_worker_write!(self, transaction);
         let current = query_job(&transaction, &claim.identity.job_id)?;
         require_identity(&current, &claim.identity)?;
         require_dispatch_claim_matches_job(claim, &current)?;
@@ -3286,7 +3485,7 @@ impl JobStore {
         let cancellation_wins = current.state == JobState::Cancelling;
         if !cancellation_wins && current.job_type == "document-ingestion" {
             if let Some(retry_commit_mb) = tree_exit.memory_pressure_retry_mb() {
-                requeue_document_for_memory_tx(&transaction, &current, Some(retry_commit_mb), now_ms())?;
+                requeue_document_for_memory_tx(&transaction, &current, Some(retry_commit_mb), current.transition_time(now_ms()))?;
                 let updated = query_job(&transaction, &current.job_id)?;
                 transaction.commit()?;
                 return Ok(updated);
@@ -3298,6 +3497,8 @@ impl JobStore {
                 "WORKER_CANCELLED_BEFORE_STARTED",
                 "Worker dispatch was cancelled before the target started",
             )
+        } else if tree_exit.supervision_lost() {
+            LOST_WORKER_OUTCOME
         } else {
             match classification {
                 ProcessExitClassification::ResourceExhausted => (
@@ -3328,7 +3529,7 @@ impl JobStore {
             }
         };
         validate_transition(current.state, target)?;
-        let now = now_ms();
+        let now = current.transition_time(now_ms());
         let (failure_code, failure_message): (Option<&str>, Option<&str>) = if cancellation_wins {
             (None, None)
         } else {
@@ -3366,7 +3567,7 @@ impl JobStore {
                 "code": code,
                 "message": message,
                 "treeExitConfirmed": true,
-                "treeBecameResident": false,
+                "treeBecameResident": (!tree_exit.supervision_lost()).then_some(false),
                 "classification": process_exit_classification_name(classification),
             }),
             now,
@@ -3612,6 +3813,7 @@ impl JobStore {
         let now = now_ms();
         let mut reconciled = Vec::with_capacity(jobs.len());
         for job in jobs {
+            let now = job.transition_time(now);
             let identity = job.identity();
             if !matches!(job.state, JobState::Cancelling) && identity.is_none() {
                 return Err(StoreError::CorruptState(job.job_id));
@@ -3793,6 +3995,7 @@ impl JobStore {
             .collect::<Result<Vec<_>, _>>()?;
         drop(statement);
         for mut job in stranded {
+            let now = job.transition_time(now);
             validate_transition(job.state, JobState::Interrupted)?;
             transaction.execute(
                 "UPDATE runtime_jobs SET state='interrupted',
@@ -3841,7 +4044,7 @@ impl JobStore {
         // job; every other active reservation is stale at startup.
         transaction.execute(
             "UPDATE runtime_admission_reservations
-             SET lifecycle_state='released', released_at=?1, updated_at=?1
+             SET lifecycle_state='released', released_at=MAX(updated_at,?1), updated_at=MAX(updated_at,?1)
              WHERE lifecycle_state IN ('pending','resident') AND (
                  subject_kind='service' OR
                  (subject_kind='job' AND NOT EXISTS (
@@ -3873,8 +4076,7 @@ impl JobStore {
         identity.validate()?;
         validate_identifier("failure code", code)?;
         validate_bounded_text("failure message", message, MAX_FAILURE_MESSAGE_BYTES)?;
-        let mut connection = self.connection.lock().expect("job store mutex poisoned");
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        begin_worker_write!(self, transaction);
         let current = query_job(&transaction, &identity.job_id)?;
         require_identity(&current, &identity)?;
         if matches!(current.state, JobState::Cancelling | JobState::Cancelled) {
@@ -3902,7 +4104,7 @@ impl JobStore {
             return Err(StoreError::PendingCompletionIntent(identity.job_id.clone()));
         }
         validate_transition(current.state, target)?;
-        let now = now_ms();
+        let now = current.transition_time(now_ms());
         if current.job_type == "document-ingestion" && target == JobState::ResourceExhausted {
             if let Some(retry_commit_mb) = tree_exit.memory_pressure_retry_mb() {
                 requeue_document_for_memory_tx(&transaction, &current, Some(retry_commit_mb), now)?;
@@ -4012,7 +4214,7 @@ fn confirm_cancelled_tx(
         });
     }
     validate_transition(JobState::Cancelling, JobState::Cancelled)?;
-    let now = now_ms();
+    let now = current.transition_time(now_ms());
     let changed = transaction.execute(
         "UPDATE runtime_jobs SET state='cancelled', failure_code=NULL, failure_message=NULL,
          updated_at=?2, finished_at=?2
@@ -4158,13 +4360,13 @@ fn finish_admission_denial_tx(
     current: &JobRecord,
     mut denial: AdmissionDenial,
 ) -> Result<JobAdmissionResult, StoreError> {
-    let waits_for_capacity = matches!(current.job_type.as_str(), "document-ingestion" | "thought-topology");
+    let waits_for_capacity = current.waits_for_capacity();
     if waits_for_capacity
         && matches!(denial.resource.as_str(), "windows_commit" | "windows_commit_critical")
     {
         transaction.execute(
             "UPDATE runtime_jobs SET stage='waiting-memory', updated_at=?2 WHERE job_id=?1",
-            params![current.job_id, now_ms()],
+            params![current.job_id, current.transition_time(now_ms())],
         )?;
         denial.retryable = true;
     }
@@ -4187,7 +4389,7 @@ fn finish_admission_denial_tx(
         )));
     }
 
-    let now = now_ms();
+    let now = current.transition_time(now_ms());
     let changed = transaction.execute(
         "UPDATE runtime_jobs
          SET state='resource_exhausted', stage=NULL, failure_code=?2,
@@ -4291,7 +4493,7 @@ fn request_job_cancellation_tx(
         .ok_or_else(|| StoreError::CorruptState(current.job_id.clone()))?;
     require_active_job_reservation_matches_job_tx(transaction, &current)?;
     validate_transition(current.state, JobState::Cancelling)?;
-    let now = now_ms();
+    let now = current.transition_time(now_ms());
     let changed = transaction.execute(
         "UPDATE runtime_jobs SET state='cancelling', cancellation_requested=1, updated_at=?5
          WHERE job_id=?1 AND owner_principal=?2
@@ -4358,7 +4560,7 @@ fn cancel_unstarted_job_tx(
     current: &JobRecord,
 ) -> Result<(), StoreError> {
     let waiting_for_memory = current.state == JobState::Queued
-        && current.job_type == "document-ingestion"
+        && current.waits_for_capacity()
         && current.stage.as_deref() == Some("waiting-memory");
     if current.attempt != 0
         || current.worker_instance_id.is_some()
@@ -4379,7 +4581,8 @@ fn cancel_unstarted_job_tx(
             let last_reservation = latest_job_reservation_state_tx(transaction, &current.job_id)?;
             if current.cancellation_requested
                 || !(last_reservation.is_none()
-                    || (waiting_for_memory && last_reservation.as_deref() == Some("released")))
+                    || (waiting_for_memory && current.job_type == "document-ingestion"
+                        && last_reservation.as_deref() == Some("released")))
             {
                 return Err(StoreError::CorruptState(current.job_id.clone()));
             }
@@ -4420,7 +4623,7 @@ fn cancel_unstarted_job_tx(
         }
     };
 
-    let now = now_ms();
+    let now = current.transition_time(now_ms());
     if current.state != JobState::Cancelling {
         validate_transition(current.state, JobState::Cancelling)?;
         let changed = transaction.execute(
@@ -4780,6 +4983,26 @@ fn global_admission_snapshot_inner_tx(
     Ok(summary)
 }
 
+/// Only Runtime writes the queued event recording a pressure-stopped
+/// document's measured peak. Admission clears the waiting stage, but the
+/// pending hold must still match that same peak at every later check.
+fn worker_retry_commit_mb(
+    connection: &Connection,
+    job_id: &str,
+    job_type: &str,
+) -> Result<u64, StoreError> {
+    if job_type != "document-ingestion" {
+        return Ok(0);
+    }
+    let peak: Option<u64> = connection.query_row(
+        "SELECT MAX(json_extract(payload_json,'$.retryCommitMb')) FROM runtime_job_events
+         WHERE job_id=?1 AND event_type='queued'",
+        params![job_id],
+        |row| row.get(0),
+    )?;
+    Ok(peak.unwrap_or(0))
+}
+
 pub(crate) fn validate_worker_service_dependency_admission_tx(
     transaction: &Transaction<'_>,
     admission: &WorkerServiceDependencyAdmission,
@@ -4827,7 +5050,8 @@ pub(crate) fn validate_worker_service_dependency_admission_tx(
             state: reservation.lifecycle_state,
         });
     }
-    if reservation.estimated_pending_commit_mb != admission.worker_estimated_cold_start_commit_mb {
+    let retry_mb = worker_retry_commit_mb(transaction, &current.job_id, &current.job_type)?;
+    if reservation.estimated_pending_commit_mb != admission.worker_estimated_cold_start_commit_mb.max(retry_mb) {
         return Err(StoreError::CorruptState(format!(
             "worker dependency authority estimate does not match admitted job {}",
             current.job_id
@@ -4903,9 +5127,10 @@ fn require_matching_active_job_reservation_tx(
             state: reservation.lifecycle_state,
         });
     }
+    let retry_mb = worker_retry_commit_mb(transaction, &current.job_id, &current.job_type)?;
     if reservation.definition_key.as_str() != admission.definition_key.as_str()
         || reservation.resource_class != admission.resource_class.as_str()
-        || reservation.estimated_pending_commit_mb != admission.estimated_cold_start_commit_mb
+        || reservation.estimated_pending_commit_mb != admission.estimated_cold_start_commit_mb.max(retry_mb)
     {
         return Err(StoreError::CorruptState(format!(
             "active admission reservation does not match job {}",
@@ -10018,6 +10243,22 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_before_launch_failure_keeps_the_cancellation_and_no_reservation() {
+        let (_directory, store) = store();
+        store.submit_raw(&input("job_cancelled", "request_cancelled")).unwrap();
+        admit(&store, "job_cancelled", &default_admission());
+        let snapshot = store.dispatch_candidates(1).unwrap();
+        let cancelled = store.request_cancellation(&context(1), "job_cancelled").unwrap();
+        let observed = store
+            .worker_start_failed_before_assignment(snapshot[0].job_id(), false)
+            .unwrap();
+        assert_eq!(observed, cancelled);
+        assert_eq!(observed.state, JobState::Cancelled);
+        assert_eq!(observed.failure_code, None);
+        assert_eq!(active_job_reservation_count(&store, "job_cancelled"), 0);
+    }
+
+    #[test]
     fn start_failure_releases_the_pending_concurrency_hold_atomically() {
         let (_directory, store) = store();
         for (job_id, key) in [("job_1", "request_1"), ("job_2", "request_2")] {
@@ -10077,6 +10318,124 @@ mod tests {
     }
 
     #[test]
+    fn clock_rollback_does_not_strand_or_spin_a_memory_retry() {
+        let (_directory, store) = store();
+        let mut job = input("job_rolled_back", "request_rolled_back");
+        job.job_type = "document-ingestion".into();
+        job.worker_kind = "document-ingestion-node".into();
+        job.resource_class = "document-processing".into();
+        job.request_digest = compute_submission_digest(
+            &job.owner, &job.job_type, job.garden_id.as_deref(), None,
+            &job.canonical_request_payload, &job.input_blobs,
+        ).unwrap();
+        store.submit_raw(&job).unwrap();
+        let future = now_ms() + 3_600_000;
+        store.connection.lock().unwrap().execute(
+            "UPDATE runtime_jobs SET created_at=?1, updated_at=?1 WHERE job_id=?2",
+            params![future, job.job_id],
+        ).unwrap();
+        let admission = RegisteredJobAdmission::new(
+            &job.job_type, &job.worker_kind, ResourceClass::DocumentProcessing, 2048, 1,
+        );
+        let deny = || {
+            let result = store.try_admit_job(&job.job_id, &admission, AdmissionPolicy::default(), || {
+                Ok(SystemCommit { total_mb: 15_000, limit_mb: 16_000 })
+            }).unwrap();
+            assert!(matches!(result, JobAdmissionResult::Denied(denial) if denial.retryable));
+        };
+        deny();
+        let candidates = store.queued_admission_candidates(1).unwrap();
+        assert_eq!(candidates.len(), 1, "a future timestamp must not suppress the first recheck");
+        assert_eq!(candidates[0].job_id(), job.job_id);
+        deny();
+        assert!(store.queued_admission_candidates(1).unwrap().is_empty());
+        assert_eq!(store.get(&context(1), &job.job_id).unwrap().updated_at, future);
+        let other = input("job_current", "request_current");
+        store.submit_raw(&other).unwrap();
+        assert_eq!(store.queued_admission_candidates(1).unwrap()[0].job_id(), other.job_id);
+        assert_eq!(active_reservation_count(&store), 0);
+        *store.next_skewed_memory_scan.lock().unwrap() = Some(Instant::now());
+        let due = store.queued_admission_candidates(2).unwrap();
+        assert_eq!(due.len(), 2);
+        assert_eq!(due[1].job_id(), job.job_id);
+        assert_eq!(admit(&store, &job.job_id, &admission).state, JobState::Admitted);
+    }
+
+    #[test]
+    fn memory_retry_allows_cancellation_of_a_waiting_topology_job() {
+        let (_directory, store) = store();
+        let mut job = input("job_topology", "request_topology");
+        job.job_type = "thought-topology".into();
+        job.worker_kind = "thought-topology-node".into();
+        job.resource_class = "document-processing".into();
+        job.request_digest = compute_submission_digest(
+            &job.owner, &job.job_type, job.garden_id.as_deref(), None,
+            &job.canonical_request_payload, &job.input_blobs,
+        ).unwrap();
+        store.submit_raw(&job).unwrap();
+        let admission = RegisteredJobAdmission::new(
+            &job.job_type, &job.worker_kind, ResourceClass::DocumentProcessing, 1024, 4,
+        );
+        let denied = store.try_admit_job(&job.job_id, &admission, AdmissionPolicy::default(), || {
+            Ok(SystemCommit { total_mb: 15_000, limit_mb: 16_000 })
+        }).unwrap();
+        assert!(matches!(denied, JobAdmissionResult::Denied(denial) if denial.retryable));
+        let waiting = store.get(&context(1), &job.job_id).unwrap();
+        assert_eq!(waiting.stage.as_deref(), Some("waiting-memory"));
+        let cancelled = store.request_cancellation(&context(1), &job.job_id).unwrap();
+        assert_eq!(cancelled.state, JobState::Cancelled);
+        assert_eq!(active_reservation_count(&store), 0);
+    }
+
+    #[test]
+    fn memory_retry_validates_ocr_dependencies_against_the_durable_peak() {
+        let (_directory, store) = store();
+        let mut job = input("job_document", "request_document");
+        job.job_type = "document-ingestion".into();
+        job.worker_kind = "document-ingestion-node".into();
+        job.resource_class = "document-processing".into();
+        job.request_digest = compute_submission_digest(
+            &job.owner, &job.job_type, job.garden_id.as_deref(), None,
+            &job.canonical_request_payload, &job.input_blobs,
+        ).unwrap();
+        store.submit_raw(&job).unwrap();
+        let admission = RegisteredJobAdmission::new(
+            &job.job_type, &job.worker_kind, ResourceClass::DocumentProcessing, 2048, 1,
+        );
+        admit(&store, &job.job_id, &admission);
+        let identity = claim_and_settle(&store, &job.job_id, "worker_document");
+        let exit = resident_tree_exit(&store, identity).with_memory_pressure_for_test();
+        store.worker_exited_without_terminal(&exit).unwrap();
+        admit(&store, &job.job_id, &admission);
+        let pending = store.dispatch_candidates(1).unwrap().pop().unwrap();
+        assert_eq!(pending.pending_commit_mb, Some(8192));
+        assert!(pending.matches_estimate(2048));
+        assert!(!pending.matches_estimate(9000));
+        let dependency = WorkerServiceDependencyAdmission::from_registry(
+            &job.job_id, &job.worker_kind, ResourceClass::DocumentProcessing, 2048, "vlm-ocr",
+        );
+        let mut connection = store.connection.lock().unwrap();
+        let tx = connection.transaction().unwrap();
+        assert!(matches!(
+            validate_worker_service_dependency_admission_tx(&tx, &dependency, "vlm-ocr").unwrap(),
+            WorkerServiceDependencyOwnerValidation::Valid(_)
+        ));
+        tx.execute(
+            "UPDATE runtime_admission_reservations SET estimated_pending_commit_mb=4096
+             WHERE subject_id=?1 AND lifecycle_state='pending'",
+            params![job.job_id],
+        ).unwrap();
+        assert!(matches!(
+            validate_worker_service_dependency_admission_tx(&tx, &dependency, "vlm-ocr"),
+            Err(StoreError::CorruptState(_))
+        ));
+        tx.rollback().unwrap();
+        drop(connection);
+        admit(&store, &job.job_id, &admission);
+        assert_eq!(active_reservation_count(&store), 1);
+    }
+
+    #[test]
     fn document_ingestion_waits_for_memory_and_can_resume_or_cancel() {
         let (_directory, store) = store();
         let mut job = input("job_document", "request_document");
@@ -10101,7 +10460,7 @@ mod tests {
         assert_eq!(waiting.stage.as_deref(), Some("waiting-memory"));
         assert_eq!(active_reservation_count(&store), 0);
         assert!(store.queued_admission_candidates(1).unwrap().is_empty());
-        let eligible = store.queued_admission_candidates_at(1, waiting.updated_at + DOCUMENT_MEMORY_RECHECK_MS).unwrap();
+        let eligible = store.queued_admission_candidates_at(1, waiting.updated_at + DOCUMENT_MEMORY_RECHECK_MS, None).unwrap();
         assert_eq!(eligible[0].job_id(), job.job_id);
         let admitted = admit(&store, &job.job_id, &admission);
         assert_eq!(admitted.stage, None);
@@ -11025,6 +11384,56 @@ mod tests {
     }
 
     #[test]
+    fn a_contended_worker_claim_defers_and_an_owned_event_waits_without_blocking_reads() {
+        let (directory, store) = store();
+        store.submit_raw(&input("job_1", "request_1")).unwrap();
+        admit(&store, "job_1", &default_admission());
+        let mut writer = Connection::open(directory.path().join("runtime-v2.sqlite3")).unwrap();
+        let lock = writer.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+        assert!(matches!(
+            store.try_claim_admitted_worker("job_1", "worker_1").unwrap(),
+            WorkerClaimOutcome::NotClaimable
+        ));
+        let deferred = store.get(&context(1), "job_1").unwrap();
+        assert_eq!(deferred.state, JobState::Admitted);
+        assert_eq!(deferred.attempt, 0);
+        assert_eq!(active_reservation_count(&store), 1);
+        lock.rollback().unwrap();
+
+        let identity = claim_and_settle(&store, "job_1", "worker_1");
+        let ready = WorkerEvent::Ready {
+            identity: identity.clone(),
+            sequence: 1,
+            protocol_version: breadboard_runtime_protocol::WIRE_PROTOCOL_VERSION,
+        };
+        let lock = writer.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+        let before = job_event_count(&store, "job_1");
+        let barrier = Barrier::new(2);
+        thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                barrier.wait();
+                store.apply_worker_event(&ready)
+            });
+            barrier.wait();
+            thread::sleep(Duration::from_millis(100));
+            let pending = !worker.is_finished();
+            let status = store.worker_dispatch_snapshot(&identity);
+            let during = job_event_count(&store, "job_1");
+            lock.rollback().unwrap();
+            assert!(pending);
+            assert!(status.is_ok());
+            assert_eq!(during, before);
+            let job = worker.join().unwrap().unwrap();
+            assert_eq!(job.state, JobState::Running);
+            assert_eq!(job.last_worker_sequence, 1);
+            assert_eq!(job.attempt, 1);
+        });
+        let tree_exit = resident_tree_exit(&store, identity);
+        store.worker_exited_without_terminal(&tree_exit).unwrap();
+        assert_eq!(active_reservation_count(&store), 0);
+    }
+
+    #[test]
     fn worker_ready_requires_the_process_tree_reservation_to_be_resident() {
         let (_directory, store) = store();
         store.submit_raw(&input("job_1", "request_1")).unwrap();
@@ -11564,6 +11973,109 @@ mod tests {
     }
 
     #[test]
+    fn losing_one_supervisor_never_confirms_or_requeues_its_work() {
+        for phase in ["claimed", "resident", "completion-intent"] {
+            let (_directory, store) = store();
+            store.submit_raw(&input("job_1", "request_1")).unwrap();
+            let outcome = if phase == "claimed" {
+                admit(&store, "job_1", &default_admission());
+                let claim = claim(&store, "job_1", "worker_1");
+                let exit = ProcessTreeExit::worker_supervision_lost_for_test(
+                    store.generation_scope.clone(),
+                    claim.identity().clone(),
+                    false,
+                );
+                store
+                    .finish_worker_claim_after_tree_exit(claim, exit)
+                    .unwrap()
+            } else {
+                let identity = start(&store, "job_1", "worker_1");
+                let exit = ProcessTreeExit::worker_supervision_lost_for_test(
+                    store.generation_scope.clone(),
+                    identity.clone(),
+                    true,
+                );
+                let settle = || {
+                    if phase == "completion-intent" {
+                        store.reject_worker_completion_after_tree_exit(&exit)
+                    } else {
+                        store.worker_exited_without_terminal(&exit)
+                    }
+                };
+                if phase == "completion-intent" {
+                    store
+                        .apply_worker_event(&WorkerEvent::Complete {
+                            identity,
+                            sequence: 2,
+                            result_path: "runtime/jobs/job_1/result.json".into(),
+                        })
+                        .unwrap();
+                    assert!(matches!(
+                        store.worker_exited_without_terminal(&exit),
+                        Err(StoreError::PendingCompletionIntent(_))
+                    ));
+                }
+                assert_eq!(latest_reservation_state(&store, "job_1"), "resident");
+                assert_eq!(settle().unwrap().state, JobState::Uncertain);
+                let outcome = settle().unwrap();
+                assert!(exit.into_completion_authority().is_err());
+                outcome
+            };
+            assert_eq!(outcome.state, JobState::Uncertain);
+            assert_eq!(
+                outcome.failure_code.as_deref(),
+                Some("WORKER_SUPERVISION_LOST")
+            );
+            assert_eq!(latest_reservation_state(&store, "job_1"), "released");
+            store.submit_raw(&input("job_2", "request_2")).unwrap();
+            start(&store, "job_2", "worker_2");
+            assert_eq!(latest_reservation_state(&store, "job_2"), "resident");
+        }
+    }
+
+    #[test]
+    fn deadline_stop_after_late_ready_is_an_interruption_only_after_tree_exit() {
+        let (_directory, store) = store();
+        store.submit_raw(&input("job_1", "request_1")).unwrap();
+        let identity = start(&store, "job_1", "worker_1");
+        let ack = |sequence| {
+            OwnedWorkerEvent::for_test(
+                store.generation_scope.clone(),
+                WorkerEvent::CancellationAcknowledged {
+                    identity: identity.clone(),
+                    sequence,
+                },
+            )
+        };
+        assert!(matches!(
+            store.apply_owned_worker_event(&ack(2)),
+            Err(StoreError::WorkerEventInState { .. })
+        ));
+        assert!(matches!(
+            store.apply_owned_worker_event(&ack(3).after_graceful_stop_for_test()),
+            Err(StoreError::OutOfOrderWorkerEvent { .. })
+        ));
+        let updated = store
+            .apply_owned_worker_event(&ack(2).after_graceful_stop_for_test())
+            .unwrap();
+        assert_eq!(updated.state, JobState::Running);
+        assert!(!updated.cancellation_requested);
+        assert_eq!(updated.finished_at, None);
+        assert_eq!(updated.last_worker_sequence, 2);
+        assert_eq!(latest_reservation_state(&store, "job_1"), "resident");
+        let exit = ProcessTreeExit::worker_release_for_test_in_scope(
+            store.generation_scope.clone(),
+            identity,
+            ProcessExitClassification::Stopped,
+        );
+        assert_eq!(
+            store.worker_exited_without_terminal(&exit).unwrap().state,
+            JobState::Interrupted
+        );
+        assert_eq!(latest_reservation_state(&store, "job_1"), "released");
+    }
+
+    #[test]
     fn shutdown_acknowledgement_requires_residency_and_exact_worker_sequence() {
         let (_directory, store) = store();
         store.submit_raw(&input("job_1", "request_1")).unwrap();
@@ -11688,6 +12200,30 @@ mod tests {
             .unwrap()
             .iter()
             .any(|event| event.event_type == "completion-confirmed"));
+    }
+
+    #[test]
+    fn clock_rollback_does_not_break_admission_cancellation_or_restart() {
+        let (_directory, store) = store();
+        store.submit_raw(&input("job_running", "request_a")).unwrap();
+        store.submit_raw(&input("job_queued", "request_b")).unwrap();
+        let prior = now_ms() + 3_600_000;
+        store.connection.lock().unwrap().execute(
+            "UPDATE runtime_jobs SET created_at=?1, updated_at=?1",
+            params![prior],
+        ).unwrap();
+        start(&store, "job_running", "worker_1");
+        let running = store.get(&context(1), "job_running").unwrap();
+        assert!(running.started_at.unwrap() >= prior);
+        assert!(running.last_heartbeat_at.unwrap() >= prior);
+        let cancelled = store.request_cancellation(&context(1), "job_queued").unwrap();
+        assert_eq!(cancelled.state, JobState::Cancelled);
+        assert!(cancelled.finished_at.unwrap() >= prior);
+        let reconciled = reconcile_after_restart(&store).unwrap();
+        assert_eq!(reconciled.len(), 1);
+        assert_eq!(reconciled[0].state, JobState::Uncertain);
+        assert!(reconciled[0].finished_at.unwrap() >= prior);
+        assert_eq!(latest_reservation_state(&store, "job_running"), "released");
     }
 
     #[test]

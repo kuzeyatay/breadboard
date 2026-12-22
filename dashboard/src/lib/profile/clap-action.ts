@@ -5,7 +5,7 @@ import type { GestureControl } from '../speech/clap/preferences.ts';
 export const CLAP_PAGES = {
   calendar: { label: 'Calendar', href: '/plan?view=calendar' },
   plan: { label: 'Plan', href: '/plan' },
-  dashboard: { label: 'Terminal', href: '/new-tab' },
+  dashboard: { label: 'Terminal', href: '/terminal' },
   profile: { label: 'Settings', href: '/settings' },
   timer: { label: 'Work timer', href: '/pomodoro' },
   workflows: { label: 'Workflows', href: '/workflows' },

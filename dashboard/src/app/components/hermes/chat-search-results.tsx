@@ -15,7 +15,7 @@ function chatHref(resource: ChatSearchResource, chat: ChatSearchResult): string 
   if (surface === "garden_chat" && gardenSlug) {
     return `/gardens/${encodeURIComponent(gardenSlug)}?chat=${encodeURIComponent(chat.id)}`;
   }
-  return `/dashboard?terminalChat=${encodeURIComponent(chat.id)}`;
+  return `/terminal?terminalChat=${encodeURIComponent(chat.id)}`;
 }
 
 function resultTime(updatedAt: string): string {

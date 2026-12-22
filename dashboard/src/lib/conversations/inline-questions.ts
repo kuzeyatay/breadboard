@@ -1,5 +1,6 @@
 import { normalizeChatTextSelectionReference } from "../chat-text-selection.ts";
 import type { ConversationMessageRow } from "./store.ts";
+import { isSensitiveMemoryText } from "./memory-privacy.ts";
 
 /** Garden wraps the same client id that Terminal stores directly. */
 export function selectionClientId(source: string): string {
@@ -20,6 +21,8 @@ export function inlineQuestionTrail(
   const prior = messages.filter(row => row.conversation_id === conversationId && row.order_index < before);
   const questions: string[] = [];
   let passage: string | undefined;
+  let nearby: { before?: string; after?: string } | undefined;
+  let firstHighlight: string | undefined;
   while (source && questions.length < 10) {
     const clientId = selectionClientId(source);
     const byId = /^msg_\d+$/.test(source);
@@ -35,8 +38,13 @@ export function inlineQuestionTrail(
         meta.scheduledChatReceipt || meta.delegatedAgentRun) break;
       questions.unshift(user.content);
       const selection = normalizeChatTextSelectionReference(meta.textSelection);
+      if (selection?.mode === "inline") firstHighlight = selection.quote;
       passage = selection?.mode === "inline" && /^(?:web|pdf|quartz):/.test(selection.sourceMessageId)
         ? selection.quote : undefined;
+      nearby = passage && selection && (selection.prefix || selection.suffix) &&
+        (meta.personalContextAllowed == null || meta.personalContextAllowed === true || meta.personalContextAllowed === 1) &&
+        !isSensitiveMemoryText([selection.prefix, passage, selection.suffix].join(" "))
+        ? { before: selection.prefix, after: selection.suffix } : undefined;
       if (selection?.mode !== "inline") break;
       source = selection.sourceMessageId;
       before = user.order_index;
@@ -48,7 +56,12 @@ export function inlineQuestionTrail(
     questions,
     // Reserve one of the three Garden restatement slots for the original subject.
     recall: questions.length > 3 ? [questions[0], ...questions.slice(-2)] : questions,
-    // Keep the original conditions once the selection moves to an intermediate step.
-    anchor: questions.length ? { question: questions[0], passage: questions.length > 1 ? passage : undefined } : undefined,
+    // When a page condition sits just outside the highlight it can
+    // matter on the very first follow-up, even a one-word "why?".
+    anchor: questions.length ? {
+      question: questions[0],
+      passage: nearby || questions.length > 1 ? passage ?? firstHighlight : undefined,
+      ...(nearby ? { nearby } : {}),
+    } : undefined,
   };
 }

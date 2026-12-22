@@ -3,12 +3,14 @@ import Database from 'better-sqlite3';
 import db from './db.ts';
 import { dashboardReadWorker } from './dashboard-read-worker.ts';
 import { withSqliteWrite } from './sqlite-concurrency.ts';
-import { readLexicalCandidates, readLexicalWeights, type LexicalQuery, type TermCounts } from './semantic-lexical.ts';
+import { formulaSymbols, readLexicalCandidates, readLexicalWeights, type LexicalQuery, type TermCounts } from './semantic-lexical.ts';
+import { passageSpelling } from './semantic-spelling.ts';
 import type { SemanticJob, VectorFillJob } from './semantic-lexical-worker.ts';
 import { readMissingVectors } from './semantic-fill-reads.ts';
 import { stageGardenIndex, indexChunkBatches, type GardenIndexJob, type IndexChunk } from './semantic-index-store.ts';
 import { jsonStrings, readNeighborPassages, type NeighborPassage } from './semantic-graph-read.ts';
 import { decodeVector, legacyVector, readVectorCandidates } from './semantic-vectors.ts';
+import { ensureVectorRevision } from './semantic-vector-hints.ts';
 export { decodeVector, cosineSimilarity } from './semantic-vectors.ts';
 import { embedTexts, embeddingSettings } from './embeddings.ts';
 import type { ClusterKnowledge, KnowledgeNode } from './knowledge.ts';
@@ -27,7 +29,9 @@ const indexWriter = dashboardReadWorker<GardenIndexJob, number>(
 const DEFAULT_CONTEXT_BUDGET = 18_000;
 const RRF_K = 60;
 const semanticWorker = dashboardReadWorker<SemanticJob, ReturnType<typeof readLexicalCandidates> & { neighbors?: NeighborPassage[] }>(
-  'src/lib/semantic-lexical-worker.ts', 'Semantic search',
+  // Leave time to read a reply before the next question. The worker keeps
+  // bounded vector hints in memory and closes its database after each job.
+  'src/lib/semantic-lexical-worker.ts', 'Semantic search', 45_000, 180_000,
 );
 // An idle scan must not queue ahead of an interactive search.
 const fillReader = dashboardReadWorker<VectorFillJob, ReturnType<typeof readMissingVectors>>(
@@ -246,6 +250,7 @@ export function ensureSemanticRetrievalSchema(database: SqliteDatabase = db): vo
   database.exec(`CREATE TABLE IF NOT EXISTS semantic_vector_conversion_cursor (
     id INTEGER PRIMARY KEY CHECK (id = 1), last_rowid INTEGER NOT NULL
   )`);
+  if (!database.readonly && !database.memory) ensureVectorRevision(database);
   if (!database.inTransaction) initializedDatabases.add(database);
 }
 
@@ -789,6 +794,67 @@ function ftsQuery(value: string): string {
     .map((token) => `"${token.replace(/"/g, '')}"`).join(' OR ');
 }
 
+// For short subject names a participle can be the verb in a page title.
+// Only try an alternative as an exact title phrase with the neighbouring
+// words. Broad stemming in prose also matches unrelated uses of the verb.
+export function titlePhrases(tokens: readonly string[]): Array<[string, string]> {
+  if (tokens.length < 2 || tokens.length > 4 || tokens.some(t => !/^[a-z]{3,}$/.test(t))) return [];
+  const phrases: Array<[string, string]> = [];
+  for (const [i, token] of tokens.entries()) {
+    const root = /^([a-z]{4,})(?:ed|ing)$/.exec(token)?.[1];
+    if (!root) continue;
+    for (const form of [root, root + "e"]) {
+      const words = [...tokens];
+      words[i] = form;
+      phrases.push([words.join(" "), token]);
+    }
+  }
+  return phrases;
+}
+
+export function scoreTitlePhrases(title: string, phrases: readonly [string, string][]) {
+  if (!phrases.length) return title;
+  const normalized = ` ${normalizeLookupText(title)} `;
+  const alias = phrases.find(([phrase]) => normalized.includes(` ${phrase} `));
+  return alias ? `${title} ${alias[1]}` : title;
+}
+
+// Look for a joined spelling or an abbreviation in a *title* in the
+// open course. Keep the original query for the vector and every other
+// Garden. These terms have already been normalized to letters and digits.
+function nearbyTitles(tokens: string[]): string {
+  if (tokens.length < 2 || tokens.length > 6) return '';
+  const options: string[] = [];
+  for (const [i, token] of tokens.entries()) {
+    const next = tokens[i + 1];
+    if (/^[a-z]{3,}$/.test(token) && next && /^[a-z]{3,}$/.test(next)) {
+      options.push(`"${token + next}"`);
+    }
+    // Two exact neighbours disambiguate a short form such as "diff".
+    if (tokens.length >= 3 && /^[a-z]{3,5}$/.test(token)) {
+      options.push('(' + tokens.map(t => t === token ? `"${t}"*` : `"${t}"`).join(' AND ') + ')');
+    }
+  }
+  return options.length ? ` OR title : (${options.join(' OR ')})` : '';
+}
+
+/** Match only spelling variants attested by a candidate title. This value
+ * is for scoring. Never modify the page title, excerpt, link or question. */
+export function titleForScoring(title: string, tokens: string[]): string {
+  if (tokens.length < 2 || tokens.length > 6) return title;
+  const words = new Set(normalizeLookupText(title).split(' '));
+  const missing = tokens.filter(t => !wordForms(t).some(form => words.has(form)));
+  if (missing.length === 1 && tokens.length >= 3 && /^[a-z]{3,5}$/.test(missing[0]) &&
+      [...words].some(word => word.startsWith(missing[0]))) return `${title} ${missing[0]}`;
+  if (missing.length >= 2) {
+    for (let i = 1; i < tokens.length; i++) {
+      const a = tokens[i - 1], b = tokens[i];
+      if (a.length >= 3 && b.length >= 3 && words.has(a + b)) return `${title} ${a} ${b}`;
+    }
+  }
+  return title;
+}
+
 /**
  * How much each query word says, by how few passages contain it. Without this
  * "What's the definition of a hyperplane" ranked eight pages titled
@@ -801,11 +867,42 @@ function lexicalTerms(query: string): LexicalQuery['terms'] {
   return queryTokens(query).map(token => [token, wordForms(token).map(form => `"${form}"`).join(' OR ')]);
 }
 
+// FTS also finds labels, units and symbols in unrelated parts of a page.
+// Prefer a short equation with the requested variable on the left. Keep
+// the original content intact for the reader, including all its notation.
+function formulaMatch(content: string, pair: [string, string]) {
+  let best = 0;
+  for (const piece of content.split(/[\n$;]|(?<!\\),|\.\s+/)) {
+    if (piece.length > 300 || !piece.includes('=')) continue;
+    const eq = piece.replace(/\\(?:vec|overrightarrow|mathbf|mathrm|boldsymbol)\s*\{([a-z])\}/gi, " $1 ")
+      .replace(/\\[a-z]+/gi, " ").replace(/\*|\u20d7/g, "").trim();
+    const [lhs, rhs = ""] = eq.split("=", 2);
+    const words = new Set(rhs.match(/[a-z_]+/gi));
+    const left = lhs.trim();
+    if (left === pair[0] && words.has(pair[1])) return 0.18;
+    if (left === pair[1] && words.has(pair[0])) best = 0.14;
+  }
+  return best;
+}
+
 function conceptMatches(chunk: RetrievalChunk, slugs: Set<string>): { primary: number; supporting: number } {
   return {
     primary: chunk.primaryConcepts.filter((slug) => slugs.has(slug)).length,
     supporting: chunk.supportingConcepts.filter((slug) => slugs.has(slug)).length,
   };
+}
+
+// Concept bonuses can outweigh every lexical and vector match. "RAN" in
+// "transmitting" and "LIF" in "life" must not start a graph expansion.
+// The spaces also keep the source pointer S1.P4 distinct from S1.P40.
+function mentionsReference(paddedQuery: string, value: string, allowPlural = false) {
+  const phrase = normalizeLookupText(value);
+  if (!phrase) return false;
+  if (paddedQuery.includes(` ${phrase} `)) return true;
+  if (!allowPlural) return false;
+  const start = phrase.lastIndexOf(" ") + 1;
+  const [, alternate] = wordForms(phrase.slice(start));
+  return !!alternate && paddedQuery.includes(` ${phrase.slice(0, start)}${alternate} `);
 }
 
 /** The query's informative words, rarest first, weighted by how few passages in these Gardens contain them. */
@@ -832,6 +929,33 @@ export function tokenOverlap(weights: Map<string, number>, value: string): numbe
     if (wordForms(token).some((form) => valueTokens.has(form))) hit += weight;
   }
   return total > 0 ? hit / total : 0;
+}
+
+function sameNumberedSource(a: RetrievalChunk, b: RetrievalChunk) {
+  return a.gardenSlug === b.gardenSlug && !!a.sourceFile && a.sourceFile === b.sourceFile
+    && /^(?:pdf )?page\s+\d+\b/i.test(a.heading) && a.heading === b.heading && a.content === b.content;
+}
+
+// Readers often describe a process without its name. When most words in
+// the question don't occur in any candidate title, keep one result that
+// matches by meaning AND contains the topic words that those titles use.
+// The strongest original result stays first. No additional search or slot.
+function reserveDescription(ranked: RankedRetrievalChunk[], weights: Map<string, number>, identifiers: Map<string, number>) {
+  const titles = new Set(ranked.flatMap(chunk => normalizeLookupText(chunk.pageTitle).split(" ")));
+  const topics = new Map(identifiers);
+  for (const token of weights.keys()) {
+    if (wordForms(token).some(form => titles.has(form))) topics.set(token, 1);
+  }
+  if (topics.size < 2 || topics.size * 2 > weights.size) return;
+  const match = ranked.filter((c): c is RankedRetrievalChunk & { semanticRank: number } => !!c.semanticRank)
+    .sort((a,b) => a.semanticRank - b.semanticRank)
+    .find(c => tokenOverlap(topics, `${c.pageTitle} ${c.heading} ${c.content}`) === 1);
+  if (!match) return;
+  // Copies in several notes can have conflicting titles. When the original
+  // source contains exactly the same page text, prefer its citation.
+  const page = ranked.find(c => c.sourceType === "pdf" && sameNumberedSource(c, match)) ?? match;
+  const index = ranked.indexOf(page);
+  if (index > 1) ranked.splice(1, 0, ...ranked.splice(index, 1));
 }
 
 function relationNeighbors(
@@ -872,6 +996,10 @@ export async function retrieveGraphRag(input: {
   indexEmbeddings?: boolean;
   /** Cross-Garden search reuses these counts instead of querying the same index again. */
   onTermCounts?: (counts: TermCounts) => void;
+  /** Match the terms in the open course before applying its result limit. */
+  passageRanking?: "local" | "descriptive";
+  /** A question about slides needs the relevant numbered page if available. */
+  preferSlide?: boolean;
   embeddingTimeoutMs?: number;
   maxChunks?: number;
   contextBudget?: number;
@@ -895,24 +1023,32 @@ export async function retrieveGraphRag(input: {
   const resolvedConceptIds = new Set<string>();
   const resolvedSlugs = new Set<string>();
   const expansionTerms: string[] = [];
-  const normalizedQuery = normalizeLookupText(input.query);
+  const normalizedQuery = ` ${normalizeLookupText(input.query)} `;
   for (const garden of input.gardens) {
     input.signal?.throwIfAborted();
     const registry = readGardenConceptRegistry(garden.rootPath, garden.slug);
     registries.set(garden.slug, registry);
     for (const concept of registry.concepts) {
       const terms = [concept.slug, concept.preferredLabel, ...concept.aliases];
-      if (!terms.some((term) => {
-        const normalized = normalizeLookupText(term);
-        return normalized && (normalizedQuery === normalized || normalizedQuery.includes(normalized));
-      })) continue;
+      if (!terms.some(term => mentionsReference(normalizedQuery, term, true))) continue;
       resolvedConceptIds.add(concept.id);
       resolvedSlugs.add(concept.slug);
       expansionTerms.push(concept.preferredLabel, ...concept.aliases);
     }
   }
 
-  const query = { match: ftsQuery([input.query, ...expansionTerms].join(' ')), gardens: gardenSlugs, terms: lexicalTerms(input.query) };
+  const tokens = queryTokens(input.query);
+  const localTerms = input.passageRanking === "local" ? tokens : [];
+  const phrases = titlePhrases(tokens);
+  const pair = input.passageRanking === "local" ? formulaSymbols(input.query) : undefined;
+  const match = pair
+    ? `NEAR("${pair[0]}" "${pair[1]}", 6)`
+    : ftsQuery([input.query, ...expansionTerms].join(' ')) + nearbyTitles(localTerms)
+      + phrases.map(([phrase]) => ` OR title : "${phrase}"`).join("");
+  const terms: LexicalQuery['terms'] = pair
+    ? pair.map(letter => [letter.toLowerCase(), `"${letter}"`])
+    : lexicalTerms(input.query);
+  const query = { match, gardens: gardenSlugs, terms };
   const { rows: lexicalRows, weights, counts } = database.memory || database.inTransaction || !query.match || !gardenSlugs.length
     ? readLexicalCandidates(database, query)
     : await semanticWorker({ file: database.name, query }, input.signal);
@@ -951,12 +1087,54 @@ export async function retrieveGraphRag(input: {
   addRank(lexicalRows, 'lexical');
   addRank(semanticRows, 'semantic');
 
+  if (input.passageRanking && gardenSlugs.length === 1 && !pair && tokens.length <= 10 && weights.size < tokens.length) {
+    const hint = passageSpelling(input.query, tokens.filter(w => !weights.has(w)),
+      [...fused.values()].flatMap(chunk => [chunk.pageTitle, chunk.heading, chunk.content]));
+    // This scoring map belongs to this search. Retain the index's actual
+    // counts for explicit searches, cross-course links and missing terms.
+    if (hint && !weights.has(hint)) {
+      weights.set(hint, weights.size ? [...weights.values()].reduce((a,b) => a+b) / weights.size : 1);
+    }
+  }
+
+  // In a description, an explicit initialism often fixes which system
+  // the reader means. An unrelated chapter titled "Splits" should not
+  // displace every mention of ADSL. Avoid interpreting all-caps prose.
+  const identifiers = new Map<string, number>();
+  if (input.passageRanking === "descriptive" && weights.size >= 4 && /[a-z]/.test(input.query)) {
+    for (const word of input.query.match(/\b[A-Z][A-Z0-9]{1,9}\b/g) ?? []) {
+      const key = word.toLowerCase();
+      if (weights.has(key)) identifiers.set(key, 1);
+    }
+  }
+  const named = new Map<string, number>();
   for (const chunk of fused.values()) {
     const matches = conceptMatches(chunk, resolvedSlugs);
     chunk.score += matches.primary * 0.18 + matches.supporting * 0.08;
-    chunk.score += tokenOverlap(weights, chunk.pageTitle) * 0.14;
+    const title = titleForScoring(scoreTitlePhrases(chunk.pageTitle, phrases), localTerms);
+    const titleMatch = tokenOverlap(weights, title);
+    if (pair) {
+      chunk.score += formulaMatch(chunk.content, pair);
+    } else if (input.passageRanking === "descriptive" && weights.size >= 4) {
+      // The reader may be describing an idea whose name they don't know.
+      // Share the title weight with the text, keeping exact titles strong.
+      const passage = `${title} ${chunk.heading} ${chunk.content}`;
+      const coverage = tokenOverlap(weights, passage);
+      chunk.score += 0.07 * (titleMatch + coverage);
+      if (identifiers.size) {
+        const coverage = tokenOverlap(identifiers, passage);
+        if (coverage) named.set(chunk.id, coverage);
+      }
+    } else {
+      chunk.score += 0.14 * titleMatch;
+      if (localTerms.length && weights.size > 1
+        && tokenOverlap(weights, `${title} ${chunk.heading} ${chunk.content}`) === 1) {
+        // A short follow-up gets fewer slots. Reward complete matches.
+        chunk.score += 0.14;
+      }
+    }
     chunk.score += tokenOverlap(weights, chunk.claimTexts.join(' ')) * 0.12;
-    if (chunk.evidenceAnchors.some((anchor) => normalizeLookupText(input.query).includes(normalizeLookupText(anchor)))) {
+    if (chunk.evidenceAnchors.some(anchor => mentionsReference(normalizedQuery, anchor))) {
       chunk.score += 0.25;
     }
     // Tie-breaks only. A rank-1 and a rank-50 lexical hit differ by 0.007, so
@@ -988,18 +1166,49 @@ export async function retrieveGraphRag(input: {
     for (const { slug, row } of passages) {
       const chunk = chunkFromRow(row);
       const current = fused.get(chunk.id) ?? { ...chunk, score: 0.01, relationshipPaths: [] };
-      current.score += chunk.primaryConcepts.includes(slug) ? 0.08 : 0.04;
+      // Following a relation inferred from an initial search hit can add a
+      // useful passage, but isn't evidence that the reader named its topic.
+      const linked = chunk.primaryConcepts.includes(slug) ? 0.08 : 0.04;
+      current.score += input.passageRanking && !resolvedConceptIds.size ? linked / 8 : linked;
       const relationPath = neighbors.get(slug)!;
       if (!current.relationshipPaths.includes(relationPath)) current.relationshipPaths.push(relationPath);
       fused.set(chunk.id, current);
     }
   }
 
+  // Reward the strongest match to the reader's abbreviation once. Filling
+  // every slot with that string would crowd out explanations using the full
+  // name, a synonym or an example. The other results compete on relevance.
+  let bestNamed: RankedRetrievalChunk | undefined;
+  let bestScore = 0;
+  for (const [id, coverage] of named) {
+    const chunk = fused.get(id);
+    if (!chunk) continue;
+    const score = chunk.score + 0.05 * coverage;
+    if (score > bestScore || (score === bestScore && bestNamed && id.localeCompare(bestNamed.id) < 0)) {
+      bestNamed = chunk;
+      bestScore = score;
+    }
+  }
+  if (bestNamed) bestNamed.score = bestScore;
   const maxChunks = Math.max(1, Math.min(input.maxChunks ?? DEFAULT_MAX_CHUNKS, 16));
   const budget = Math.max(2_000, input.contextBudget ?? DEFAULT_CONTEXT_BUDGET);
   const ranked = [...fused.values()].sort(
     (left, right) => right.score - left.score || left.id.localeCompare(right.id),
   );
+  if (input.passageRanking === "descriptive" && semanticUsed && weights.size >= 4 && maxChunks > 1) {
+    reserveDescription(ranked, weights, identifiers);
+  }
+  // A note or an outline may use the exact title while the original slide
+  // explains it. Reserve one existing slot for a numbered passage, only
+  // when its own text covers the topic. All other candidates keep their order.
+  if (input.preferSlide && weights.size) {
+    const slide = ranked.findIndex(chunk => chunk.sourceType === 'pdf'
+      && /(?:^|[\s_./-])(?:lectures?|slides?)(?:\d|\W|_|$)/i.test(chunk.sourceFile || chunk.pageTitle)
+      && /^(?:pdf )?page\s+\d+\b/i.test(chunk.heading)
+      && tokenOverlap(weights, chunk.content.replace(/!\[[^\]]*\]\([^)]*\)/g, '')) >= 0.65);
+    if (slide > 0) ranked.unshift(...ranked.splice(slide, 1));
+  }
   const selected: RankedRetrievalChunk[] = [];
   const selectedIds = new Set<string>();
   const chunksPerPage = new Map<string, number>();
@@ -1009,6 +1218,12 @@ export async function retrieveGraphRag(input: {
   const trySelect = (chunk: RankedRetrievalChunk): boolean => {
     const estimate = chunk.content.length + chunk.claimTexts.join(' ').length + 500;
     if (selected.length > 0 && usedCharacters + estimate > budget) return false;
+    // Imported copies may have different paths. Keep one slot per exact
+    // passage in automatic context. Explicit search still lists each file.
+    if (input.passageRanking && selected.some(item => item.gardenSlug === chunk.gardenSlug
+      && item.heading === chunk.heading && item.content === chunk.content
+      && (item.pageTitle === chunk.pageTitle || sameNumberedSource(item, chunk))
+      && item.claimTexts.join('\n') === chunk.claimTexts.join('\n'))) return false;
     selected.push(chunk);
     selectedIds.add(chunk.id);
     chunksPerPage.set(pageKey(chunk), (chunksPerPage.get(pageKey(chunk)) ?? 0) + 1);

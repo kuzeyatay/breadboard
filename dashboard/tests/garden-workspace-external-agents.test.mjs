@@ -193,7 +193,8 @@ test("delegated workers stay hidden and preserve their Super Agent message acros
   assert.match(workspace, /msg\.delegatedAgentPreamble/);
   assert.match(
     workspace,
-    /storedMessage\.delegatedAgentRun === true &&\s*!storedMessage\.godsEyeRun &&\s*messages\[index \+ 1\]\?\.internalAgentContinuation === true/,
+    // The hand-back test is the shared one (an internal turn that is not a Goal prompt).
+    /storedMessage\.delegatedAgentRun === true &&\s*!storedMessage\.godsEyeRun &&\s*isDelegationPrompt\(messages\[index \+ 1\]\)/,
   );
   assert.match(updateRoute, /delegatedAgentPreamble\?: string/);
   assert.match(updateRoute, /externalAgentResult\?: string/);

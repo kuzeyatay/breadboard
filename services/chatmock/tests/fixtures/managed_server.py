@@ -27,6 +27,14 @@ class Server(serving.BoundedThreadPoolWSGIServer):
 
 
 def app(environ, start_response):
+    if environ["PATH_INFO"] == "/upload":
+        port_file.with_suffix(".reading").touch()
+        try:
+            body = environ["wsgi.input"].read(int(environ["CONTENT_LENGTH"]))
+        except ConnectionAbortedError:
+            body = b""
+        if body == b"abcd":
+            port_file.with_suffix(".received").touch()
     start_response("200 OK", [("Content-Length", "2")])
     if environ["PATH_INFO"] == "/incomplete":
         port_file.with_suffix(".unexpected").touch()

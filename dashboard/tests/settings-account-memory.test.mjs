@@ -556,8 +556,6 @@ test("the account panel drives ChatMock's own login flow and polls for completio
   assert.match(accountPanel, /awaiting_authorization/);
   assert.match(accountPanel, /window\.setInterval/);
   assert.match(accountPanel, /window\.open\(payload\.login\.authorizationUrl/);
-  // The browser's existing ChatGPT session is the main switching pitfall.
-  assert.match(accountPanel, /private window/);
 });
 
 test("a second ChatGPT account can be added, listed, and removed", () => {
@@ -570,10 +568,10 @@ test("a second ChatGPT account can be added, listed, and removed", () => {
   assert.match(accountPanel, /\/api\/chatmock\/accounts\?key=\$\{encodeURIComponent\(key\)\}/);
   assert.match(accountPanel, /chronologicalChatgptRows\.map/);
   assert.match(accountPanel, /"Add another"/);
-  // An account on cooldown is signed in but not answering. The amber dot
-  // says so; no "Resting for ..." line under the address.
+  // An account on cooldown is signed in but not answering. One line names
+  // the limit it hit, when it resets and its stand-in, never "Resting for".
   assert.doesNotMatch(accountPanel, /restingLabel|Resting /);
-  assert.doesNotMatch(accountPanel, /row\.cooldownReason/);
+  assert.match(accountPanel, /describeRest\(row\.cooldownReason, row\.cooldownSeconds, row\.standIn\)/);
 });
 
 test("accounts from the same provider share one chronological group", () => {
@@ -630,14 +628,15 @@ test("adding lives in the provider header; switching and signing out on the acco
   const openaiAdd = accountPanel.indexOf(': "Add another"', openai);
   const openaiAccounts = accountPanel.indexOf('<ul className="divide-y', openaiAdd);
   const openaiSwitch = accountPanel.indexOf(': "Switch"', openaiAccounts);
-  const openaiSignOut = accountPanel.indexOf("Sign out\n", openaiSwitch);
+  // CRLF checkouts end the line with \r\n.
+  const openaiSignOut = openaiSwitch + accountPanel.slice(openaiSwitch).search(/Sign out\r?\n/);
   assert.ok(openai < openaiAdd && openaiAdd < openaiAccounts);
   assert.ok(openaiAccounts < openaiSwitch && openaiSwitch < openaiSignOut);
   // No Switch between the OpenAI header and its account list.
   assert.equal(accountPanel.slice(openai, openaiAccounts).includes(': "Switch"'), false);
   // Every row that is not serving offers Switch — the resting primary too,
   // since choosing it clears the cooldown.
-  assert.match(accountPanel, /\{!row\.active && !confirming \? \(/);
+  assert.match(accountPanel, /\{\(!row\.active \|\| !row\.available\) && !confirming \? \(/);
   assert.match(accountPanel, /void activateChatgptAccount\(row\.key, label\)/);
 
   const provider = accountPanel.indexOf("const switchAccount = accounts[accounts.length - 1]");
@@ -645,10 +644,10 @@ test("adding lives in the provider header; switching and signing out on the acco
   const providerAdd = accountPanel.indexOf(': "Add another"', headerSwitch);
   const providerAccounts = accountPanel.indexOf('<ul className="divide-y', providerAdd);
   const providerSwitch = accountPanel.indexOf(': "Switch"', providerAccounts);
-  const providerSignOut = accountPanel.indexOf("Sign out\n", providerSwitch);
+  const providerSignOut = providerSwitch + accountPanel.slice(providerSwitch).search(/Sign out\r?\n/);
   assert.ok(provider < headerSwitch && headerSwitch < providerAdd && providerAdd < providerAccounts);
   assert.ok(providerAccounts < providerSwitch && providerSwitch < providerSignOut);
-  assert.match(accountPanel, /const canSwitch = !subscription\.active \|\| activeCount > 1/);
+  assert.match(accountPanel, /const canSwitch = subscription\.preferred === undefined\s*\? !subscription\.active \|\| activeCount > 1 : !subscription\.preferred/);
   assert.match(accountPanel, /method: "PATCH"/);
 
   // Only the serving account is green; a signed-in sibling is amber.

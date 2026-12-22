@@ -8,15 +8,8 @@
 // Garden is skipped, not failed.
 import fs from "node:fs";
 
-process.env.BREADBOARD_DATA_DIR ??= `${process.env.APPDATA}/breadboard-desktop/Data`;
-const root = process.env.QUARTZ_CONTENT_PATH ?? `${process.env.BREADBOARD_DATA_DIR}/quartz/content`;
-await import(new URL("./learn-worker-import-hook.mjs", import.meta.url).href);
-const { lazyRetrievalGarden } = await import(new URL("../src/lib/hermes/garden-reader.ts", import.meta.url).href);
-const { retrieveAcrossGardens } = await import(new URL("../src/lib/hermes/cross-garden-retrieval.ts", import.meta.url).href);
-const { retrieveGraphRag, createEphemeralRetrievalDatabase } = await import(new URL("../src/lib/semantic-retrieval.ts", import.meta.url).href);
-
 // [active Garden, question, expected page title, Garden that holds it]
-const CASES = [
+export const CASES = [
   // Title-word questions (2026-11-17 set).
   ["math-1", "What's the definition of a hyperplane", /Hyperplanes/, "math-1"],
   ["math-1", "how do I check whether vectors are linearly independent", /Linear Independence/i, "math-1"],
@@ -72,35 +65,45 @@ const CASES = [
   ["math-2", "when is a vector field the gradient of some potential function", /Conservative/i, "math-2"],
 ];
 
-const present = (slug) => fs.existsSync(`${root}/${slug}`);
-const cases = CASES.filter(([active, , , holder]) => present(active) && present(holder));
-// RETRIEVAL_EVAL_DB=<file> keeps the index (and any vectors put there) between runs.
-const database = process.env.RETRIEVAL_EVAL_DB
-  ? new (await import("better-sqlite3")).default(process.env.RETRIEVAL_EVAL_DB)
-  : createEphemeralRetrievalDatabase();
-const gardens = new Map();
-for (const slug of new Set(cases.flatMap(([a, , , b]) => [a, b]))) {
-  gardens.set(slug, await lazyRetrievalGarden(root, { slug, name: slug }));
-  await retrieveGraphRag({ query: "warm", gardens: [gardens.get(slug)], database, embeddingProvider: null, indexEmbeddings: false });
-}
+// Reuse the same answer keys in the read-only, before/after study replay.
+if (import.meta.main) {
+  process.env.BREADBOARD_DATA_DIR ??= `${process.env.APPDATA}/breadboard-desktop/Data`;
+  const root = process.env.QUARTZ_CONTENT_PATH ?? `${process.env.BREADBOARD_DATA_DIR}/quartz/content`;
+  await import(new URL("./learn-worker-import-hook.mjs", import.meta.url).href);
+  const { lazyRetrievalGarden } = await import(new URL("../src/lib/hermes/garden-reader.ts", import.meta.url).href);
+  const { retrieveAcrossGardens } = await import(new URL("../src/lib/hermes/cross-garden-retrieval.ts", import.meta.url).href);
+  const { retrieveGraphRag, createEphemeralRetrievalDatabase } = await import(new URL("../src/lib/semantic-retrieval.ts", import.meta.url).href);
 
-let hits = 0;
-let reciprocal = 0;
-let elapsed = 0;
-for (const [active, question, expected, holder] of cases) {
-  const started = Date.now();
-  const result = await retrieveAcrossGardens({
-    query: question,
-    primary: [gardens.get(active)],
-    others: [...gardens.values()].filter((g) => g.slug !== active)
-      .map((g) => ({ slug: g.slug, name: g.name, rootPath: g.rootPath, resolve: async () => g })),
-    database,
-  });
-  const ms = Date.now() - started;
-  elapsed += ms;
-  const rank = result.chunks.findIndex((c) => c.gardenSlug === holder && expected.test(c.pageTitle)) + 1;
-  if (rank) { hits += 1; reciprocal += 1 / rank; }
-  console.log(`${rank ? `hit@${rank}` : "MISS "} ${String(ms).padStart(5)}ms [${active}] ${question}${rank ? "" : `  -> ${result.chunks.slice(0, 3).map((c) => `${c.gardenSlug}:${c.pageTitle.slice(0, 40)}`).join(" | ")}`}`);
+  const present = (slug) => fs.existsSync(`${root}/${slug}`);
+  const cases = CASES.filter(([active, , , holder]) => present(active) && present(holder));
+  // RETRIEVAL_EVAL_DB=<file> keeps the index (and any vectors put there) between runs.
+  const database = process.env.RETRIEVAL_EVAL_DB
+    ? new (await import("better-sqlite3")).default(process.env.RETRIEVAL_EVAL_DB)
+    : createEphemeralRetrievalDatabase();
+  const gardens = new Map();
+  for (const slug of new Set(cases.flatMap(([a, , , b]) => [a, b]))) {
+    gardens.set(slug, await lazyRetrievalGarden(root, { slug, name: slug }));
+    await retrieveGraphRag({ query: "warm", gardens: [gardens.get(slug)], database, embeddingProvider: null, indexEmbeddings: false });
+  }
+
+  let hits = 0;
+  let reciprocal = 0;
+  let elapsed = 0;
+  for (const [active, question, expected, holder] of cases) {
+    const started = Date.now();
+    const result = await retrieveAcrossGardens({
+      query: question,
+      primary: [gardens.get(active)],
+      others: [...gardens.values()].filter((g) => g.slug !== active)
+        .map((g) => ({ slug: g.slug, name: g.name, rootPath: g.rootPath, resolve: async () => g })),
+      database,
+    });
+    const ms = Date.now() - started;
+    elapsed += ms;
+    const rank = result.chunks.findIndex((c) => c.gardenSlug === holder && expected.test(c.pageTitle)) + 1;
+    if (rank) { hits += 1; reciprocal += 1 / rank; }
+    console.log(`${rank ? `hit@${rank}` : "MISS "} ${String(ms).padStart(5)}ms [${active}] ${question}${rank ? "" : `  -> ${result.chunks.slice(0, 3).map((c) => `${c.gardenSlug}:${c.pageTitle.slice(0, 40)}`).join(" | ")}`}`);
+  }
+  console.log(`\nfound ${hits}/${cases.length}  MRR ${(reciprocal / cases.length).toFixed(3)}  avg ${Math.round(elapsed / cases.length)} ms/question`);
+  process.exit(0);
 }
-console.log(`\nfound ${hits}/${cases.length}  MRR ${(reciprocal / cases.length).toFixed(3)}  avg ${Math.round(elapsed / cases.length)} ms/question`);
-process.exit(0);

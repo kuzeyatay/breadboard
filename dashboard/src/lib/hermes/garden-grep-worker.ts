@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { StringDecoder } from "node:string_decoder";
 import path from "node:path";
 import { gardenDocumentHref } from "../chat-markdown-links.ts";
 import { gardenReadEntries, type GardenReadEntry } from "./garden-reader.ts";
@@ -15,12 +16,24 @@ export interface GardenGrepJob {
 const GREP_MAX_MATCHES = 60;
 const GREP_MAX_PER_FILE = 6;
 
-// Keep only the current line, including when a UTF-8 character or CRLF spans two reads.
-async function* pageLines(file: string) {
-  const stream = fs.createReadStream(file, { encoding: "utf8" });
-  let fragments: string[] = [];
+// The reader process already isolates long lines and expensive expressions.
+// A promise per line and an open/close round trip per page made a broad
+// query spend its deadline on I/O. Read small groups of independent pages,
+// still consuming results in the exact order returned by gardenReadEntries.
+const PAGE_BATCH = 32;
+const BLOCK_BYTES = 64 * 1024;
+
+// Cap memory for parallel reads. A page with a line longer than a block
+// is retried on its own, so only one huge line is ever retained at once.
+async function visitLines(file: string, block: Buffer, parallel: boolean, visit: (line: string) => void) {
+  const fd = await fs.promises.open(file, "r");
   try {
-    for await (const chunk of stream as AsyncIterable<string>) {
+    const decoder = new StringDecoder("utf8");
+    const fragments: string[] = [];
+    for (;;) {
+      const { bytesRead } = await fd.read(block, 0, block.length, null);
+      if (!bytesRead) break;
+      const chunk = decoder.write(block.subarray(0, bytesRead));
       let start = 0;
       for (let end = chunk.indexOf("\n"); end !== -1; end = chunk.indexOf("\n", start)) {
         const part = chunk.slice(start, end);
@@ -28,50 +41,55 @@ async function* pageLines(file: string) {
         if (fragments.length) {
           fragments.push(part);
           line = fragments.join("");
-          fragments = [];
+          fragments.length = 0;
         }
-        yield line.endsWith("\r") ? line.slice(0, -1) : line;
+        visit(line.endsWith("\r") ? line.slice(0, -1) : line);
         start = end + 1;
       }
       if (start < chunk.length) fragments.push(chunk.slice(start));
+      if (parallel && fragments.length > 1) return false;
     }
-    yield fragments.join("");
-  } finally { stream.destroy(); }
+    fragments.push(decoder.end());
+    visit(fragments.join(""));
+    return true;
+  } finally { await fd.close(); }
 }
 
 type PageMatch = { line: number; under?: string; text: string };
 
-async function scanPage(file: string, entry: GardenReadEntry, matcher: RegExp, limit: number, parseHeader = true): Promise<{ title: string; count: number; matches: PageMatch[] }> {
+async function scanPage(file: string, entry: GardenReadEntry, matcher: RegExp, limit: number,
+  block: Buffer, parallel: boolean, parseHeader = true): Promise<{ title: string; count: number; matches: PageMatch[] } | undefined> {
   const matches: PageMatch[] = [];
   let title = entry.slug;
   let inHeader = false;
   let heading = "";
   let count = 0;
   let number = 0;
-  for await (const line of pageLines(file)) {
+  const complete = await visitLines(file, block, parallel, line => {
     number++;
-    if (number === 1 && parseHeader && line === "---") { inHeader = true; continue; }
+    if (number === 1 && parseHeader && line === "---") { inHeader = true; return; }
     if (inHeader) {
       if (line === "---") inHeader = false;
       else if (line.startsWith("title:")) {
         const found = /^title:\s*["']?(.*?)["']?\s*$/.exec(line);
         if (found) title = found[1].slice(0, 512);
       }
-      continue;
+      return;
     }
     const isHeading = /^#{1,6}\s+(.*)$/.exec(line);
     if (isHeading) heading = isHeading[1].trim().slice(0, 512);
     const at = line.search(matcher);
-    if (at < 0) continue;
+    if (at < 0) return;
     count++;
-    if (matches.length >= limit) continue;
+    if (matches.length >= limit) return;
     const start = Math.max(0, at - 200);
     matches.push({ line: number, ...(heading && !isHeading ? { under: heading } : {}),
       text: `${start > 0 ? "…" : ""}${line.slice(start, at + 300).trim()}${at + 300 < line.length ? "…" : ""}` });
-  }
+  });
+  if (!complete) return;
   // An unmatched opening rule is ordinary Markdown. Reopen this file only
   // on that path so a malformed header cannot hide the entire note.
-  if (inHeader) return scanPage(file, entry, matcher, limit, false);
+  if (inHeader) return scanPage(file, entry, matcher, limit, block, parallel, false);
   return { title, count, matches };
 }
 
@@ -95,25 +113,35 @@ async function grepGardens({ contentRoot, clusters, pattern, regex, caseSensitiv
   const matches: Array<Record<string, unknown>> = [];
   const moreInFiles: Array<{ gardenId: string; relPath: string; matches: number }> = [];
   let total = 0;
+  const blocks = Array.from({ length: PAGE_BATCH }, () => Buffer.allocUnsafe(BLOCK_BYTES));
   for (const cluster of clusters) {
     let entries;
     try { entries = await gardenReadEntries(contentRoot, cluster.slug); } catch { continue; }
-    for (const entry of entries) {
+    const read = async (entry: GardenReadEntry, index: number, parallel = true) => {
       const file = path.join(contentRoot, cluster.slug, entry.relPath);
-      let page;
+      const limit = Math.min(GREP_MAX_PER_FILE, GREP_MAX_MATCHES - matches.length);
       try {
-        page = await scanPage(file, entry, matcher, Math.min(GREP_MAX_PER_FILE, GREP_MAX_MATCHES - matches.length));
+        return await scanPage(file, entry, matcher, limit, blocks[index], parallel);
       } catch (error) {
         if (!(error as NodeJS.ErrnoException).code) throw error;
-        continue;
+        return null;
       }
-      total += page.count;
-      for (const match of page.matches) {
-        matches.push({ gardenId: cluster.slug, gardenName: cluster.name, relPath: entry.relPath,
-          title: page.title, href: gardenDocumentHref(cluster.slug, entry.relPath), ...match });
-      }
-      if (page.count > GREP_MAX_PER_FILE && moreInFiles.length < 20) {
-        moreInFiles.push({ gardenId: cluster.slug, relPath: entry.relPath, matches: page.count });
+    };
+    for (let i = 0; i < entries.length; i += PAGE_BATCH) {
+      const group = entries.slice(i, i + PAGE_BATCH);
+      const pages = await Promise.all(group.map((entry, index) => read(entry, index)));
+      for (const [index, entry] of group.entries()) {
+        const page = pages[index] === undefined ? await read(entry, index, false) : pages[index];
+        if (!page) continue;
+        total += page.count;
+        for (const match of page.matches) {
+          if (matches.length === GREP_MAX_MATCHES) break;
+          matches.push({ gardenId: cluster.slug, gardenName: cluster.name, relPath: entry.relPath,
+            title: page.title, href: gardenDocumentHref(cluster.slug, entry.relPath), ...match });
+        }
+        if (page.count > GREP_MAX_PER_FILE && moreInFiles.length < 20) {
+          moreInFiles.push({ gardenId: cluster.slug, relPath: entry.relPath, matches: page.count });
+        }
       }
     }
   }

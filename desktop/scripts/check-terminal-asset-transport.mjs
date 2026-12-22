@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url);
 const [endpoint, origin] = process.argv.slice(2);
 if (!endpoint || !origin) throw new Error('Expected CDP endpoint and dashboard origin');
 const pages = await fetch(endpoint + '/json/list').then(r => r.json());
-const page = pages.find(p => p.url.startsWith(origin + '/new-tab')) ?? pages.find(p => p.url.startsWith(origin + '/'));
+const page = pages.find(p => p.url.startsWith(origin + '/terminal')) ?? pages.find(p => p.url.startsWith(origin + '/'));
 if (!page) throw new Error('No existing dashboard page found');
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((resolve, reject) => { ws.addEventListener('open', resolve, { once: true }); ws.addEventListener('error', reject, { once: true }); });
@@ -25,7 +25,7 @@ const cookies = await new Promise((resolve, reject) => {
     if (message.error) reject(new Error('Cookie read failed'));
     else resolve(message.result.cookies);
   });
-  ws.send(JSON.stringify({ id: 1, method: 'Network.getCookies', params: { urls: [origin + '/new-tab'] } }));
+  ws.send(JSON.stringify({ id: 1, method: 'Network.getCookies', params: { urls: [origin + '/terminal'] } }));
 }).finally(() => ws.close());
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-terminal-assets-'));
 const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE; delete env.NODE_TEST_CONTEXT;

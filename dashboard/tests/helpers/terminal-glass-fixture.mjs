@@ -5,7 +5,7 @@ import { build } from "esbuild";
 const root = path.resolve(import.meta.dirname, "../..");
 
 // Exercise the same production components in the pixel tests and the Electron trace.
-export async function buildTerminalGlassFixture() {
+export async function buildTerminalGlassFixture({ gardenContents = false, painterSource } = {}) {
   const bundle = await build({
     stdin: { resolveDir: root, loader: "tsx", contents: `
       import React, { useState } from "react";
@@ -21,6 +21,7 @@ export async function buildTerminalGlassFixture() {
       import { TerminalGlass, TerminalGlassProvider, TerminalGlassTabs } from "./src/app/new-tab/terminal-glass";
       import styles from "./src/app/new-tab/combined-home.module.css";
 
+      const gardenContents = ${gardenContents};
       function App() {
         const [view, setView] = useState("mine");
         const dark = document.documentElement.dataset.theme !== "light";
@@ -31,11 +32,13 @@ export async function buildTerminalGlassFixture() {
             setRevision(value => value + 1);
           });
         }};
-        return <AppRouterContext.Provider value={router}><PathnameContext.Provider value="/new-tab">
+        return <AppRouterContext.Provider value={router}><PathnameContext.Provider value="/terminal">
           <SearchParamsContext.Provider value={new URLSearchParams()}>
           <PageRefresh/><NavigationProgress/><Clock/>
           <TerminalGlassProvider enabled dark={dark}>
-            <main data-combined-home="" className={styles.surface + " browser-home-widget-surface"}>
+            <main data-combined-home="" data-wallpaper-ready={gardenContents || undefined}
+              data-wallpaper-tone={gardenContents ? (dark ? "dark" : "light") : undefined}
+              className={styles.surface + " browser-home-widget-surface"}>
               <div className={styles.backdrop + " browser-start-page"} data-spotify-ambient="true">
                 <Background theme={dark ? "dark" : "light"} randomColors/>
               </div>
@@ -45,9 +48,15 @@ export async function buildTerminalGlassFixture() {
               <div id="probe"><TerminalGlass/></div>
               <TerminalGlassTabs label="Gardens" dark={dark} value={view} onValueChange={setView}
                 options={[{ value: "mine", label: "My gardens" }, { value: "public", label: "Public gardens" }]}/>
-              <div data-garden-grid="" data-view={view} data-revision={revision}>
+              <div data-garden-grid="" data-view={view} data-revision={revision} className={gardenContents ? styles.gardens : undefined}>
                 {Array.from({ length: 20 }, (_, i) =>
-                  <div key={view+i} className="dashboard-garden-card"><TerminalGlass/>{view} {i}</div>)}
+                  <div key={view+i} className="dashboard-garden-card">
+                    {gardenContents && i === 0 ? <>
+                      <TerminalGlass hue="#66caf4"/>
+                      <strong className="dashboard-garden-card-content">Field notes</strong>
+                      <div className="dashboard-garden-card-content"><button className="bb-garden-card-action">Explore</button></div>
+                    </> : <><TerminalGlass/>{view} {i}</>}
+                  </div>)}
               </div>
             </main>
           </TerminalGlassProvider>
@@ -57,6 +66,12 @@ export async function buildTerminalGlassFixture() {
       createRoot(document.getElementById("root")).render(<App/>);
     ` },
     bundle: true, write: false, platform: "browser", format: "iife", jsx: "automatic", outfile: "terminal.js",
+    // Load only the old painter. Both arms use the same styles, engine and dependencies.
+    plugins: painterSource === undefined ? [] : [{ name: "control-painter", setup(build) {
+      build.onLoad({ filter: /[\\/]ambient-canvas\.tsx$/ }, args => ({
+        contents: painterSource, loader: "tsx", resolveDir: path.dirname(args.path),
+      }));
+    } }],
     define: { "process.env.NODE_ENV": '"production"' },
   });
   const css = fs.readFileSync(path.join(root, "src/app/globals.css"), "utf8").replace(/^@(?:import|source).*$/gm, "")
@@ -68,6 +83,9 @@ export async function buildTerminalGlassFixture() {
     [data-glass-highlight] { position: absolute; inset: 0; border-radius: 20px; }
     [data-garden-grid] { display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: 140px; gap: 12px; }
     .dashboard-garden-card { position: relative; isolation: isolate; border-radius: 18px; }
+    .dashboard-garden-card:has(> strong) { display: flex; flex-direction: column; justify-content: space-evenly; align-items: center; }
+    .dashboard-garden-card > span[aria-hidden] { position: absolute; inset: 0; pointer-events: none; }
+    .dashboard-garden-card-content { font: bold 18px/1.5 sans-serif; }
     `;
   const js = bundle.outputFiles.find(file => file.path.endsWith(".js")).text;
   return { css, js };

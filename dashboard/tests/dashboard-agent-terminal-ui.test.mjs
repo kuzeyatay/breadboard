@@ -147,6 +147,26 @@ test("the dock slides open rather than growing open", () => {
   assert.match(terminal, /const startHeight = visualHeight\(\)/);
 });
 
+// With Memory Saver on, the chat rail went blank for a moment whenever a glide
+// started, because the dock took will-change and a transition at that moment
+// and its compositing changed. The bottom dock now glides inside a frame that
+// is promoted for good, and the frame is the viewport's size so fixed menus and
+// dialogs inside the dock are not repositioned by it.
+test("the bottom dock glides inside an always-promoted, viewport-sized frame", () => {
+  assert.match(globals, /\.bb-terminal-dock-frame \{\s*position: fixed;\s*inset: 0;\s*z-index: 40;\s*pointer-events: none;\s*will-change: transform;\s*\}/);
+  assert.match(terminal, /<DockFrame enabled=\{!drawerPresentation\} frameRef=\{frameRef\} style=\{frameStyle\}>/);
+  assert.match(terminal, /"pointer-events-auto absolute inset-x-0 bottom-0"/);
+  // The glide moves the frame (or a drawer's own dock), never a bottom dock.
+  assert.match(terminal, /for \(const element of \[frameRef\.current \?\? dock, handlePositionRef\.current\]\)/);
+  assert.match(terminal, /const glider = frameRef\.current \?\? dockRef\.current;\s*const starting = glider\?\.getAnimations\(\)/);
+  assert.match(terminal, /const frameStyle: CSSProperties = \{ transform: glideStyle\.transform, transition: glideStyle\.transition \};/);
+  const dockStyle = terminal.match(/const terminalStyle: CSSProperties = \{[\s\S]*?\r?\n {2}\};/)?.[0] ?? "";
+  assert.match(dockStyle, /height: drawerPresentation/);
+  assert.doesNotMatch(dockStyle, /\b(?:transform|transition|willChange):/);
+  // A drag stops the frame as well as the dock it carries.
+  assert.match(globals, /\.bb-terminal-dock-frame:has\(> \.bb-terminal-dock\[data-terminal-resizing="true"\]\)/);
+});
+
 test("the brown terminal header toggles fully open and fully closed", () => {
   assert.match(
     terminal,

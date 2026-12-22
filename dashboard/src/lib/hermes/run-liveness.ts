@@ -24,9 +24,30 @@ export const RUN_HEARTBEAT_INTERVAL_MS = 5_000;
  */
 export const ABANDONED_RUN_AFTER_MS = 120_000;
 
+/**
+ * A run whose owner process has exited is not waited on for the full window.
+ * After a restart the old dashboard is gone for certain, yet its turn sat for
+ * about two minutes before anything adopted it, then two more before the
+ * adopting pump gave up, before the retry even started (2026-12-16). A short
+ * grace still covers a heartbeat written a moment before the check.
+ */
+export const OWNER_EXITED_GRACE_MS = 10_000;
+
 export interface RunLivenessFields {
   started_at: string;
   heartbeat_at?: string | null;
+  heartbeat_pid?: number | null;
+}
+
+/** Whether a process with this id is running on this machine. */
+export function processIsRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM: it exists but belongs to someone else.
+    return (error as { code?: string })?.code === "EPERM";
+  }
 }
 
 /**
@@ -46,6 +67,13 @@ export function runtimeRunLastSignalAt(run: RunLivenessFields): number {
 export function isRuntimeRunAbandoned(
   run: RunLivenessFields,
   now = Date.now(),
+  isRunning: (pid: number) => boolean = processIsRunning,
 ): boolean {
-  return now - runtimeRunLastSignalAt(run) > ABANDONED_RUN_AFTER_MS;
+  const quietFor = now - runtimeRunLastSignalAt(run);
+  if (quietFor > ABANDONED_RUN_AFTER_MS) return true;
+  // A process id can be reused, so a live process with the same id only means
+  // the full window applies; an exited owner is certain.
+  const owner = run.heartbeat_pid;
+  return typeof owner === "number" && owner > 0 && owner !== process.pid &&
+    quietFor > OWNER_EXITED_GRACE_MS && !isRunning(owner);
 }

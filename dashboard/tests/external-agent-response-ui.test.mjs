@@ -80,13 +80,14 @@ test("shared response metadata defaults to an honest token state and can hide ab
   assert.match(responseMeta, /label = "Thinking"/);
   assert.match(responseMeta, /failed \? "Response interrupted" : "Thought"/);
   assert.match(responseMeta, /thinking-shimmer/);
-  assert.match(responseMeta, /counting tokens/);
+  assert.match(responseMeta, /usage pending/);
   assert.doesNotMatch(responseMeta, /tokens unavailable/);
   assert.match(responseMeta, /usage\?\.totalTokens \?\? totalTokens/);
   assert.match(responseMeta, /showTokenUsage = true/);
   assert.match(
     responseMeta,
-    /aria-label=\{`\$\{agentName\} \$\{displayLabel\.toLowerCase\(\)\}\$\{tokenLabel \? " and token usage" : ""\}`\}/,
+    // A bot answering in the chat is named instead of the agent.
+    /aria-label=\{`\$\{(?:bot\?\.name \?\? )?agentName\} \$\{displayLabel\.toLowerCase\(\)\}\$\{tokenLabel \? " and token usage" : ""\}`\}/,
   );
 });
 

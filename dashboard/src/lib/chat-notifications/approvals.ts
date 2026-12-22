@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import type { ChatNotificationRecord, ChatNotificationTarget } from "../chat-notification-inbox.ts";
 import { isRuntimeRunAbandoned } from "../hermes/run-liveness.ts";
+import { botNotificationNames, DESKTOP_REQUEST_SQL } from "./origin.ts";
 
 // Approval cards as notifications. A turn nobody is watching (a scheduled run,
 // a chat left in the background) used to sit on its card until it timed out:
@@ -31,6 +32,7 @@ export function ensureApprovalNotificationSchema(database: Database.Database): v
 // The same chats that get question notifications: not temporary, voice, Buzz
 // or phone-delivered ones (a phone turn runs with standing approval).
 const NOTIFIABLE_APPROVAL_SQL = `
+    ${DESKTOP_REQUEST_SQL}
     AND c.temporary = 0 AND c.buzz_room_id IS NULL
     AND COALESCE(c.origin_label, '') <> 'Voice'
     AND c.surface IN ('dashboard_terminal', 'garden_chat')
@@ -99,6 +101,7 @@ export function listPendingApprovalNotifications(database: Database.Database, us
     surface: "dashboard_terminal" | "garden_chat"; legacy_chat_session_id: number | null;
     slug: string | null; started_at: string; heartbeat_at: string | null; dispatch_json: string;
   }>;
+  const names = rows.length ? botNotificationNames(database, userId) : null;
   return rows.filter((row) => !isRuntimeRunAbandoned(row)).flatMap((row) => {
     const target: ChatNotificationTarget | null = row.surface === "garden_chat"
       ? row.legacy_chat_session_id !== null && row.slug
@@ -112,7 +115,7 @@ export function listPendingApprovalNotifications(database: Database.Database, us
       title: "Approval needed" as const,
       type: "success" as const,
       response,
-      chatTitle: row.title,
+      chatTitle: names?.get(row.public_id) ?? row.title,
       target,
       approval: {
         sessionId: row.runtime_session_id,

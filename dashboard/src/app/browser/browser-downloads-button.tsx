@@ -10,12 +10,13 @@ import { useBrowserToolbarError } from "./use-browser-toolbar-error";
 import styles from "./browser-downloads.module.css";
 
 export default function BrowserDownloadsButton({ active, open }: { active: boolean; open: boolean }) {
-  const { snapshot, ready } = useBrowserDownloads(active);
+  const { snapshot, ready } = useBrowserDownloads(active, "toolbar");
   const button = useRef<HTMLButtonElement>(null);
   const seen = useRef<Set<string> | null>(null);
+  const sequence = useRef<number | null>(null);
   const [error, setError] = useState("");
   const errorCard = useBrowserToolbarError(Boolean(error));
-  const count = snapshot.items.filter(item => item.active && item.state === "progressing").length;
+  const count = snapshot.activity?.progressing ?? snapshot.items.filter(item => item.active && item.state === "progressing").length;
   const label = count ? `Downloads — ${count} downloading` : "Downloads";
   const show = useCallback(async () => {
     setError("");
@@ -27,12 +28,21 @@ export default function BrowserDownloadsButton({ active, open }: { active: boole
 
   useEffect(() => {
     if (!ready || !active) return;
-    const previous = seen.current;
-    seen.current = new Set(snapshot.items.map(item => item.id));
-    if (!previous || !snapshot.items.some(item => item.autoOpen !== false && !previous.has(item.id))) return;
+    if (snapshot.activity) {
+      const previous = sequence.current;
+      const latest = snapshot.activity.autoOpenSequence;
+      // Clearing history or removing the newest item exposes older arrivals.
+      sequence.current = Math.max(previous ?? 0, latest);
+      if (previous === null || latest <= previous) return;
+    } else {
+      // A Dashboard served to an older desktop still receives the complete list.
+      const previous = seen.current;
+      seen.current = new Set(snapshot.items.map(item => item.id));
+      if (!previous || !snapshot.items.some(item => item.autoOpen !== false && !previous.has(item.id))) return;
+    }
     const frame = requestAnimationFrame(() => { void show(); });
     return () => cancelAnimationFrame(frame);
-  }, [active, ready, snapshot.items, show]);
+  }, [active, ready, snapshot.activity, snapshot.items, show]);
 
   return <div className={styles.control}>
     <button ref={button} type="button" className={`browser-toolbar-button ${styles.trigger}`} aria-label={label} title={label}

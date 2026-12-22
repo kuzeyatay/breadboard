@@ -27,7 +27,7 @@ import { SuggestionEmptyStatePresence } from '@/app/components/hermes/suggestion
 import { useChatGreeting } from '@/app/components/hermes/use-chat-greeting';
 import AssistantMessageActions, { MessageActionsSlot } from '@/app/components/assistant-message-actions';
 import { QuotedChatSelection, SelectionComposerContext } from '@/app/components/chat-text-selection-ui';
-import { wholeMessageReply, type ChatTextSelectionReference } from '@/lib/chat-text-selection';
+import { appendMessageReply, removeMessageReply, wholeMessageReply, type ChatTextSelectionReference } from '@/lib/chat-text-selection';
 import AssistantResponseMeta from '@/app/components/assistant-response-meta';
 import { isDirectModeEnabled } from '@/app/components/use-direct-mode';
 import { isPersonalizeEnabled } from '@/app/components/use-personalize';
@@ -66,6 +66,7 @@ import {
   type ChatAttachment,
 } from '@/lib/chat-attachments';
 import { distillAttachments } from '@/lib/document-skills/client';
+import UploadTurnPreview from "@/app/components/upload-turn-preview";
 import { useAttachmentPreparation } from '@/app/components/use-attachment-preparation';
 import {
   normalizeChatTokenUsage,
@@ -351,7 +352,7 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
   const replyToMessage = useCallback((message: ChatMessage, index: number) => {
     const selection = wholeMessageReply(chatRowKey(message, index), message.content);
     if (!selection) return;
-    setReply(selection);
+    setReply(current => appendMessageReply(current, selection));
     window.getSelection()?.removeAllRanges();
     window.setTimeout(() => composerTextareaRef.current?.focus(), 0);
   }, []);
@@ -366,7 +367,7 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
   // instead of being dropped, and send as ordinary follow-ups once it settles.
   // This transport has no runtime session behind it, so a queued message can
   // never steer the active answer — it always waits its turn.
-  const { queueFollowUp, headerContent: queuedFollowUpsHeader } =
+  const { queueFollowUp, steerNext, headerContent: queuedFollowUpsHeader } =
     useQueuedFollowUps({
       conversationKey: activeId === null ? null : String(activeId),
       runInFlight: isStreaming,
@@ -413,8 +414,8 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
     messages, model, onModelChange: setModel,
   });
   const [chatAttachments, setChatAttachments] = useState<ChatAttachment[]>([]);
-  const { begin: beginAttachmentPreparation, busy: extractingAttachments, error: attachmentUploadError } =
-    useAttachmentPreparation(`${draftSurface}:${activeId ?? ""}`);
+  const attachmentPreparation = useAttachmentPreparation(`${draftSurface}:${activeId ?? ""}`);
+  const { begin: beginAttachmentPreparation } = attachmentPreparation;
   const [attachmentStatus, setAttachmentStatus] = useState('');
   const attachmentInputRef = useRef<HTMLInputElement>(null);
 
@@ -818,17 +819,15 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
 
   async function addAttachmentFiles(files: File[]) {
     if (files.length === 0) return;
-    const preparation = beginAttachmentPreparation();
+    const preparation = beginAttachmentPreparation(files);
     let errors: string[] = [];
     setAttachmentStatus('');
     try {
-      const result = await extractChatAttachments(files, {
-        onStatus: status => { if (preparation.isCurrent()) setAttachmentStatus(status); },
-      });
+      const result = await extractChatAttachments(files);
       errors = result.errors;
       if (!preparation.isCurrent()) return;
       setChatAttachments(current => [...current, ...result.attachments]);
-      setAttachmentStatus([...result.errors, ...result.warnings].join(' · '));
+      setAttachmentStatus(result.warnings.join(' · '));
       void distillAttachments(result.attachments).catch(() => undefined);
     } catch (cause) {
       errors = [cause instanceof Error ? cause.message : 'Could not attach the files.'];
@@ -1097,7 +1096,7 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
             className="bb-chat-scroller min-h-0 flex-1 overflow-y-auto"
           >
             <div className="bb-chat-scroll-tail relative mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 py-5">
-              <SuggestionEmptyStatePresence visible={messages.length === 0}>
+              <SuggestionEmptyStatePresence visible={!attachmentPreparation.turn && messages.length === 0}>
                 <ChatGreetingEmptyState
                   greeting={chatGreeting.greeting}
                   suggestions={chatGreeting.suggestions}
@@ -1122,6 +1121,7 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
                   renderItem={renderTranscriptRow}
                 />
               )}
+              {attachmentPreparation.turn ? <UploadTurnPreview turn={attachmentPreparation.turn} /> : null}
               {messages.length > 0 ? <ChatDisclaimer /> : null}
             </div>
           </div>
@@ -1162,13 +1162,15 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
               placeholder={isPublic ? 'Ask anything across all public gardens.' : 'Ask anything.'}
               isSending={isStreaming}
               runState={isStreaming ? 'running' : 'idle'}
+              onSteerNext={steerNext}
               onQueueSteer={(text, attachments) => {
                 queueFollowUp(text, attachments, reply);
                 setReply(undefined);
               }}
               headerContent={queuedFollowUpsHeader || reply ? <>
                 {queuedFollowUpsHeader}
-                {reply ? <SelectionComposerContext selection={reply} onCancel={() => setReply(undefined)} attached /> : null}
+                {reply ? <SelectionComposerContext selection={reply} attached
+                  onCancel={id => setReply(current => id ? removeMessageReply(current, id) ?? undefined : undefined)} /> : null}
               </> : undefined}
               onStop={() => streamControllerRef.current?.abort()}
               canSubmit={Boolean(input.trim() || chatAttachments.length > 0)}
@@ -1182,8 +1184,7 @@ export default function KnowledgeTerminal({ scope, onOpenRecentChat, privateBrow
           intelligenceModes={intelligenceModes}
               onAddDocuments={() => attachmentInputRef.current?.click()}
               onPasteFiles={addAttachmentFiles}
-              isAddingDocuments={extractingAttachments}
-              attachmentUploadError={attachmentUploadError}
+              attachmentPreparation={attachmentPreparation}
               attachments={chatAttachments}
               onRemoveAttachment={(index) =>
                 setChatAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))

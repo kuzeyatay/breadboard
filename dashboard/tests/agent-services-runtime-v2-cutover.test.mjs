@@ -129,6 +129,20 @@ test("completed OpenWork artifacts stay durable while Wardrobe galleries can wak
 });
 
 test("the Runtime wrapper starts independently and refuses unauthenticated control", async (t) => {
+  await checkStatus(t, agents);
+});
+
+for (const [agent, missing] of [
+  ["openwork", "/system-prompts/service.ts"],
+  ["wardrobe", "/hermes/artifact-image-service.ts"],
+  ["wardrobe", "/wardrobe/identity-photo.ts"],
+]) {
+  test(`${agent} setup and stop remain available without ${missing}`, async t => {
+    await checkStatus(t, [agent], missing);
+  });
+}
+
+async function checkStatus(t, selected, missing) {
   const unprepared = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-unprepared-openwork-"));
   t.after(() => fs.rmSync(unprepared, { recursive: true, force: true }));
   const tokenNames = {
@@ -137,7 +151,14 @@ test("the Runtime wrapper starts independently and refuses unauthenticated contr
     "money-printer": "BREADBOARD_MONEY_PRINTER_SERVICE_TOKEN",
     wardrobe: "BREADBOARD_WARDROBE_SERVICE_TOKEN",
   };
-  for (const agent of agents) {
+  const preload = missing ? ["--import", "data:text/javascript," + encodeURIComponent(`
+    import { registerHooks } from "node:module";
+    registerHooks({ load(url, context, next) {
+      if (url.endsWith(${JSON.stringify(missing)})) throw new Error("Run dependency unavailable");
+      return next(url, context);
+    } });
+  `)] : [];
+  for (const agent of selected) {
     const token = agent[0].repeat(64);
     const port = await new Promise((resolve, reject) => {
       const server = net.createServer();
@@ -149,12 +170,14 @@ test("the Runtime wrapper starts independently and refuses unauthenticated contr
     });
     const child = spawn(
       process.execPath,
-      ["scripts/runtime-v2-agent-service.mjs", "--agent", agent, "--port", String(port)],
+      [...preload, "scripts/runtime-v2-agent-service.mjs", "--agent", agent, "--port", String(port)],
       {
         cwd: root,
         env: {
           ...process.env,
           [tokenNames[agent]]: token,
+          BREADBOARD_DATA_DIR: path.join(unprepared, agent),
+          BREADBOARD_AGENT_SERVICE_STATE_ROOT: path.join(unprepared, agent, "state"),
           ...(agent === "openwork"
             ? { OPENWORK_SERVER_RUNTIME_ROOT: path.join(unprepared, "openwork-runtime") }
             : {}),
@@ -227,10 +250,11 @@ test("the Runtime wrapper starts independently and refuses unauthenticated contr
     child.stdin.write(`${JSON.stringify({ type: "stop", force: false })}\n`);
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`${agent} wrapper did not stop`)), 5_000);
-      child.once("exit", () => {
+      child.once("exit", (code) => {
         clearTimeout(timer);
-        resolve();
+        if (code === 0) resolve();
+        else reject(new Error(`${agent} wrapper stopped with code ${code}`));
       });
     });
   }
-});
+}

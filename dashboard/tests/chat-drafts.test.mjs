@@ -228,13 +228,14 @@ test("once the restore lands, nothing is rewritten, and typing resumes saving", 
 });
 
 test("every chat surface keeps its composer's text across a reload", () => {
-  assert.match(terminal, /useChatDraft\(\{\s*surface: "dashboard_terminal"/);
+  // The voice companion keeps its own draft apart from the Terminal's.
+  assert.match(terminal, /useChatDraft\(\{\s*surface: voicePresentation \? "voice_companion" : "dashboard_terminal"/);
   assert.match(terminal, /onRestore: setInput/);
   assert.match(gardenChat, /useChatDraft\(\{\s*surface: draftSurface/);
   assert.match(gardenChat, /const draftSurface = `garden_chat:\$\{gardenSlug\}`/);
   for (const [name, surface, key] of [
     ["knowledge terminal", knowledgeTerminal, /`knowledge_terminal:\$\{scope\}`/],
-    ["garden assistant", gardenAssistant, /`garden_assistant:\$\{activeClusterSlug \?\? 'none'\}`/],
+    ["garden assistant", gardenAssistant, /`garden_assistant:\$\{activeClusterSlug \?\? (?:knowledgeKey \?\? )?'none'\}`/],
     ["garden workspace", workspace, /`garden_workspace:\$\{clusterSlug\}`/],
   ]) {
     assert.match(surface, /useChatDraft\(\{\s*surface: draftSurface/, name);

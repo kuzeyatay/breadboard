@@ -12,7 +12,25 @@ import {
   fallbackTopicTerms,
   shouldBridgeGardens,
 } from "../src/lib/hermes/garden-bridge.ts";
-import { embeddingCentering } from "../src/lib/thought-topology/scoring.ts";
+import {
+  buildTfidfVectors, centeredCosine, centeredVector, combinedAffinity, embeddingCentering, sparseCosine, vectorNorm,
+} from "../src/lib/thought-topology/scoring.ts";
+
+test("reused scoring buffers match fresh vectors across dimension changes and invalid entries", () => {
+  const buffer = [];
+  const source = Object.freeze([1, 3, 5]);
+  const centering = { mean: [1, 2, 1], strength: 0.5 };
+  assert.equal(centeredVector(source, centering, buffer), buffer);
+  assert.deepEqual(buffer, [0.5, 2, 4.5]);
+  assert.equal(vectorNorm(buffer), vectorNorm(buffer.values()));
+  const separate = centeredVector(source, centering);
+  assert.deepEqual(centeredVector([9], centering, buffer), [9]);
+  assert.deepEqual(centeredVector([], undefined, buffer), []);
+  assert.deepEqual(centeredVector(source, undefined, buffer), [...source]);
+  assert.deepEqual(separate, [0.5, 2, 4.5]);
+  assert.equal(vectorNorm([2, NaN]), 0);
+  assert.equal(vectorNorm([2, Infinity]), 0);
+});
 
 function page(garden, title, embedding, text = title, titleEmbedding = null) {
   return {
@@ -148,6 +166,65 @@ test("each page keeps its best match across the queries, and says which one it w
   assert.ok(!ranked.some((candidate) => candidate.title === "No vector"));
 });
 
+test("irrelevant pages still count toward document frequencies, including repeated words", () => {
+  const docs = [
+    { id: "query", lexicalText: "feedback gain" },
+    { id: "hit", lexicalText: "gain loop gain" },
+    { id: "skip", lexicalText: "feedback feedback feedback" },
+    { id: "other", lexicalText: "noise" },
+  ];
+  const all = buildTfidfVectors(docs);
+  const retained = new Set(["query", "hit"]);
+  const subset = buildTfidfVectors(docs, retained);
+  assert.deepEqual(subset, new Map([...all].filter(([id]) => retained.has(id))));
+  assert.notDeepEqual(subset, buildTfidfVectors(docs.slice(0, 2)));
+});
+
+test("a lexical match can lift a weak embedding across the exact cutoff", () => {
+  const query = { text: "thermal resistance", embedding: [1, 0] };
+  const cutoff = (GARDEN_BRIDGE_MIN_SCORE * .8 - .1) / .7;
+  for (const delta of [-1e-8, 1e-8]) {
+    const x = cutoff + delta;
+    const entry = page("circuits", "Heat", [x, Math.sqrt(1 - x * x)], query.text);
+    assert.equal(rankBridgePages([query], [corpus([entry])]).length, delta < 0 ? 0 : 1);
+  }
+});
+
+test("shortlisting returns the full scorer's matches, ties and ordering across Gardens", () => {
+  const queries = [
+    { text: "circuit timing", embedding: [1, 0, 0] },
+    { text: "voltage gain", embedding: [0, 1, 0] },
+    { text: "wrong dimension", embedding: [1, 0] },
+  ];
+  const pages = Array.from({ length: 140 }, (_, i) => ({
+    ...page("g" + i, "Lesson " + i,
+      i % 23 === 0 ? null : i % 13 === 0 ? [0, 0, 0] : [i % 7 - 3, i % 5 - 2, i % 3 - 1],
+      i % 2 ? "gain circuit timing" : "voltage voltage"), id: "page-" + i,
+  }));
+  const garden = corpus(pages);
+  const terms = buildTfidfVectors([...pages, ...queries.map(({ text }, i) => ({ id: "q" + i, lexicalText: text }))]);
+  const expected = [];
+  for (const entry of pages) {
+    if (!entry.embedding) continue;
+    let best = 0, matched;
+    queries.forEach(({ embedding, text }, i) => {
+      if (embedding.length !== entry.embedding.length) return;
+      const score = combinedAffinity({
+        embedding: centeredCosine(embedding, entry.embedding, garden.centering),
+        lexical: sparseCosine(terms.get("q" + i), terms.get(entry.id)), concept: 0,
+      }, true, false);
+      if (score > best) { best = score; matched = text; }
+    });
+    if (best >= GARDEN_BRIDGE_MIN_SCORE) expected.push({ entry, matched, score: best });
+  }
+  expected.sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id));
+  assert(expected.length > 10 && expected.length < pages.length);
+  assert.deepEqual(
+    rankBridgePages(queries, [garden], pages.length).map(x => [x.title, x.matched, x.score]),
+    expected.map(x => [x.entry.title, x.matched, Number(x.score.toFixed(3))]),
+  );
+});
+
 test("one Garden cannot fill the list", () => {
   const ranked = rankBridgePages([{ text: "feedback loop", embedding: [1, 0, 0, 0] }], [control, algebra]);
   // Three control pages clear the floor; only two are offered.
@@ -246,6 +323,11 @@ test("a turn that asked for the bridge carries pages from the user's own Gardens
     assert.doesNotMatch(bridged.context, /Shared feedback page/);
 
     const callsBefore = modelCalls;
+    for (const request of ["It says ns Delfin to Lerwick", "Can you find the bus number?", "My flight is at 18:30"]) {
+      const incidental = await retrieveTerminalGardenGrounding({...input, bridge:true,request});
+      assert.equal(incidental.context,"",request);
+      assert.equal(modelCalls,callsBefore,"incidental words never trigger a model call for an analogy");
+    }
     const exact = await retrieveTerminalGardenGrounding({ ...input, bridge: true, request: "What is a feedback loop?" });
     assert.match(exact.context, /"title":"Feedback loop"/);
     assert.equal(modelCalls, callsBefore, "an exact named definition has no restatement latency");

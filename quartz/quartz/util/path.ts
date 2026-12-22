@@ -1,3 +1,4 @@
+import type { SlugIndex } from "./ctx"
 import { slug as slugAnchor } from "github-slugger"
 import type { Element as HastElement } from "hast"
 import { clone } from "./clone"
@@ -252,22 +253,24 @@ export function getAllSegmentPrefixes(tags: string): string[] {
 export interface TransformOptions {
   strategy: "absolute" | "relative" | "shortest"
   allSlugs: FullSlug[]
+  index?: SlugIndex
 }
 
 function scopedGardenTarget(
   src: FullSlug,
   targetCanonical: string,
   allSlugs: FullSlug[],
+  index?: SlugIndex,
 ): FullSlug | null {
   const gardenRoot = src.split("/").filter(Boolean)[0]
   if (!gardenRoot || gardenRoot === "index") return null
   if (targetCanonical === gardenRoot || targetCanonical.startsWith(`${gardenRoot}/`)) return null
 
   const scoped = joinSegments(gardenRoot, targetCanonical) as FullSlug
-  if (allSlugs.includes(scoped)) return scoped
+  if (index ? index.has(scoped) : allSlugs.includes(scoped)) return scoped
 
   const scopedIndex = joinSegments(scoped, "index") as FullSlug
-  if (allSlugs.includes(scopedIndex)) return scopedIndex
+  if (index ? index.has(scopedIndex) : allSlugs.includes(scopedIndex)) return scopedIndex
 
   return null
 }
@@ -286,22 +289,19 @@ export function transformLink(src: FullSlug, target: string, opts: TransformOpti
       // Breadboard gardens are grouped under a top-level garden slug. A link
       // like [[sources/foo]] from test/_index.md should resolve to
       // test/sources/foo when that scoped page exists, not /sources/foo.
-      const scopedTarget = scopedGardenTarget(src, targetCanonical, opts.allSlugs)
+      const index = opts.index?.slugs === opts.allSlugs ? opts.index : undefined
+      const scopedTarget = scopedGardenTarget(src, targetCanonical, opts.allSlugs, index)
       if (scopedTarget) {
         return (resolveRelative(src, scopedTarget) + targetAnchor) as RelativeURL
       }
 
       // if the file name is unique, then it's just the filename
-      const matchingFileNames = opts.allSlugs.filter((slug) => {
-        const parts = slug.split("/")
-        const fileName = parts.at(-1)
-        return targetCanonical === fileName
-      })
-
-      // only match, just use it
-      if (matchingFileNames.length === 1) {
-        const targetSlug = matchingFileNames[0]
-        return (resolveRelative(src, targetSlug) + targetAnchor) as RelativeURL
+      if (index) {
+        const match = index.unique(targetCanonical)
+        if (match != null) return (resolveRelative(src, match) + targetAnchor) as RelativeURL
+      } else {
+        const matches = opts.allSlugs.filter(slug => slug.slice(slug.lastIndexOf("/") + 1) === targetCanonical)
+        if (matches.length === 1) return (resolveRelative(src, matches[0]) + targetAnchor) as RelativeURL
       }
     }
 

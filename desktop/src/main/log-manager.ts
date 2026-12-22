@@ -27,9 +27,11 @@ const REOPEN_DELAY_MS = 1_000;
 export function readLogTail(file: string): string[] {
   let fd: number | undefined;
   try {
-    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+    const before = fs.lstatSync(file);
+    if (!before.isFile() || before.nlink !== 1 || !fs.lstatSync(path.dirname(file)).isDirectory()) return [];
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | (fs.constants.O_NOFOLLOW ?? 0));
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || !stat.size) return [];
+    if (!stat.isFile() || !stat.size || stat.nlink !== 1 || stat.ino !== before.ino || stat.dev !== before.dev) return [];
     // Include the preceding byte to distinguish a complete first line from
     // one that starts outside the window, including UTF-8/CRLF boundaries.
     const length = Math.min(stat.size, MAX_TAIL_BYTES + 1);
@@ -144,8 +146,18 @@ class FileLogWriter implements LogWriter {
     try {
       const directory = path.dirname(this.filePath);
       if (!fs.existsSync(directory)) fs.mkdirSync(directory);
-      this.fd = fs.openSync(this.filePath, flags);
-      this.bytes = flags === "a" ? fs.fstatSync(this.fd).size : 0;
+      if (!fs.lstatSync(directory).isDirectory()) throw new Error("Log directory unavailable.");
+      const before = fs.lstatSync(this.filePath, { throwIfNoEntry: false });
+      if (before && (!before.isFile() || before.nlink !== 1)) throw new Error("Log file unavailable.");
+      // "w" would truncate before handle validation. Windows append-only
+      // handles cannot truncate, so request ordinary write access for clear.
+      this.fd = fs.openSync(this.filePath, fs.constants.O_WRONLY | fs.constants.O_CREAT |
+        (flags === "a" ? fs.constants.O_APPEND : 0) | fs.constants.O_NONBLOCK | (fs.constants.O_NOFOLLOW ?? 0), 0o600);
+      const opened = fs.fstatSync(this.fd);
+      if (!opened.isFile() || opened.nlink !== 1 ||
+          (before && (before.ino !== opened.ino || before.dev !== opened.dev))) throw new Error("Log file changed.");
+      if (flags === "w") fs.ftruncateSync(this.fd, 0);
+      this.bytes = flags === "a" ? opened.size : 0;
       return true;
     } catch {
       this.defer();

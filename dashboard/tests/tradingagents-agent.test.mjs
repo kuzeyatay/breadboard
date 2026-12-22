@@ -233,7 +233,7 @@ test("the composer replaces the message field instead of leaving it open", () =>
   );
   assert.match(composer, /function sendCurrentDraft[\s\S]*?if \(formAgent\) submitFormAgent\(\);/);
   // Dictation writes into the message field, which no longer exists.
-  assert.match(composer, /disabled=\{disabled \|\| isSending \|\| Boolean\(formAgent\)(?: \|\| Boolean\(uploadQueued\))?\}/);
+  assert.match(composer, /disabled=\{disabled \|\| isSending \|\| Boolean\(formAgent\) \|\| waitingForFiles\}/);
 
   const form = source("src/app/components/hermes/tradingagents-request-form.tsx");
   assert.doesNotMatch(form, /<textarea/, "the request form must not reintroduce a prompt field");

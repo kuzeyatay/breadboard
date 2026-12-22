@@ -5,7 +5,12 @@ export const ASSISTANT_REASONING_EFFORTS = ['none', 'low', 'medium', 'high', 'xh
 
 export type AssistantReasoningEffort = (typeof ASSISTANT_REASONING_EFFORTS)[number];
 
-export const DEFAULT_ASSISTANT_REASONING_EFFORT: AssistantReasoningEffort = 'high';
+// Every chat starts here unless the person picks a different default effort on
+// their profile. A model whose ladder has no Medium uses its nearest level.
+export const DEFAULT_ASSISTANT_REASONING_EFFORT: AssistantReasoningEffort = 'medium';
+
+/** Levels offered as the profile default. 'none' is legacy-only. */
+export const PROFILE_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
 export function normalizeAssistantReasoningEffort(
   value: unknown,

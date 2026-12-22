@@ -6,6 +6,12 @@ import { splitSpeechPassages, speechSentenceEnds } from '../src/lib/speech/passa
 import { applyPronunciations, parsePronunciations } from '../src/lib/speech/pronunciation.ts';
 
 const corpus = JSON.parse(fs.readFileSync(new URL('./fixtures/speech-prosody.json', import.meta.url), 'utf8'));
+test('playback reads the explanation and skips plot data, even mid-stream', async () => {
+  const data = '```bb-plot\n{"x":["minutes",0,5],"y":"Litres","f":"2*x"}';
+  assert.equal(await responseTextForSpeech('The tank starts empty.\n\n'+data), 'The tank starts empty.');
+  assert.equal(await responseTextForSpeech('The tank starts empty.\n\n'+data+'\n```\n\nRead its slope.'),
+    'The tank starts empty.\n\nRead its slope.');
+});
 for (const sample of corpus) {
   test(`spoken structure: ${sample.id}`, async () => {
     assert.equal(await responseTextForSpeech(sample.text), sample.spoken);

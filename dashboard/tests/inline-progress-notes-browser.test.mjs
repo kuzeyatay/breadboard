@@ -170,3 +170,79 @@ test('Garden turns: a steer sits among the live notes with a Thinking dot, then 
   });
   assert.ok(above, 'the steer is above the Thinking row');
 });
+
+// Garden workspace answers sit in a 90% lane while the person's messages reach
+// the row's edge. A steer drawn in that lane used to stop ~10% short of the
+// question above it, live and after the turn, and the finished one sat tight
+// against the Thinking row, so it read as the answer's own heading.
+test('Garden workspace: a steer lines up with the question above it, live and finished', {timeout: 90_000}, async t => {
+  const css = (await postcss([tailwindcss({base: root})]).process(readFileSync(stylesheet, 'utf8'), {from: stylesheet})).css;
+  const bundle = await build({bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
+    loader: { ".module.css": "empty", ".css": "empty", ".woff2": "empty", ".woff": "empty", ".ttf": "empty" },
+    external: ["@/app/garden/garden-file-viewer", "@/app/components/cad/model-viewer"],
+    alias: {'@': path.join(root, 'src')}, logLevel: 'silent', stdin: {resolveDir: root, loader: 'tsx', contents: `
+    import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
+    import {IntermediateTurn} from '@/app/components/hermes/inline-progress-notes';
+    import {WORKSPACE_STEER_LANE} from '@/app/gardens/[clusterSlug]/workspace-steer-lane';
+    const steer = {id: 'steer:1', content: 'keep lecture numbers too alongside the pdf numbers', offset: 0, noteIndex: 1};
+    function App(){
+      const [live,setLive]=useState(true);
+      window.finish=()=>setLive(false);
+      // The workspace transcript's row markup: the user column, then the answer lane.
+      return <main style={{maxWidth:1000,margin:'40px auto',display:'flex',flexDirection:'column',gap:24}}>
+        <div className="flex w-full flex-col gap-3"><div className="group flex flex-col gap-2 items-end">
+          <div className="flex min-w-0 flex-col items-end gap-1 max-w-[80%]">
+            <div data-question className="neu-chat-message neu-chat-message-user w-fit max-w-full rounded-2xl rounded-tr-sm px-4 py-3 text-sm">please cleanly list all the circuits in the order I must learn them</div>
+            <div className="mt-1 flex justify-end gap-0.5 opacity-0"><button className="rounded-md p-1.5"><svg className="h-4 w-4"/></button></div>
+          </div>
+        </div></div>
+        <div className="flex w-full flex-col gap-3"><div className="flex flex-col gap-2 items-start">
+          <div className="bb-garden-assistant-response flex w-full max-w-[90%] flex-col gap-2">
+            <IntermediateTurn live={live} notes={['I will keep the PDF page references.']} answer={live?'':'Final answer.'}
+              corrections={[steer]} correctionLane={WORKSPACE_STEER_LANE} renderPanel={()=> <div data-panel>Thinking</div>}/>
+          </div>
+        </div></div>
+      </main>;
+    }
+    createRoot(document.getElementById('root')).render(<App/>);`}});
+  const executablePath = [chromium.executablePath(), 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(existsSync);
+  const browser = await chromium.launch({headless: true, ...(executablePath ? {executablePath} : {})});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport: {width: 1100, height: 800}});
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.route('http://localhost:53170/**', (route) => route.request().url().endsWith('/')
+    ? route.fulfill({contentType: 'text/html', body: '<!doctype html><html data-theme="light"><body><div id="root"></div></body></html>'})
+    : route.fulfill({status: 404, body: ''}));
+  await page.goto('http://localhost:53170/');
+  await page.addStyleTag({content: css});
+  await page.addScriptTag({content: bundle.outputFiles[0].text});
+
+  const geometry = () => page.evaluate(() => {
+    const box = (element) => element.getBoundingClientRect();
+    const question = document.querySelector('[data-question]');
+    const steer = document.querySelector('[data-course-correction] .neu-chat-message-user');
+    return {
+      question: box(question).right, steer: box(steer).right,
+      questionRadius: getComputedStyle(question).borderTopRightRadius, steerRadius: getComputedStyle(steer).borderTopRightRadius,
+      gapBelow: box(document.querySelector('[data-panel]')).top - box(steer).bottom,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    };
+  });
+
+  // Live: the steer sits among the notes, in the person's column.
+  await expect(page.locator('[data-inline-progress] [data-course-correction]')).toHaveCount(1);
+  const running = await geometry();
+  assert.ok(Math.abs(running.steer - running.question) <= 1, `live steer ends at ${running.steer}, the question at ${running.question}`);
+  assert.equal(running.steerRadius, running.questionRadius, 'the steer wears the workspace user bubble');
+  assert.equal(running.overflow, 0, 'nothing reaches past the transcript');
+
+  // Finished: above the Thinking row, still in that column, and spaced like a row of its own.
+  await page.evaluate(() => window.finish());
+  await expect(page.locator('[data-turn-corrections] [data-course-correction]')).toHaveCount(1);
+  const finished = await geometry();
+  assert.ok(Math.abs(finished.steer - finished.question) <= 1, `finished steer ends at ${finished.steer}, the question at ${finished.question}`);
+  assert.ok(finished.gapBelow >= 40, `the answer starts ${finished.gapBelow}px below the steer`);
+  assert.equal(finished.overflow, 0, 'nothing reaches past the transcript');
+  assert.deepEqual(errors, []);
+});

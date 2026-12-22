@@ -109,6 +109,20 @@ test("Bread adopts the existing owner chat and mirrors desktop turns once to lin
     for (let i=0; i<3; i++) await deliverPrimaryTurn(db,1,channel,async (_,text) => sent.push(text));
     assert.deepEqual(sent,["Here’s the final answer."]);
   }
+  // A just-finished answer survives the idle lease. The desktop can still
+  // acknowledge it before another gateway runs.
+  recordAttendance(db,1);
+  const newer = reserveConversationTurn({ ...turn, clientMessageId: "desktop-fast" });
+  completeAssistantMessage({ conversationId:primary.id,clientMessageId:"desktop-fast",content:"Quick result." });
+  for (const channel of ["telegram","whatsapp"]) {
+    for (let i=0; i<4; i++) await deliverPrimaryTurn(db,1,channel,async () => assert.fail("desktop active"));
+  }
+  recordAttendance(db,1,Date.now()-20_000);
+  const quick=[];
+  await deliverPrimaryTurn(db,1,"telegram",async (_,text)=>quick.push(text));
+  assert.deepEqual(quick,["Quick result."]);
+  db.prepare("INSERT INTO chat_notification_dismissals(user_id,message_id) VALUES(1,?)").run(newer.assistantMessage.id);
+  await deliverPrimaryTurn(db,1,"whatsapp",async ()=>assert.fail("already read"));
   const ordinary = createConversation({ userId: 1, title: "Another chat" });
   const other = reserveConversationTurn({ ...task, conversation: ordinary });
   assert.equal(other.assistantMessage.order_index, other.userMessage.order_index + 1);
@@ -230,6 +244,7 @@ test("a scheduled Recall-only lead reaches the owner's Bread chat through the Te
   const deps = {
     ...real, now: () => now, ownerActive: () => false, allowanceUsedPercent: async () => 1,
     signals: async () => signals, ownerModel: async () => "Local workbook reconciliation.",
+    editSuggestion: async (_, {finding}) => finding,
     scout: async (_id, input) => {
       assert.match(input.newSignals[0].summary, /cell E12/);
       return { candidates: [{ key: "expenses-e12", title: "Expenses workbook", question: "Which cell showed a reference error?", sourceQuote: input.newSignals[0].summary }] };

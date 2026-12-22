@@ -2236,20 +2236,29 @@ export function countArtifactWrites(artifactId: string, database: Database.Datab
   return Math.max(1, row.n);
 }
 
+// The event pump checks this on every delta. Reuse the query, so each
+// check still observes newly committed artifacts at exactly the same point.
+const artifactEventReaders = new WeakMap<Database.Database, Database.Statement<[string, number]>>();
+
 export function listArtifactEventsAfter(input: {
   runId: string;
   afterId: number;
   database?: Database.Database;
 }): PresentedArtifactEvent[] {
   const database = input.database ?? db;
-  const rows = database.prepare(`
-    SELECT e.*, c.public_id AS conversation_public_id, cl.slug AS garden_slug
-    FROM hermes_artifact_events e
-    JOIN conversations c ON c.id = e.conversation_id
-    LEFT JOIN clusters cl ON cl.id = e.cluster_id
-    WHERE e.run_id = ? AND e.id > ?
-    ORDER BY e.id LIMIT 500
-  `).all(input.runId, input.afterId) as Array<{
+  let reader = artifactEventReaders.get(database);
+  if (!reader) {
+    reader = database.prepare<[string, number]>(`
+      SELECT e.*, c.public_id AS conversation_public_id, cl.slug AS garden_slug
+      FROM hermes_artifact_events e
+      JOIN conversations c ON c.id = e.conversation_id
+      LEFT JOIN clusters cl ON cl.id = e.cluster_id
+      WHERE e.run_id = ? AND e.id > ?
+      ORDER BY e.id LIMIT 500
+    `);
+    artifactEventReaders.set(database, reader);
+  }
+  const rows = reader.all(input.runId, input.afterId) as Array<{
     id: number; artifact_id: string; run_id: string; conversation_public_id: string;
     garden_slug: string | null; assistant_message_id: number | null; event_type: ArtifactEventType;
     status: ArtifactStatus; version: number; payload_json: string; created_at: string;

@@ -33,7 +33,7 @@ async function fixture(run, { published = true, status, folder = false } = {}) {
         requests.push(request);
         if(!window.ready && ${status ?? 'undefined'}===undefined)return;
         event.source.postMessage({type:'second-brain:document-editor-result',sessionId:request.sessionId,requestId:request.requestId,slug:request.slug,
-          ok:${status ? 'false' : 'true'},status:${status ?? 200},reader:{slug:request.slug,title:'Saved title',html:'<p>Latest saved content</p>',${folder ? "kind:'folder'," : ''}toc:[]}},event.origin);
+          ok:window.ready,status:window.ready ? 200 : ${status ?? 200},reader:{slug:request.slug,title:'Saved title',html:'<p>Latest saved content</p>',${folder ? "kind:'folder'," : ''}toc:[]}},event.origin);
       });
       </script><iframe src="https://reader.test/demo/${folder ? 'folder/index' : 'note'}"></iframe>` }));
     await page.goto('https://host.test/');
@@ -78,6 +78,16 @@ test('unpublished shells stay empty until their own saved document arrives', asy
     await page.evaluate(() => { window.ready = true; });
     await frame.getByText('Latest saved content', { exact: true }).waitFor();
   }, { published: false });
+});
+
+test('a busy reader retries an unpublished note instead of accepting an empty page', async () => {
+  await fixture(async ({ page, frame }) => {
+    await frame.getByRole('alert').waitFor();
+    assert.equal(await frame.locator('article').isVisible(), false);
+    await page.evaluate(() => { window.ready = true; });
+    await frame.getByText('Latest saved content', { exact: true }).waitFor();
+    assert.equal(await frame.getByRole('alert').count(), 0);
+  }, { published: false, status: 503 });
 });
 
 for (const status of [403, 404]) test(`a ${status} response never reveals the obsolete published note`, async () => {

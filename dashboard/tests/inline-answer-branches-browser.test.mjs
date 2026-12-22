@@ -26,15 +26,17 @@ for (const surface of ['gardens/[clusterSlug]/workspace-client.tsx', 'components
       if (ts.isFunctionDeclaration(node) && ['replyThreadFor', 'replyCountFor', 'replyToInlineAnswer'].includes(node.name?.text)) {
         handlers.set(node.name.text, node.getText(tree));
       }
+      if (ts.isVariableDeclaration(node) && node.name.getText(tree) === 'inlineAnswerTree') handlers.set('inlineAnswerTree', `const ${node.getText(tree)};`);
       ts.forEachChild(node, visit);
     })(tree);
-    assert.equal(handlers.size, 3);
+    assert.equal(handlers.size, 4);
     const handler = [...handlers.values()].join('\n');
     const fixtureScript = await bundleBrowserScript({bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
       alias: {'@': path.join(root, 'src')}, logLevel: 'silent', stdin: {resolveDir: root, loader: 'tsx', contents: `
-        import React, {useState} from 'react';
+        import React, {useMemo, useState} from 'react';
         import {createRoot} from 'react-dom/client';
         import {InlineSelectionAnswerPopover, SelectableAssistantMarkdown} from '@/app/components/chat-text-selection-ui';
+        import {openInlineAnswer, closeInlineAnswer} from '@/lib/open-inline-answers';
         const anchor = {left:100,right:200,top:80,bottom:100,width:100,height:20};
         const original = {id:'root-selection',mode:'inline',sourceMessageId:'main',start:0,end:5,quote:'Topic'};
         function App() {

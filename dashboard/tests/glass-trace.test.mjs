@@ -73,6 +73,23 @@ test("a depth trial fixes hidden pausing in both arms without changing the exist
   assert.deepEqual(glassTrialSettings({ ...config, controlOnly: true }, true), baseline);
 });
 
+test("painter comparisons require advancing wallpaper and sampled revisions independently of uploads", () => {
+  const config = { painterTrial: true, unified: true };
+  assert.equal(glassTrialSettings(config, false).controlPainter, true);
+  assert.equal(glassTrialSettings(config, true).controlPainter, false);
+  const trial = () => {
+    const sample = sampleTrial();
+    sample.noTrace = { rendererCpuMs: 120, gpuCpuMs: 80, wallpaperFrames: 100, sampledRevisions: 99 };
+    Object.assign(sample.withTrace, sample.noTrace);
+    Object.assign(sample.windowHidden, { wallpaperFrames: 0, sampledRevisions: 0 });
+    return sample;
+  };
+  const pairs = Array.from({ length: 5 }, () => ({ baseline: trial(), candidate: trial() }));
+  assert.equal(compareTrials(pairs, 60, config).byMetric.cpuMsPerWallpaperFrame.medianRatio, 1);
+  pairs[0].candidate.noTrace.sampledRevisions = 0;
+  assert.match(compareTrials(pairs, 60, config).review.join(), /Missing live wallpaper/);
+});
+
 test("depth comparisons verify both live contexts and summarize paired private memory outside motion", () => {
   function trial(depth, mib) {
     const sample = sampleTrial();
@@ -102,10 +119,10 @@ test("glass launches only accept the device and process settings from the idle c
   const mode = "limit-six-small-heap-low-end";
   assert.deepEqual(glassRendererFlags(mode, false), []);
   assert.deepEqual(glassRendererFlags(mode, true), [
-    "--enable-low-end-device-mode", "--renderer-process-limit=6", "--js-flags=--optimize-for-size",
+    "--enable-low-end-device-mode", "--disable-rgba-4444-textures", "--renderer-process-limit=6", "--js-flags=--optimize-for-size",
   ]);
-  assert.deepEqual(glassRendererFlags("limit-low-end", true), ["--enable-low-end-device-mode", "--renderer-process-limit=12"]);
-  assert.deepEqual(glassRendererFlags("low-end", true), ["--enable-low-end-device-mode"]);
+  assert.deepEqual(glassRendererFlags("limit-low-end", true), ["--enable-low-end-device-mode", "--disable-rgba-4444-textures", "--renderer-process-limit=12"]);
+  assert.deepEqual(glassRendererFlags("low-end", true), ["--enable-low-end-device-mode", "--disable-rgba-4444-textures"]);
   for (const invalid of ["critical", "site-low-end", "limit-control", "--renderer-process-limit=1"]) {
     assert.throws(() => glassRendererFlags(invalid, true));
   }
@@ -116,7 +133,7 @@ test("low-memory launches keep production depth and require hardware, matched si
   const trial = lowEnd => {
     assert.deepEqual(glassTrialSettings(config, lowEnd), { depthTrial: true, pauseHidden: true, noDepth: true });
     const sample = { ...sampleTrial(), lowEnd, webgl: "enabled", compositing: "enabled" };
-    sample.ramp = { maxError: 0, distinct: [256, 256, 256] };
+    sample.ramp = { maxError: 0, cssMaxError: 0, distinct: [256, 256, 256] };
     sample.adapter.contexts = ["wallpaper", "lens"].map(role => ({ role, depth: false, width: 900, height: 500 }));
     sample.visibleMemory = { contexts: structuredClone(sample.adapter.contexts),
       gpu: { privateBytes: 120000 }, renderer: { privateBytes: 90000 } };
@@ -128,6 +145,7 @@ test("low-memory launches keep production depth and require hardware, matched si
     pair => pair.baseline.lowEnd = true,
     pair => pair.candidate.webgl = "unavailable",
     pair => pair.candidate.ramp.distinct[1] = 16,
+    pair => pair.candidate.ramp.cssMaxError = 17,
     pair => pair.baseline.compositing = "disabled_software",
     pair => pair.candidate.visibleMemory.contexts[0].width--,
     pair => pair.baseline.adapter.contexts[0].depth = true,

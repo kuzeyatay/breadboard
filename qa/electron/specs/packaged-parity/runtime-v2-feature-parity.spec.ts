@@ -117,7 +117,7 @@ playwrightTest("all frozen Runtime V2 capabilities in one sealed packaged Electr
     ).toBeVisible({ timeout: 5 * 60_000 });
     await openGardenWorkspace(page, garden, 3 * 60_000);
     await Promise.all([
-      page.waitForURL((url) => url.pathname === "/dashboard", { timeout: 3 * 60_000 }),
+      page.waitForURL((url) => url.pathname === "/terminal", { timeout: 3 * 60_000 }),
       page.getByRole("link", { name: "Back to dashboard", exact: true }).click(),
     ]);
     await assertAuthenticatedDashboardReady(page);

@@ -35,6 +35,8 @@ const NODE_KINDS = new Set<BrainNodeKind | OptionalBrainNodeKind>([
 const SAFE_ROUTES = [
   "/profile",
   "/settings",
+  "/terminal",
+  // The Terminal's old address; stored links still redirect to it.
   "/dashboard",
   "/gardens",
   "/garden",

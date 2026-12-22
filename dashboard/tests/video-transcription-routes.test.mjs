@@ -71,6 +71,44 @@ test("a full queue rejects a request before buffering its media body", async () 
   } finally { deps.cleanup(); }
 });
 
+test("job lists, individual status and media lookups leave saved transcripts in SQLite", async () => {
+  const deps = makeDeps();
+  try {
+    const store = deps.store;
+    const job = store.createJob({
+      clusterId: 1, gardenSlug: "physics", userId: 1, inputKind: "upload", originalFilename: "lecture.mp3",
+      mediaOriginPath: "X:/lecture.mp3", analysis: "watch",
+    });
+    const text = JSON.stringify({ words: ["a".repeat(512 * 1024)] });
+    const saved = store.updateJob(job.id, { status: "indexing_source", transcriptJson: text, progressPercent: 91 });
+    const { transcriptJson, ...summary } = saved;
+    assert.equal(transcriptJson, text);
+    let touches = 0;
+    const db = store.db;
+    db.function("observe_transcript", value => { touches++; return value; });
+    const columns = db.pragma("table_info(video_transcription_jobs)").map(({ name }) =>
+      name === "transcript_json" ? "observe_transcript(transcript_json) AS transcript_json" : name);
+    db.exec(`CREATE TEMP VIEW video_transcription_jobs AS
+      SELECT ${columns.join(",")} FROM main.video_transcription_jobs`);
+    assert.deepEqual(store.listJobSummariesForCluster(1), [summary]);
+    assert.deepEqual(store.listJobSummariesForCluster(2), []);
+    assert.deepEqual(store.getJobSummary(job.id), summary);
+    assert.equal(store.getJobSummary("other"), null);
+    const list = await handleListVideoTranscriptions(deps, "physics");
+    const detail = await handleGetVideoTranscription(deps, "physics", job.id);
+    assert.equal(detail.status, 200);
+    assert.equal(list.status, 200);
+    assert.deepEqual(list.body.jobs, [detail.body.job]);
+    assert.equal(detail.body.job.progressPercent, 91);
+    assert.equal("transcriptJson" in detail.body.job, false);
+    assert.equal("mediaOriginPath" in detail.body.job, false);
+    assert.equal(touches, 0);
+    assert.equal(store.listJobsForCluster(1)[0].transcriptJson, text);
+    assert.equal(store.getJob(job.id).transcriptJson, text);
+    assert.equal(touches, 2, "workers can still read their complete transcripts");
+  } finally { deps.cleanup(); }
+});
+
 test("recent history cannot hide an older queued lecture", async () => {
   const deps = makeDeps();
   try {
@@ -254,6 +292,24 @@ test("valid upload submission is sealed by Runtime without a Next temp path", as
   assert.match(deps.started.upload.uploadId, /^upl-/);
   assert.match(job.mediaSha256, /^[0-9a-f]{64}$/);
   deps.cleanup();
+});
+
+test("Garden media imports pass the original File to Runtime without multipart buffering", async t => {
+  const deps = makeDeps();
+  t.after(deps.cleanup);
+  const file = videoFile("Lecture.m4v");
+  const form = new FormData();
+  form.set("media", file);
+  const seal = deps.sealUpload;
+  deps.sealUpload = async input => {
+    assert.equal(input.file, file);
+    return seal(input);
+  };
+  const result = await handleCreateVideoTranscription(deps, "physics", form);
+  assert.equal(result.status, 202);
+  assert.equal(deps.store.getJob(result.body.job.id).originalFilename, file.name);
+  deps.config.maxUploadBytes = file.size - 1;
+  assert.equal((await handleCreateVideoTranscription(deps, "physics", form)).status, 413);
 });
 
 test("keep-media-off points the job at the original file without sending bytes", async () => {

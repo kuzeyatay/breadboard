@@ -164,6 +164,7 @@ export async function POST(request: Request) {
     await upload.cleanup();
     upload = null;
     return createRuntimeIngestSseResponse({
+      signal: request.signal,
       authority,
       job,
       model,

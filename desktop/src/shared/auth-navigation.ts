@@ -1,5 +1,5 @@
 /** Auth redirects are temporary; only local application destinations survive. */
-export function authReturnPath(value: string | null | undefined, origin: string, fallback = "/dashboard"): string {
+export function authReturnPath(value: string | null | undefined, origin: string, fallback = "/terminal"): string {
   try {
     const url = new URL(value || fallback, origin);
     if (url.origin !== new URL(origin).origin || url.username || url.password ||

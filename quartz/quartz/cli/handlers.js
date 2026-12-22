@@ -294,7 +294,7 @@ export async function handleBuild(argv) {
     jsx: "automatic",
     jsxImportSource: "preact",
     packages: "external",
-    metafile: true,
+    metafile: Boolean(argv.bundleInfo),
     sourcemap: true,
     sourcesContent: false,
     plugins: [
@@ -354,6 +354,13 @@ export async function handleBuild(argv) {
         )})`,
       )
       console.log(await esbuild.analyzeMetafile(result.metafile, { color: true }))
+    }
+
+    // A one-shot publication never recompiles its entry point. Release
+    // esbuild's graph before loading the parser, workers and note trees.
+    if (!argv.watch) {
+      await ctx.dispose()
+      await esbuild.stop()
     }
 
     // bypass module cache
@@ -530,7 +537,6 @@ export async function handleBuild(argv) {
     initialBuildComplete = true
   } else {
     await build(clientRefresh)
-    ctx.dispose()
   }
 
   if (argv.watch) {

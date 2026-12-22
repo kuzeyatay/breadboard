@@ -96,3 +96,33 @@ test("an unavailable optional log directory does not prevent exporting the remai
   assert.deepEqual(JSON.parse(read("./diagnostics.json")), { recovered: true });
   assert.equal(read("./crash-dumps/recent.dmp"), "private test dump");
 });
+
+test("a diagnostic ZIP preserves service dump bytes and excludes linked files and empty dumps", {
+  skip: process.platform !== "win32",
+}, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bb-service-bundle-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const logsDir = path.join(dir, "logs");
+  const crashDumpsDir = path.join(dir, "dumps");
+  const reports = path.join(crashDumpsDir, "Breadboard");
+  fs.mkdirSync(reports, { recursive: true });
+  fs.mkdirSync(logsDir);
+  const stem = Date.now() + "-service-" + "a".repeat(36);
+  const bytes = Buffer.alloc(126_008, 0x7e);
+  bytes.write("MDMP");
+  fs.writeFileSync(path.join(reports, stem + ".dmp"), bytes);
+  fs.writeFileSync(path.join(reports, stem + ".json"), JSON.stringify({ dump: stem + ".dmp" }));
+  const unrelated = path.join(dir, "private-file");
+  fs.writeFileSync(unrelated, "private content");
+  fs.linkSync(unrelated, path.join(logsDir, "different.log"));
+  fs.linkSync(unrelated, path.join(crashDumpsDir, "unrelated.dmp"));
+  fs.writeFileSync(path.join(crashDumpsDir, "empty.dmp"), "");
+  const bundle = await writeDiagnosticBundle({
+    destination: path.join(dir, "report.zip"), logsDir, crashDumpsDir, report: {},
+  });
+  assert.equal(bundle.files, 3);
+  const tar = path.join(process.env.SystemRoot ?? "C:/Windows", "System32", "tar.exe");
+  const read = (suffix: string) => execFileSync(tar, ["-xOf", bundle.path, "./crash-dumps/Breadboard/" + stem + suffix]);
+  assert.deepEqual(read(".dmp"), bytes);
+  assert.equal(JSON.parse(read(".json").toString("utf8")).dump, stem + ".dmp");
+});

@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import { formatPatch, structuredPatch } from "diff";
-import { isReviewableCodePath, type ChatEditFile } from "./code-files.ts";
+import { isReviewableCodePath, type ChatEditFile, type LiveCodeChanges } from "./code-files.ts";
 
 export interface FileChange {
   path: string;
@@ -62,6 +62,13 @@ export function listChatFileChanges(
     FROM conversation_messages m JOIN chat_code_edits e ON e.message_id=m.id
     WHERE m.conversation_id=? ORDER BY e.id`).all(conversationId) as Array<ChatEditFile & { fileKey: string }>;
   return rows.map(({ fileKey, ...file }) => canUndo?.(fileKey) ? { ...file, canUndo: true } : file);
+}
+
+export function summarizeChatFileChanges(db: Database.Database, messageId: number): LiveCodeChanges {
+  return db.prepare(`SELECT COUNT(DISTINCT file_key) AS filesChanged,
+    CASE WHEN MIN(additions) < 0 THEN NULL ELSE COALESCE(SUM(additions), 0) END AS additions,
+    CASE WHEN MIN(deletions) < 0 THEN NULL ELSE COALESCE(SUM(deletions), 0) END AS deletions
+    FROM chat_code_edits WHERE message_id=?`).get(messageId) as LiveCodeChanges;
 }
 
 export interface ChatEditUndoRow {

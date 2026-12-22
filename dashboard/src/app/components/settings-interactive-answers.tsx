@@ -35,7 +35,7 @@ export default function SettingsInteractiveUi() {
       />
       <InteractiveUiSwitch
         label="Code change widgets"
-        description="Show file changes and code previews beneath chat replies."
+        description="Show live file changes above the composer and code reviews beneath replies."
         on={codeChangeWidgets}
         save={saveCodeChangeWidgets}
       />

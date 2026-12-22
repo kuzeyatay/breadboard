@@ -41,7 +41,8 @@ test("the shared loader traces several hand-drawn passes over one stationary cir
 
 test("the whole hand-drawn paths draw, hold, and lift without rotating", () => {
   const globalStyles = fs.readFileSync(new URL("globals.css", appRoot), "utf8");
-  const loaderStyles = globalStyles.slice(0, globalStyles.indexOf(":root"));
+  // Theme tokens now precede the loader, so end the slice at the first :root after it.
+  const loaderStyles = globalStyles.slice(0, globalStyles.indexOf(":root", globalStyles.indexOf("@keyframes bb-loader-trace")));
 
   assert.match(loaderStyles, /\.bb-loader-sketch \{[\s\S]*?stroke-dasharray:\s*1;/);
   assert.match(loaderStyles, /@keyframes bb-loader-trace/);

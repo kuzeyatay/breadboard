@@ -236,6 +236,7 @@ const nextConfig: NextConfig = {
     '@firecrawl/anydoc',
     'better-sqlite3',
     'pdf-parse',
+    'pdfjs-dist',
     'pdfkit',
     'shazamio-core',
   ],
@@ -411,7 +412,7 @@ const nextConfig: NextConfig = {
           { request }: { request?: string },
           callback: (error?: unknown, result?: string) => void,
         ) =>
-          request === 'pdf-parse'
+          request === 'pdf-parse' || request === 'pdfjs-dist/legacy/build/pdf.mjs'
             ? callback(undefined, `commonjs ${request}`)
             : callback(),
         ...existing,

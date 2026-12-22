@@ -276,17 +276,18 @@ export function embeddingCentering(
 }
 
 export function centeredVector(
-  vector: readonly number[],
+  vector: readonly number[] | Float32Array,
   centering: EmbeddingCentering | undefined,
+  output: number[] = [],
 ): number[] {
-  if (
-    !centering ||
-    centering.strength <= 0 ||
-    centering.mean.length !== vector.length
-  )
-    return [...vector];
-  const { mean, strength } = centering;
-  return vector.map((value, index) => value - strength * mean[index]);
+  output.length = vector.length;
+  if (!centering || centering.strength <= 0 || centering.mean.length !== vector.length) {
+    for (let i = 0; i < vector.length; i++) output[i] = vector[i];
+  } else {
+    const { mean, strength } = centering;
+    for (let i = 0; i < vector.length; i++) output[i] = vector[i] - strength * mean[i];
+  }
+  return output;
 }
 
 /** Cosine of the centred vectors. It is signed: a pair on opposite sides of
@@ -380,15 +381,28 @@ export type SparseVector = Map<string, number>;
 
 export function buildTfidfVectors(
   documents: readonly ScoringDocument[],
+  // Keep the corpus frequencies unchanged when scoring only some of the rows.
+  retain?: ReadonlySet<string>,
 ): Map<string, SparseVector> {
   const vectors = new Map<string, SparseVector>();
   const termIdf = new Map<string, number>();
   for (const document of documents) {
+    if (retain && !retain.has(document.id)) continue;
     const counts = new Map<string, number>();
     for (const token of lexicalTokens(document.lexicalText)) counts.set(token, (counts.get(token) ?? 0) + 1);
     vectors.set(document.id, counts);
     for (const token of counts.keys()) {
       termIdf.set(token, (termIdf.get(token) ?? 0) + 1);
+    }
+  }
+
+  if (retain && termIdf.size) {
+    for (const document of documents) {
+      if (retain.has(document.id)) continue;
+      for (const token of new Set(lexicalTokens(document.lexicalText))) {
+        const frequency = termIdf.get(token);
+        if (frequency !== undefined) termIdf.set(token, frequency + 1);
+      }
     }
   }
 
@@ -408,6 +422,16 @@ export function buildTfidfVectors(
 
 export function vectorNorm(values: Iterable<number>): number {
   let sum = 0;
+  // Page vectors are dense arrays. An indexed loop avoids allocating an
+  // iterator result for each dimension when map values also use this path.
+  if (Array.isArray(values)) {
+    for (let i = 0; i < values.length; i++) {
+      const number = Number(values[i]);
+      if (!Number.isFinite(number)) return 0;
+      sum += number * number;
+    }
+    return Math.sqrt(sum);
+  }
   for (const value of values) {
     const number = Number(value);
     if (!Number.isFinite(number)) return 0;

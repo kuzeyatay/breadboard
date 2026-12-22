@@ -67,6 +67,12 @@ test("concurrent tabs share a completed immutable asset, without cookies or cach
   assert.equal(reads, 1);
   assert.equal(new Headers(a.headers).get("content-encoding"), null);
   assert.equal(new Headers(a.headers).get("set-cookie"), null);
+  const firstReader = new Response(a.body).body!.getReader();
+  await firstReader.cancel();
+  const copy = await new Response(b.body).arrayBuffer();
+  new Uint8Array(copy).fill(0);
+  assert.equal(await new Response(a.body).text(), "startup code");
+  assert.equal(reads, 1);
 });
 
 test("failed and mutable responses are retried, never saved as startup code", async () => {
@@ -120,7 +126,7 @@ test("asset recovery is bounded and a broken response body is retried", async ()
     } }));
     return new Response("complete code");
   }) as typeof fetch);
-  assert.equal(new TextDecoder().decode((await truncated("truncated")).bytes), "complete code");
+  assert.equal(await (await truncated("truncated")).body.text(), "complete code");
   assert.equal(reads, 2);
 });
 

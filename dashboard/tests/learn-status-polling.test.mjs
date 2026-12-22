@@ -14,9 +14,9 @@ function read(relativePath) {
 }
 
 test("Learn status polling is single-flight and aborts obsolete requests", () => {
+  // Learn left the Quartz assistant on 2026-08-31; the workspace is the only poller.
   const clients = [
     read("src/app/gardens/[clusterSlug]/workspace-client.tsx"),
-    read("src/app/garden/garden-assistant.tsx"),
   ];
 
   for (const client of clients) {
@@ -38,7 +38,7 @@ test("Learn read-only Runtime projection has a fixed short deadline", () => {
   assert.match(supervisor, /timeoutMs = CONTROL_TIMEOUT_MS/u);
   assert.match(
     supervisor,
-    /setTimeout\(\(\) => controller\.abort\(\), timeoutMs\)/u,
+    /setTimeout\(\(\) => controller\.abort\(runtimeControlTimeout\(\)\), timeoutMs\)/u,
   );
   for (const helper of [
     "inspectRuntimeJobForStatus",

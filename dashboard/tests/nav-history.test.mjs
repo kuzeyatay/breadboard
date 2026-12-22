@@ -32,44 +32,44 @@ function trail(...hrefs) {
 }
 
 test("back returns to the page the user actually came from", () => {
-  trail("/dashboard", "/garden/plants");
-  assert.equal(resolveBackHref("/garden/plants", "/gardens/plants"), "/dashboard");
+  trail("/terminal", "/garden/plants");
+  assert.equal(resolveBackHref("/garden/plants", "/gardens/plants"), "/terminal");
 
   trail("/gardens/plants", "/garden/plants");
   assert.equal(resolveBackHref("/garden/plants", "/gardens/plants"), "/gardens/plants");
 });
 
 test("moving around inside one surface never becomes its own back target", () => {
-  trail("/dashboard", "/garden/plants", "/garden/plants?note=roses", "/garden/plants?note=tulips");
-  assert.equal(resolveBackHref("/garden/plants?note=tulips", "/gardens/plants"), "/dashboard");
+  trail("/terminal", "/garden/plants", "/garden/plants?note=roses", "/garden/plants?note=tulips");
+  assert.equal(resolveBackHref("/garden/plants?note=tulips", "/gardens/plants"), "/terminal");
 });
 
 test("the resolver prefers the visited page over the fixed fallback", () => {
-  trail("/dashboard", "/garden/plants", "/gardens/plants");
-  assert.equal(resolveBackHref("/gardens/plants", "/dashboard"), "/garden/plants");
+  trail("/terminal", "/garden/plants", "/gardens/plants");
+  assert.equal(resolveBackHref("/gardens/plants", "/terminal"), "/garden/plants");
 });
 
 test("following back unwinds the trail instead of bouncing between two pages", () => {
   // Garden chat and the Quartz garden each link to the other, so without
   // unwinding they are each other's back target forever.
-  trail("/dashboard", "/garden/plants", "/gardens/plants");
+  trail("/terminal", "/garden/plants", "/gardens/plants");
 
-  const first = resolveBackHref("/gardens/plants", "/dashboard");
+  const first = resolveBackHref("/gardens/plants", "/terminal");
   assert.equal(first, "/garden/plants");
   consumeBackTo(first);
   recordVisit(first);
 
   const second = resolveBackHref("/garden/plants", "/gardens/plants");
-  assert.equal(second, "/dashboard");
+  assert.equal(second, "/terminal");
   consumeBackTo(second);
   recordVisit(second);
 
-  assert.equal(resolveBackHref("/dashboard", "/dashboard"), "/dashboard");
+  assert.equal(resolveBackHref("/terminal", "/terminal"), "/terminal");
 });
 
 test("a trail that already bounced escapes in one click, not one click per bounce", () => {
   trail(
-    "/dashboard",
+    "/terminal",
     "/gardens/plants",
     "/garden/plants",
     "/gardens/plants",
@@ -77,19 +77,19 @@ test("a trail that already bounced escapes in one click, not one click per bounc
     "/gardens/plants",
   );
 
-  const first = resolveBackHref("/gardens/plants", "/dashboard");
+  const first = resolveBackHref("/gardens/plants", "/terminal");
   assert.equal(first, "/garden/plants");
   consumeBackTo(first);
   recordVisit(first);
 
-  assert.equal(resolveBackHref("/garden/plants", "/gardens/plants"), "/dashboard");
+  assert.equal(resolveBackHref("/garden/plants", "/gardens/plants"), "/terminal");
 });
 
 test("following back to an unvisited fallback drops the page being left", () => {
   trail("/gardens/plants");
-  consumeBackTo("/dashboard");
-  recordVisit("/dashboard");
-  assert.equal(resolveBackHref("/dashboard", "/dashboard"), "/dashboard");
+  consumeBackTo("/terminal");
+  recordVisit("/terminal");
+  assert.equal(resolveBackHref("/terminal", "/terminal"), "/terminal");
 });
 
 test("the back control unwinds the trail without changing before navigation", () => {
@@ -119,15 +119,15 @@ test("a deep link with no trail falls back to the fixed parent", () => {
 });
 
 test("auth and api routes are never offered as a back target", () => {
-  trail("/dashboard", "/auth/login", "/garden/plants");
-  assert.equal(resolveBackHref("/garden/plants", "/gardens/plants"), "/dashboard");
+  trail("/terminal", "/auth/login", "/garden/plants");
+  assert.equal(resolveBackHref("/garden/plants", "/gardens/plants"), "/terminal");
 });
 
 test("cross-origin and unparseable locations are ignored", () => {
-  trail("/dashboard");
+  trail("/terminal");
   recordVisit("https://example.com/elsewhere");
   recordVisit("::not a url::");
-  assert.equal(resolveBackHref("/garden/plants", "/gardens/plants"), "/dashboard");
+  assert.equal(resolveBackHref("/garden/plants", "/gardens/plants"), "/terminal");
 });
 
 test("the trail stays bounded", () => {
@@ -144,8 +144,8 @@ test("subscribers are notified so back targets refresh on navigation", () => {
   const unsubscribe = subscribeToTrail(() => {
     notifications += 1;
   });
-  recordVisit("/dashboard");
-  recordVisit("/dashboard");
+  recordVisit("/terminal");
+  recordVisit("/terminal");
   recordVisit("/garden/plants");
   unsubscribe();
   recordVisit("/gardens/plants");
@@ -154,7 +154,7 @@ test("subscribers are notified so back targets refresh on navigation", () => {
 
 test("labels describe where the resolved target lands", () => {
   installWindow();
-  assert.equal(backLabelFor("/dashboard", "Back"), "Back to dashboard");
+  assert.equal(backLabelFor("/terminal", "Back"), "Back to Terminal");
   assert.equal(backLabelFor("/gardens/plants", "Back"), "Back to workspace");
   assert.equal(backLabelFor("/garden/plants?note=roses", "Back"), "Back to garden");
   assert.equal(backLabelFor("/garden?view=public", "Back"), "Back to library");
@@ -187,10 +187,10 @@ test("garden chat returns to Terminal with a single native navigation", () => {
     "utf8",
   );
 
-  const homeLink = gardenChat.match(/<Link\s+href="\/new-tab"[\s\S]*?<\/Link>/)?.[0];
+  const homeLink = gardenChat.match(/<Link\s+href="\/terminal"[\s\S]*?<\/Link>/)?.[0];
   assert.ok(homeLink, "expected a fixed link to Terminal");
   assert.match(homeLink, /aria-label="Back to home"/);
-  assert.match(homeLink, /onNavigate=\{\(event\) => \{\s*event\.preventDefault\(\);\s*window\.location\.assign\("\/new-tab"\);\s*\}\}/);
+  assert.match(homeLink, /onNavigate=\{\(event\) => \{\s*event\.preventDefault\(\);\s*window\.location\.assign\("\/terminal"\);\s*\}\}/);
 });
 
 test("Profile returns to its source page, including the Terminal launcher", () => {
@@ -200,9 +200,9 @@ test("Profile returns to its source page, including the Terminal launcher", () =
   );
 
   assert.doesNotMatch(profile, /<BackLink[^>]*\sfixed\b/);
-  for (const source of ['/new-tab', '/plan?view=calendar', '/gardens/plants?note=roses']) {
+  for (const source of ['/terminal', '/plan?view=calendar', '/gardens/plants?note=roses']) {
     trail(source, '/profile', '/profile?tab=knowledge');
-    assert.equal(resolveBackHref('/profile?tab=knowledge', '/dashboard'), source);
+    assert.equal(resolveBackHref('/profile?tab=knowledge', '/terminal'), source);
   }
 });
 
@@ -211,43 +211,43 @@ test("a fresh Settings tab retains its source through reloads and Knowledge tab 
   const source = '/gardens/plants?note=roses#heading';
   const href = withProfileReturnTo('/settings', source);
   recordVisit(href);
-  assert.equal(resolveBackHref(href, '/dashboard'), source);
-  assert.equal(resolveBackHref(`${href}&tab=knowledge`, '/dashboard'), source);
+  assert.equal(resolveBackHref(href, '/terminal'), source);
+  assert.equal(resolveBackHref(`${href}&tab=knowledge`, '/terminal'), source);
   assert.equal(backLabelFor(source, 'Back'), 'Back to workspace');
-  assert.equal(backLabelFor('/new-tab', 'Back'), 'Back to Terminal');
+  assert.equal(backLabelFor('/terminal', 'Back'), 'Back to Terminal');
   assert.equal(backLabelFor('/settings', 'Back'), 'Back to settings');
   assert.equal(backLabelFor('/profile', 'Back'), 'Back to settings');
   // A browser may copy the opener's session storage into the new tab.
   recordVisit('/calendar');
   recordVisit(href);
-  assert.equal(resolveBackHref(href, '/dashboard'), source);
+  assert.equal(resolveBackHref(href, '/terminal'), source);
 });
 
 test("Settings treats the legacy Profile route as the same page", () => {
-  trail('/new-tab', '/profile', '/settings');
-  assert.equal(resolveBackHref('/settings', '/dashboard'), '/new-tab');
+  trail('/terminal', '/profile', '/settings');
+  assert.equal(resolveBackHref('/settings', '/terminal'), '/terminal');
   assert.equal(withProfileReturnTo('/settings', '/profile?tab=knowledge'), '/settings');
 });
 
 test("switching between Settings and Screen Time preserves the back destination", () => {
-  trail('/new-tab', '/settings', '/screen-time', '/settings', '/screen-time');
-  assert.equal(resolveBackHref('/screen-time', '/dashboard'), '/new-tab');
-  assert.equal(resolveBackHref('/settings', '/dashboard'), '/new-tab');
+  trail('/terminal', '/settings', '/screen-time', '/settings', '/screen-time');
+  assert.equal(resolveBackHref('/screen-time', '/terminal'), '/terminal');
+  assert.equal(resolveBackHref('/settings', '/terminal'), '/terminal');
 
   trail();
   const source = '/gardens/plants?note=roses#heading';
   const href = withProfileReturnTo('/settings', source);
-  assert.equal(resolveBackHref(href.replace('/settings', '/screen-time'), '/dashboard'), source);
+  assert.equal(resolveBackHref(href.replace('/settings', '/screen-time'), '/terminal'), source);
 });
 
 test("Profile return links reject external, auth, malformed and self destinations", () => {
   trail();
   for (const source of ['https://example.com/', '//example.com/', '/auth/login', '/api/profile', 'javascript:alert(1)', '/profile?tab=knowledge']) {
     assert.equal(withProfileReturnTo('/profile', source), '/profile');
-    assert.equal(resolveBackHref(`/profile?returnTo=${encodeURIComponent(source)}`, '/dashboard'), '/dashboard');
+    assert.equal(resolveBackHref(`/profile?returnTo=${encodeURIComponent(source)}`, '/terminal'), '/terminal');
   }
-  assert.equal(withProfileReturnTo('/plan', '/new-tab'), '/plan');
-  assert.equal(withProfileReturnTo('https://example.com/profile', '/new-tab'), 'https://example.com/profile');
+  assert.equal(withProfileReturnTo('/plan', '/terminal'), '/plan');
+  assert.equal(withProfileReturnTo('https://example.com/profile', '/terminal'), 'https://example.com/profile');
 });
 
 test("page navigation retains the current screen and uses only the global progress bar", () => {

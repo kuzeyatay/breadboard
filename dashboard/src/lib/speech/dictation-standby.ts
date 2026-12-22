@@ -1,9 +1,11 @@
+import { loadSpeechSettings, onSpeechSettingsChanged } from './settings-client';
+
 type Options = {
   select(signal: AbortSignal): Promise<boolean>;
   prepare(signal: AbortSignal): Promise<boolean>;
-  clear(): Promise<void>;
+  clear?(): Promise<void>;
   blocked(): boolean;
-  reserve(): () => void;
+  reserve?(): () => void;
   now?: () => number;
 };
 
@@ -15,7 +17,7 @@ export function createDictationStandby(options: Options) {
   let controller: AbortController | undefined, pending: Promise<void> | undefined;
   let cleanup = Promise.resolve(), release: (() => void) | undefined;
   let failures = 0, retryAt = 0, healthySince: number | undefined;
-  const clear = () => cleanup = Promise.all([cleanup, options.clear()]).then(() => {}, () => {});
+  const clear = () => cleanup = Promise.all([cleanup, options.clear?.()]).then(() => {}, () => {});
   async function sync(): Promise<void> {
     if (closed) return;
     if (options.blocked()) {
@@ -32,7 +34,7 @@ export function createDictationStandby(options: Options) {
         attempt.signal.throwIfAborted();
         enabled = selected;
         if (!enabled) { await clear(); release?.(); release = undefined; return; }
-        release ??= options.reserve();
+        release ??= options.reserve?.();
         if (options.blocked()) return;
         const ready = await options.prepare(attempt.signal);
         attempt.signal.throwIfAborted();
@@ -66,5 +68,45 @@ export function createDictationStandby(options: Options) {
       await clear(); await pending;
       release?.(); release = undefined;
     },
+  };
+}
+
+/** Renew one local, signed-out CLI worker well inside its five-minute lease.
+ * The server checks the startup preference. No microphone, voice slot,
+ * realtime session or audio focus is used during standby. */
+export function startLocalDictationStandby(paused = false) {
+  let codecsChecked = false;
+  const standby = createDictationStandby({
+    blocked: () => paused,
+    select: async signal => {
+      const { settings } = await loadSpeechSettings(signal);
+      return settings.enabled && settings.speechProvider === 'chatgpt';
+    },
+    prepare: async signal => {
+      const response = await fetch('/api/speech/prepare', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dictation: true }), signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+      });
+      if (!response.ok) throw new Error('Local dictation preparation failed.');
+      const ready = (await response.json()).ready === true;
+      if (ready && !codecsChecked && !signal.aborted && !paused) {
+        // The first WebRTC call can block this renderer for over a second
+        // on Windows. Load its local codecs once in the hidden renderer.
+        // No peer, SDP, remote connection or audio device is needed.
+        codecsChecked = true;
+        try { globalThis.RTCRtpSender?.getCapabilities?.('audio'); }
+        catch { /* Let the actual hold negotiate on demand. */ }
+      }
+      return ready;
+    },
+  });
+  const refresh = () => { void standby.sync(); };
+  const unwatch = onSpeechSettingsChanged(() => { void standby.invalidate(); });
+  const timer = window.setInterval(refresh, 120_000);
+  refresh();
+  return {
+    refresh,
+    pause(value: boolean) { paused = value; refresh(); },
+    close() { window.clearInterval(timer); unwatch(); void standby.close(); },
   };
 }

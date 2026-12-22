@@ -21,7 +21,12 @@ import { browserVisitFacts } from '../personal-context/browser.ts';
 import { looksPrivatePage } from '../browser-annotations.ts';
 import { dashboardDataDir } from '../runtime-paths.ts';
 import { recommendationClock } from './clock.ts';
-import type { InitiativeSettings } from '../initiative/gate.ts';
+import { EXTRA_SOURCES, sourceEnabled, type InitiativeSettings } from '../initiative/gate.ts';
+import { enabledTools } from '../initiative/connected-tools.ts';
+import { gardenDrafts } from '../initiative/connected-context.ts';
+import { readConnectedWork } from '../initiative/connected-work.ts';
+import type { Reading } from '../initiative/connected-inbox.ts';
+import { connectedActionEvidence, previewEvidence } from './connected-actions.ts';
 import { chatEvidence, mailPreview, recallTopics, taskEvidence } from './source-context.ts';
 import { activityRecommendationEvidence, connectedAppName, connectionRecommendationEvidence } from './activity-context.ts';
 
@@ -64,7 +69,7 @@ function mailParts(payload: Record<string, unknown>): Record<string, unknown>[] 
   return [payload, ...array(payload.parts).flatMap(part => mailParts(record(part)))];
 }
 
-async function connectionReader(userId: number, signal: AbortSignal) {
+export async function connectionReader(userId: number, signal: AbortSignal) {
   const [remote, local] = await Promise.allSettled([
     listComposioConnections(userId, signal), Promise.resolve().then(() => listStoredNangoConnections(userId)),
   ]);
@@ -79,7 +84,9 @@ async function connectionReader(userId: number, signal: AbortSignal) {
     if (connection) {
       const result = await composioClient().tools.proxyExecute({
         connectedAccountId: connection.connectionId,
-        endpoint: slug === 'google-calendar' ? `https://www.googleapis.com${request.endpoint}` : request.endpoint,
+        endpoint: slug === 'google-calendar' || slug === 'googledrive' ? `https://www.googleapis.com${request.endpoint}`
+          : slug === 'googletasks' || slug === 'google-tasks' ? `https://tasks.googleapis.com${request.endpoint}`
+          : slug === 'todoist' ? `https://api.todoist.com${request.endpoint}` : request.endpoint,
         method: 'GET',
         parameters: Object.entries(request.query ?? {}).filter(([, value]) => value !== undefined)
           .map(([name, value]) => ({ in: 'query' as const, name, value: String(value) })),
@@ -181,6 +188,7 @@ interface EvidenceOptions {
   initiative?: boolean;
   recall?: boolean;
   sources?: InitiativeSettings['sources'];
+  connectedCards?: boolean;
 }
 
 function localEvidence(userId: number, context: RecommendationContext, { initiative, sources = {} }: EvidenceOptions): RecommendationEvidence[] {
@@ -225,15 +233,31 @@ export async function readRecommendationEvidence(userId: number, context: Recomm
   // Filter before querying so disabled sources cannot influence another
   // source's search terms or displace permitted evidence in the shared budget.
   const local = localEvidence(userId, context, options);
+  const cards = Boolean(options.connectedCards && !options.initiative && !context.pageTitle && !context.documentConversationId);
+  const privateWork = cards && EXTRA_SOURCES.some(key=>key!=="outlookWeb" && sourceEnabled(sources,key));
+  const fullMail = privateWork && sourceEnabled(sources,"mailFiles");
+  let readings: Reading[] = [];
+  let tools = new Set<string>();
   let connections: ReturnType<typeof connectionReader> | undefined;
   const getConnections = () => connections ??= connectionReader(userId, AbortSignal.timeout(8_000));
   const connected = (slug: 'google-calendar' | 'gmail' | 'microsoft-outlook', load: (read: ConnectedRead) => Promise<RecommendationEvidence[]>) => async () => {
     if (sources[slug === 'google-calendar' ? 'calendar' : 'mail'] === false) return [];
+    if (slug !== 'google-calendar' && fullMail) return [];
     const { slugs, read } = await getConnections();
     return slugs.has(slug) ? load(read) : [];
   };
-  return collectRecommendationEvidence([
+  const evidence = await collectRecommendationEvidence([
     async () => [...calendar, ...local],
+    async () => {
+      if (!privateWork) return [];
+      const access = await getConnections();
+      const hint = [...calendar,...local].filter(item=>item.source==="task" || item.source==="calendar")
+        .slice(0,12).map(item=>item.title).join(" ");
+      // Reuse the same inbox read for both surfaces. A head already answered
+      // by the owner must not return as an old preview on the home screen.
+      readings = await readConnectedWork(access,sources,Date.now(),hint);
+      return previewEvidence(readings);
+    },
     async () => recallEnabled ? screenTimeRecommendationEvidence(userId) : [],
     async () => {
       if (!recallEnabled) return [];
@@ -253,7 +277,9 @@ export async function readRecommendationEvidence(userId: number, context: Recomm
     },
     async () => {
       if (sources.projects === false) return [];
-      const { apps } = await getConnections();
+      const { apps, slugs } = await getConnections();
+      if (!sourceEnabled(sources,"appIdeas")) return [];
+      if (cards) tools = enabledTools(db,userId,slugs);
       let mcp: Array<{ slug: string; name: string }> = [];
       try {
         mcp = (db.prepare('SELECT slug, display_name FROM hermes_mcp_connections WHERE user_id = ? AND enabled = 1').all(userId) as Array<{ slug: string; display_name: string | null }>)
@@ -273,4 +299,8 @@ export async function readRecommendationEvidence(userId: number, context: Recomm
       return calendars.flatMap(result => result.status === 'fulfilled' ? result.value : []);
     }),
   ]);
+  if (!cards) return evidence;
+  const now = new Date();
+  const drafts = sources.projects !== false && readings.length ? gardenDrafts(db,userId,now) : [];
+  return [...evidence,...connectedActionEvidence(readings,evidence,drafts,tools,now)];
 }

@@ -27,11 +27,12 @@ test('web selection source metadata survives normalization and is quoted as ques
 // Run the real panel's hydration and thread-building code with an isolated host.
 const source = fs.readFileSync(path.join(root, 'src/app/components/hermes/agent-runtime-panel.tsx'), 'utf8');
 const tree = ts.createSourceFile('panel.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-let threads, received, receiveEffect, resetEffect, deleteSelection;
+let threads, answerTree, received, receiveEffect, resetEffect, deleteSelection;
 function visit(node) {
   if (ts.isFunctionDeclaration(node) && node.name?.getText(tree) === 'deleteInlineSelection') deleteSelection = node.getText(tree);
   if (ts.isVariableDeclaration(node)) {
     if (node.name.getText(tree) === 'inlineSelectionThreads') threads = node.getText(tree);
+    if (node.name.getText(tree) === 'inlineAnswerTree') answerTree = node.getText(tree);
     if (node.name.getText(tree) === 'receivedWebSelection') received = node.getText(tree);
   }
   if (ts.isExpressionStatement(node) && node.expression.getText(tree).startsWith('useEffect(')) {
@@ -42,7 +43,7 @@ function visit(node) {
   ts.forEachChild(node, visit);
 }
 visit(tree);
-assert.ok(threads && received && receiveEffect && resetEffect && deleteSelection);
+assert.ok(threads && answerTree && received && receiveEffect && resetEffect && deleteSelection);
 
 test('first-chat Ask here stays open through conversation creation, keeps its source, and fits the native drawer', {timeout:60000}, async t => {
   const bundle = await build({bundle:true,write:false,outfile:'web-selection-fixture.js',platform:'browser',format:'iife',jsx:'automatic',alias:{'@':path.join(root,'src')},loader:{'.css':'empty'},logLevel:'silent',
@@ -50,6 +51,7 @@ test('first-chat Ask here stays open through conversation creation, keeps its so
       import React,{useState,useRef,useCallback,useEffect,useMemo} from 'react';
       import {createRoot} from 'react-dom/client';
       import {InlineSelectionAnswerPopover} from '@/app/components/chat-text-selection-ui';
+      import {openInlineAnswer, closeInlineAnswer} from '@/lib/open-inline-answers';
       const initialWebSelection = {requestId:'request-one',reference:${JSON.stringify(selection)}};
       const activeRun = false; const onAbortInline = undefined;
       window.deleteCommands = []; window.failDelete = false;
@@ -70,7 +72,7 @@ test('first-chat Ask here stays open through conversation creation, keeps its so
         const [webHighlightDeleteFailure,setWebHighlightDeleteFailure] = useState(null);
         const [,setSelectionMenu] = useState(null); const [,setInlineSelectionRunId] = useState(null);
         const composerTextareaRef = useRef(null);
-        const ${threads}; const ${received};
+        const ${threads}; const ${answerTree}; const ${received};
         ${resetEffect}
         ${receiveEffect}
         ${deleteSelection}

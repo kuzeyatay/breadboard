@@ -323,8 +323,15 @@ test('a preserved PDF page beyond saved snapshots is inspected and replayed with
   fs.writeFileSync(path.join(f.garden, 'assets/book.pdf'), await pdf.save());
   f.node.sourcePdf = '/course/assets/book.pdf';
   assert.equal((await f.read()).total, 0, 'No pre-generated page images exist.');
+  const realpath = fs.promises.realpath;
+  const catalogs = [];
+  t.mock.method(fs.promises,"realpath",async (file,...rest)=>{
+    if (path.basename(String(file))==="source-visuals.json") catalogs.push(file);
+    return realpath(file,...rest);
+  });
   const crop = { x: 0.5, y: 0, width: 0.5, height: 1 };
   const inspected = await f.read({ pdfPage: 26, crop });
+  assert.deepEqual(catalogs, [], "a known PDF page does not load the course image catalogue");
   assert.equal(inspected.pdfPage, 26); assert.equal(inspected.totalPages, 26);
   assert.equal(inspected.sourcePdf, f.node.sourcePdf);
   const pixels = Buffer.from(inspected.screenshot.dataUrl.split(',')[1], 'base64');

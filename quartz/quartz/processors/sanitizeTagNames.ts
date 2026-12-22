@@ -1,5 +1,5 @@
 import { Root, Element, ElementContent } from "hast"
-import { visit } from "unist-util-visit"
+import { visitHtmlElements } from "../util/visitHtmlElements"
 
 /** Characters preact-render-to-string refuses in a tag name. */
 const UNSAFE_TAG_NAME = /[\s\n\\/='"\0<>]/
@@ -13,8 +13,7 @@ const UNSAFE_TAG_NAME = /[\s\n\\/='"\0<>]/
  */
 export function neutralizeInvalidTagNames(tree: Root): number {
   let repaired = 0
-  visit(tree, "element", (node: Element, index, parent) => {
-    if (!parent || index === undefined) return
+  visitHtmlElements(tree, (node: Element, index, parent) => {
     if (typeof node.tagName === "string" && !UNSAFE_TAG_NAME.test(node.tagName)) return
     const replacement: ElementContent[] = [
       { type: "text", value: `<${String(node.tagName)} ` },

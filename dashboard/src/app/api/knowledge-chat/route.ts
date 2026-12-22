@@ -9,7 +9,9 @@ import type {
   ResponseCreateParamsStreaming,
   ResponseStreamEvent,
 } from 'openai/resources/responses/responses';
-import { DEFAULT_MODEL } from '@/lib/ai-models';
+import { DECISIONS_MODEL, DEFAULT_MODEL } from '@/lib/ai-models';
+import { parseChatAttachments } from '@/lib/chat-attachments-request.ts';
+import { apiErrorResponse } from '@/lib/hermes/route-helpers.ts';
 import {
   normalizeAssistantReasoningEffort,
   toOpenAiReasoningEffort,
@@ -32,8 +34,8 @@ import { withCouncil } from "@/lib/system-prompts/council.ts";
 import { requireUserId, routeErrorResponse } from '@/lib/server-auth';
 import { systemPromptText } from '@/lib/system-prompts/service.ts';
 import { chatCorePrompt } from '@/lib/hermes/system-prompts.ts';
-import { replyDepthPolicy } from '@/lib/hermes/explanation-turn.ts';
-import { chatTextSelectionQuestionPrompt, normalizeChatTextSelectionReference } from '@/lib/chat-text-selection.ts';
+import { chatPlotGuide, replyDepthPolicy } from '@/lib/hermes/explanation-turn.ts';
+import { chatSelectionText, chatTextSelectionQuestionPrompt, normalizeChatTextSelectionReference } from '@/lib/chat-text-selection.ts';
 import { parseBrowserTerminalAccess } from '@/lib/browser-terminal.ts';
 import { browserTerminalPrompt } from '@/lib/hermes/browser-terminal-context.ts';
 import { personalTurnPrompt } from '@/lib/personal-context/resolve.ts';
@@ -186,6 +188,21 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'At least one valid chat message is required' }, { status: 400 });
     }
 
+    if (model === DECISIONS_MODEL) {
+      const { decideChat, decisionEventStream } = await import('@/lib/decisions/chat.ts');
+      try {
+        const text = [...chatMessages].reverse().find(item => item.role === 'user')?.content;
+        if (!text) return NextResponse.json({error:'A decision question is required.'},{status:400});
+        return decisionEventStream(await decideChat({
+          text, selectedText: chatSelectionText(selection), attachments:parseChatAttachments(attachments),
+          context: chatMessages.length > 1 ? async (scope) => {
+            const prior = chatMessages.slice(-7,-1);
+            if (scope === 'lastQuestion') return prior.findLast(item => item.role === 'user')?.content.slice(0,2000) ?? '';
+            return prior.map(item => item.role+' '+item.content).join('\n').slice(-8000);
+          } : undefined,
+        },{baseURL,signal:request.signal}));
+      } catch(error) { return apiErrorResponse(error); }
+    }
     const selectedReasoningEffort = normalizeAssistantReasoningEffort(reasoningEffort, thinking);
     const thinkingEnabled = selectedReasoningEffort !== 'none';
     const chatAttachments: ChatAttachment[] = Array.isArray(attachments) ? attachments : [];
@@ -282,6 +299,7 @@ export async function POST(request: Request) {
       // Same prose-first voice and minimal-background rule the Hermes surfaces
       // get, so an answer does not change shape with the runtime behind it.
       `${chatCorePrompt(userId)}\n\n` +
+      (voice === true ? '' : `${chatPlotGuide(adhdMode === true)}\n\n`) +
       `${await browserTerminalPrompt(parseBrowserTerminalAccess(browserAccess), false, { userId })}\n\n` +
       // The switch shapes an answer wherever it is answered, including here.
       (adhdMode === true ? `${systemPromptText("concise-mode", userId)}\n\n` : '') +
@@ -324,7 +342,7 @@ export async function POST(request: Request) {
 
 
     const replyStyle = voice === true || adhdMode === true ? '' : replyDepthPolicy(lastUserMessage?.content,
-      chatMessages.filter(message => message.role === 'user').slice(-5, -1).map(message => message.content));
+      chatMessages.filter(message => message.role === 'user').slice(-5, -1).map(message => message.content), !!selection, selection);
     if (replyStyle) systemPrompt += '\n\n' + replyStyle;
     const client = new OpenAI({
       baseURL,
@@ -338,7 +356,7 @@ export async function POST(request: Request) {
       instructions: systemPrompt,
       input: buildResponsesInput(chatMessages.map((message, index) => index === chatMessages.length - 1 && message.role === 'user'
         ? { ...message, content: voiceReplyWithOpener(
-          selection?.wholeMessage ? chatTextSelectionQuestionPrompt(message.content, selection) : message.content,
+          selection ? chatTextSelectionQuestionPrompt(message.content, selection) : message.content,
           voice === true && personalize !== false && !publicScope ? voiceOpener : undefined,
         ) }
         : message), chatAttachments),

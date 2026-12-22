@@ -33,10 +33,11 @@ use thiserror::Error;
 pub const RESOURCE_EXHAUSTED_PROCESS_EXIT_CODE: u32 = 73;
 pub const MAX_PROCESS_OWNER_PROTOCOL_LINE_BYTES: u64 = 64 * 1024;
 const MAX_TARGET_ARGUMENTS: usize = 4_096;
-const MAX_BUFFERED_PROCESS_OWNER_EVENTS: usize = 32;
+pub const MAX_BUFFERED_PROCESS_OWNER_EVENTS: usize = 32;
 const MAX_PRIVATE_DIAGNOSTIC_RECORDS: usize = 16;
 const MAX_PRIVATE_DIAGNOSTIC_BYTES: usize = 256 * 1024;
 const MAX_DURABLE_SERVICE_DIAGNOSTIC_BYTES: usize = 512 * 1024;
+const MAX_SERVICE_DIAGNOSTIC_BATCH_BYTES: usize = 32 * 1024;
 const MAX_DURABLE_WORKER_DIAGNOSTIC_BYTES: usize = 256 * 1024;
 
 fn diagnostic_epoch_ms() -> u64 {
@@ -1205,26 +1206,40 @@ impl TrustedProcessLaunch {
         stream: &str,
         data: &str,
     ) -> Result<(), ProcessOwnerError> {
-        let Some(paths) = &self.service_diagnostic_paths else {
-            return Ok(());
-        };
+        if let Some(record) = self.service_diagnostic_record(stream, data) {
+            self.write_service_records(record.as_bytes())?;
+        }
+        Ok(())
+    }
+
+    fn service_diagnostic_record(&self, stream: &str, data: &str) -> Option<String> {
+        self.service_diagnostic_paths.as_ref()?;
         let ProcessOwnerPurpose::Service {
             service_id,
             generation,
         } = &self.purpose
         else {
+            return None;
+        };
+        let sanitized = redact_service_diagnostic(data, &self.service_diagnostic_redactions);
+        Some(format!(
+            "{} [service={service_id} generation={generation} stream={stream}] {sanitized}",
+            diagnostic_epoch_ms()
+        ))
+    }
+
+    fn write_service_records(&self, records: &[u8]) -> Result<(), ProcessOwnerError> {
+        let Some(paths) = &self.service_diagnostic_paths else {
+            return Ok(());
+        };
+        let ProcessOwnerPurpose::Service { service_id, .. } = &self.purpose else {
             return Err(ProcessOwnerError::InvalidState(
                 "worker launch carried a service diagnostic log",
             ));
         };
-        let sanitized = redact_service_diagnostic(data, &self.service_diagnostic_redactions);
-        let record = format!(
-            "{} [service={service_id} generation={generation} stream={stream}] {sanitized}",
-            diagnostic_epoch_ms()
-        );
         paths.append_bounded_service_log(
             service_id,
-            record.as_bytes(),
+            records,
             MAX_DURABLE_SERVICE_DIAGNOSTIC_BYTES,
         )?;
         Ok(())
@@ -1265,6 +1280,39 @@ fn redact_service_diagnostic(data: &str, secrets: &[String]) -> String {
         sanitized = sanitized.replace(secret, "[REDACTED]");
     }
     sanitized
+}
+
+// A service burst can precede a listener reply or a tree-exit receipt. Each
+// atomic log update reads and replaces up to 512 KiB. Combine only consecutive
+// diagnostics in this one read, never across owners, lifecycle events or calls.
+#[derive(Default)]
+struct ServiceDiagnosticBatch(Vec<u8>);
+
+impl ServiceDiagnosticBatch {
+    fn push(&mut self, record: &[u8], mut write: impl FnMut(&[u8])) {
+        let terminate = !record.ends_with(b"\n");
+        let size = record.len() + usize::from(terminate);
+        if self.0.len() + size > MAX_SERVICE_DIAGNOSTIC_BATCH_BYTES {
+            self.flush(&mut write);
+        }
+        // A large record or a failed allocation still takes the original
+        // single-record path, with the same per-log size and path checks.
+        if size > MAX_SERVICE_DIAGNOSTIC_BATCH_BYTES || self.0.try_reserve(size).is_err() {
+            write(record);
+            return;
+        }
+        self.0.extend_from_slice(record);
+        if terminate {
+            self.0.push(b'\n');
+        }
+    }
+
+    fn flush(&mut self, write: impl FnOnce(&[u8])) {
+        if !self.0.is_empty() {
+            write(&self.0);
+            self.0.clear();
+        }
+    }
 }
 
 fn worker_diagnostic_record(identity: &WorkerIdentity, stream: &str, data: &str) -> String {
@@ -1532,6 +1580,7 @@ pub enum WorkerProtocolFault {
 struct WorkerEventStream {
     identity: WorkerIdentity,
     next_sequence: u64,
+    stop_ack_from: Option<u64>,
     pending_line: Vec<u8>,
     ready: VecDeque<WorkerEvent>,
     poisoned: bool,
@@ -1542,6 +1591,7 @@ impl WorkerEventStream {
         Self {
             identity,
             next_sequence: 1,
+            stop_ack_from: None,
             pending_line: Vec::new(),
             ready: VecDeque::new(),
             poisoned: false,
@@ -1592,6 +1642,26 @@ impl WorkerEventStream {
 
     fn pop_ready(&mut self) -> Option<WorkerEvent> {
         self.ready.pop_front()
+    }
+
+    fn graceful_stop_sent(&mut self) {
+        // A complete event already queued, or a line that started before the
+        // request, cannot be a receipt for this stop.
+        self.stop_ack_from = self
+            .next_sequence
+            .checked_add(u64::from(!self.pending_line.is_empty()));
+    }
+
+    fn pop_owned_record(&mut self) -> Option<(WorkerEvent, bool)> {
+        let event = self.pop_ready()?;
+        let acknowledges_stop = matches!(event, WorkerEvent::CancellationAcknowledged { .. })
+            && self
+                .stop_ack_from
+                .is_some_and(|first| event.sequence() >= first);
+        if acknowledges_stop {
+            self.stop_ack_from = None;
+        }
+        Some((event, acknowledges_stop))
     }
 
     fn finish_record_boundary(&mut self) -> Option<WorkerProtocolFault> {
@@ -1996,6 +2066,7 @@ fn start_supervisor_reader(stdout: ChildStdout) -> io::Result<Receiver<Superviso
 pub struct RunningProcessOwner {
     launch_instant: Instant,
     saw_v8_fatal_oom: bool,
+    pub(crate) service_readiness: crate::service_process::ServiceReadinessDiagnostics,
     child: Child,
     control: ChildStdin,
     events: Receiver<SupervisorRead>,
@@ -2006,6 +2077,7 @@ pub struct RunningProcessOwner {
     pending_terminal: Option<ProcessOwnerTerminal>,
     observed_terminal: Option<ProcessOwnerTerminal>,
     supervisor_protocol_poisoned: bool,
+    supervisor_eof_seen: bool,
     exit_confirmation_minted: bool,
     generation: CurrentGenerationMembership,
     launch: TrustedProcessLaunch,
@@ -2244,6 +2316,20 @@ impl RunningProcessOwner {
                 }
             };
             command.creation_flags(flags);
+        } else if matches!(
+            &launch.environment,
+            TrustedProcessEnvironment::Service(env)
+                if matches!(env.profile(),
+                    TrustedServiceEnvironmentProfile::Recall
+                        | TrustedServiceEnvironmentProfile::Scriberr
+                        | TrustedServiceEnvironmentProfile::Voicebox
+                        | TrustedServiceEnvironmentProfile::Comfyui
+                        | TrustedServiceEnvironmentProfile::Acestep
+                        | TrustedServiceEnvironmentProfile::DeerFlow)
+        ) {
+            // These services use console interrupts on Windows. The
+            // supervisor and its job need a private, invisible console.
+            command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
         }
         command
             .env_clear()
@@ -2380,6 +2466,7 @@ impl RunningProcessOwner {
         ProcessSpawnAttempt::Running(Box::new(Self {
             launch_instant: Instant::now(),
             saw_v8_fatal_oom: false,
+            service_readiness: Default::default(),
             child,
             control,
             events,
@@ -2390,6 +2477,7 @@ impl RunningProcessOwner {
             pending_terminal: None,
             observed_terminal: None,
             supervisor_protocol_poisoned: false,
+            supervisor_eof_seen: false,
             exit_confirmation_minted: false,
             generation: generation.clone(),
             launch,
@@ -2473,7 +2561,13 @@ impl RunningProcessOwner {
             .write_all(record)
             .and_then(|_| self.control.flush())
         {
-            Ok(()) => {}
+            Ok(()) => {
+                if !force && !self.stop_requested {
+                    if let Some(stream) = self.worker_events.as_mut() {
+                        stream.graceful_stop_sent();
+                    }
+                }
+            }
             // The supervisor holds the read end of its control pipe for its
             // whole lifetime, so a closed pipe means it has already exited and
             // its terminal record is on the way (or EOF, which the
@@ -2518,7 +2612,7 @@ impl RunningProcessOwner {
                 "listener ownership inspection received an invalid port",
             ));
         }
-        let deadline = bounded_event_deadline(timeout)?;
+        let mut budget = SupervisorReadBudget::new(timeout)?;
         if let Some(completed) = self.completed_listener_inspection.take() {
             if completed.request.port == port {
                 return Ok(completed.ownership);
@@ -2564,7 +2658,7 @@ impl RunningProcessOwner {
         let mut deferred = std::mem::take(&mut self.deferred_lifecycle);
         loop {
             self.listener_inspection_wait_active = true;
-            let event_result = self.read_event_until(deadline);
+            let event_result = self.read_event_until(&mut budget);
             self.listener_inspection_wait_active = false;
             let event = match event_result {
                 Ok(event) => event,
@@ -2645,20 +2739,25 @@ impl RunningProcessOwner {
         &mut self,
         timeout: Duration,
     ) -> Result<ProcessOwnerEvent, ProcessOwnerError> {
-        let deadline = bounded_event_deadline(timeout)?;
-        self.read_event_until(deadline)
+        self.read_event_until(&mut SupervisorReadBudget::new(timeout)?)
     }
 
     fn read_event_until(
         &mut self,
-        deadline: Instant,
+        budget: &mut SupervisorReadBudget,
     ) -> Result<ProcessOwnerEvent, ProcessOwnerError> {
         if self.supervisor_protocol_poisoned {
             return Err(ProcessOwnerError::Protocol(
                 "supervisor protocol authority was permanently poisoned",
             ));
         }
-        let result = self.read_event_until_inner(deadline);
+        let mut batch = ServiceDiagnosticBatch::default();
+        let result = self.read_event_until_inner(budget, &mut batch);
+        // Also flush on a timeout, a closed pipe or a malformed event. Log
+        // storage errors must never change the process ownership decision.
+        batch.flush(|bytes| {
+            let _ = self.launch.write_service_records(bytes);
+        });
         if matches!(&result, Err(ProcessOwnerError::Protocol(_))) {
             self.supervisor_protocol_poisoned = true;
         }
@@ -2667,7 +2766,8 @@ impl RunningProcessOwner {
 
     fn read_event_until_inner(
         &mut self,
-        deadline: Instant,
+        budget: &mut SupervisorReadBudget,
+        batch: &mut ServiceDiagnosticBatch,
     ) -> Result<ProcessOwnerEvent, ProcessOwnerError> {
         if let Some(value) = self.deferred_lifecycle.pop_front() {
             return Ok(ProcessOwnerEvent::Lifecycle(value));
@@ -2682,20 +2782,27 @@ impl RunningProcessOwner {
                 "protocol was read after its terminal event",
             ));
         }
-        if let Some(event) = self
+        if let Some((event, acknowledges_stop)) = self
             .worker_events
             .as_mut()
-            .and_then(WorkerEventStream::pop_ready)
+            .and_then(WorkerEventStream::pop_owned_record)
         {
             return Ok(ProcessOwnerEvent::Worker(
-                OwnedWorkerEvent::from_process_owner(self.generation.clone(), event),
+                OwnedWorkerEvent::from_process_owner(
+                    self.generation.clone(),
+                    event,
+                    acknowledges_stop,
+                ),
             ));
         }
         loop {
-            let mut line = match recv_supervisor_read_until(&self.events, deadline)? {
+            let mut line = match budget.recv(&self.events)? {
                 SupervisorRead::Record(line) => line,
                 SupervisorRead::Memory(line) => Arc::unwrap_or_clone(line),
-                SupervisorRead::End => return Err(ProcessOwnerError::MissingTerminalReceipt),
+                SupervisorRead::End => {
+                    self.supervisor_eof_seen = true;
+                    return Err(ProcessOwnerError::MissingTerminalReceipt);
+                }
                 SupervisorRead::Io(error) => return Err(ProcessOwnerError::Control(error)),
                 SupervisorRead::Protocol(message) => {
                     return Err(ProcessOwnerError::Protocol(message));
@@ -2737,7 +2844,11 @@ impl RunningProcessOwner {
                 }
                 // Best effort for the same reason as launch-start: a reader
                 // holding the service log must not tear down a live service.
-                let _ = self.launch.persist_service_diagnostic(kind, data);
+                if let Some(record) = self.launch.service_diagnostic_record(kind, data) {
+                    batch.push(record.as_bytes(), |bytes| {
+                        let _ = self.launch.write_service_records(bytes);
+                    });
+                }
                 if kind == "stderr" {
                     // Worker diagnostics are supporting evidence, not process
                     // authority. A logging I/O failure must not turn a healthy
@@ -2770,17 +2881,24 @@ impl RunningProcessOwner {
                     self.worker_protocol_fault = Some(fault);
                     return Ok(ProcessOwnerEvent::WorkerProtocolFault(fault));
                 }
-                if let Some(event) = self
+                if let Some((event, acknowledges_stop)) = self
                     .worker_events
                     .as_mut()
-                    .and_then(WorkerEventStream::pop_ready)
+                    .and_then(WorkerEventStream::pop_owned_record)
                 {
                     return Ok(ProcessOwnerEvent::Worker(
-                        OwnedWorkerEvent::from_process_owner(self.generation.clone(), event),
+                        OwnedWorkerEvent::from_process_owner(
+                            self.generation.clone(),
+                            event,
+                            acknowledges_stop,
+                        ),
                     ));
                 }
                 continue;
             }
+            batch.flush(|bytes| {
+                let _ = self.launch.write_service_records(bytes);
+            });
             if is_worker_stdout_loss_event(
                 kind,
                 value.get("stream").and_then(Value::as_str),
@@ -2970,9 +3088,9 @@ impl RunningProcessOwner {
     where
         F: FnMut(&ProcessOwnerEvent),
     {
-        let deadline = bounded_event_deadline(timeout)?;
+        let mut budget = SupervisorReadBudget::new(timeout)?;
         loop {
-            match self.read_event_until(deadline)? {
+            match self.read_event_until(&mut budget)? {
                 ProcessOwnerEvent::Terminal(terminal) => return Ok(terminal),
                 event => observe(&event),
             }
@@ -3064,6 +3182,25 @@ impl RunningProcessOwner {
         Ok(receipt)
     }
 
+    fn confirm_reader_closed(&mut self) -> Result<(), ProcessOwnerError> {
+        match recv_supervisor_read_until(&self.events, Instant::now()) {
+            Err(ProcessOwnerError::MissingTerminalReceipt) | Ok(SupervisorRead::End) => {}
+            Ok(SupervisorRead::Record(_) | SupervisorRead::Memory(_)) => {
+                return Err(ProcessOwnerError::InvalidState(
+                    "supervisor event stream still had records to read",
+                ));
+            }
+            Ok(SupervisorRead::Io(error)) => return Err(ProcessOwnerError::Control(error)),
+            Ok(SupervisorRead::Protocol(message)) => {
+                self.supervisor_protocol_poisoned = true;
+                return Err(ProcessOwnerError::Protocol(message));
+            }
+            Err(error) => return Err(error),
+        }
+        self.supervisor_eof_seen = true;
+        Ok(())
+    }
+
     /// Mints the one tree-exit receipt for a supervisor that closed its event
     /// stream without ever emitting a terminal record.
     ///
@@ -3083,6 +3220,13 @@ impl RunningProcessOwner {
     /// classified `SupervisorFailure` with incomplete accounting and can never
     /// become worker-completion authority.
     pub fn confirm_supervision_lost(&mut self) -> Result<ProcessTreeExit, ProcessOwnerError> {
+        if self.worker_events.is_some()
+            && (!self.supervisor_eof_seen || self.supervisor_protocol_poisoned)
+        {
+            return Err(ProcessOwnerError::InvalidState(
+                "worker supervision loss requires a clean end of the supervisor pipe",
+            ));
+        }
         if self.exit_confirmation_minted {
             return Err(ProcessOwnerError::InvalidState(
                 "tree-exit authority was already minted",
@@ -3097,19 +3241,10 @@ impl RunningProcessOwner {
         // EOF is what separates a lost supervisor from a merely quiet one. A
         // reader still holding the pipe proves nothing about residency, so an
         // empty-but-connected channel must stay a plain wait timeout.
-        match recv_supervisor_read_until(&self.events, Instant::now()) {
-            Err(ProcessOwnerError::MissingTerminalReceipt) | Ok(SupervisorRead::End) => {}
-            Ok(SupervisorRead::Record(_) | SupervisorRead::Memory(_)) => {
-                return Err(ProcessOwnerError::InvalidState(
-                    "supervisor event stream still had records to read",
-                ));
-            }
-            Ok(SupervisorRead::Io(error)) => return Err(ProcessOwnerError::Control(error)),
-            Ok(SupervisorRead::Protocol(message)) => {
-                self.supervisor_protocol_poisoned = true;
-                return Err(ProcessOwnerError::Protocol(message));
-            }
-            Err(error) => return Err(error),
+        // The sender can still be unwinding after delivering End. Don't
+        // mistake that race for a live pipe, or consume an additional record.
+        if !self.supervisor_eof_seen {
+            self.confirm_reader_closed()?;
         }
         // Reaping the supervisor is the containment proof itself: until it is
         // gone its job handle is open and the tree may still be resident.
@@ -3171,6 +3306,7 @@ impl RunningProcessOwner {
             "stopOutcome": exit.stop_outcome,
             "failureCode": exit.failure.as_ref().map(ProcessSupervisorFailure::code),
             "v8FatalOomObserved": self.saw_v8_fatal_oom,
+            "readinessTimeout": self.service_readiness.timeout_record(),
             "peakCommitBytes": exit.accounting.peak_private_commit_bytes,
             "accountingComplete": exit.accounting.complete,
             "configuredHardLimitBytes": self.launch.limits.hard_commit_bytes,
@@ -3291,6 +3427,37 @@ fn terminal_wait_timeout(
         .checked_add(SUPERVISOR_TERMINAL_CLEANUP_BUDGET)
         .filter(|timeout| *timeout <= MAX_PROCESS_OWNER_EVENT_WAIT)
         .ok_or(ProcessOwnerError::InvalidEventWait)
+}
+
+// A poll may consume the entire already-buffered channel after its deadline.
+// Bound this across the whole operation, including diagnostics that never
+// become public events. Otherwise a producer continually refilling the queue
+// can keep try_recv succeeding forever and starve control and health checks.
+struct SupervisorReadBudget {
+    deadline: Instant,
+    remaining_after_deadline: usize,
+}
+
+impl SupervisorReadBudget {
+    fn new(timeout: Duration) -> Result<Self, ProcessOwnerError> {
+        Ok(Self {
+            deadline: bounded_event_deadline(timeout)?,
+            remaining_after_deadline: MAX_BUFFERED_PROCESS_OWNER_EVENTS,
+        })
+    }
+
+    fn recv(
+        &mut self,
+        receiver: &Receiver<SupervisorRead>,
+    ) -> Result<SupervisorRead, ProcessOwnerError> {
+        if Instant::now() >= self.deadline {
+            self.remaining_after_deadline = self
+                .remaining_after_deadline
+                .checked_sub(1)
+                .ok_or(ProcessOwnerError::EventWaitTimeout)?;
+        }
+        recv_supervisor_read_until(receiver, self.deadline)
+    }
 }
 
 fn recv_supervisor_read_until(
@@ -3457,14 +3624,24 @@ fn parse_listener_ownership(
 pub struct OwnedWorkerEvent {
     generation: ProcessAuthorityGeneration,
     event: WorkerEvent,
+    acknowledges_stop: bool,
 }
 
 impl OwnedWorkerEvent {
-    fn from_process_owner(generation: CurrentGenerationMembership, event: WorkerEvent) -> Self {
+    fn from_process_owner(
+        generation: CurrentGenerationMembership,
+        event: WorkerEvent,
+        acknowledges_stop: bool,
+    ) -> Self {
         Self {
             generation: ProcessAuthorityGeneration::Live(generation),
             event,
+            acknowledges_stop,
         }
+    }
+
+    pub(crate) fn acknowledges_stop(&self) -> bool {
+        self.acknowledges_stop
     }
 
     pub fn event(&self) -> &WorkerEvent {
@@ -3480,7 +3657,14 @@ impl OwnedWorkerEvent {
         Self {
             generation: ProcessAuthorityGeneration::Test(scope),
             event,
+            acknowledges_stop: false,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn after_graceful_stop_for_test(mut self) -> Self {
+        self.acknowledges_stop = true;
+        self
     }
 }
 
@@ -4354,6 +4538,14 @@ impl ProcessTreeExit {
         self.root_exit_code
     }
 
+    pub(crate) fn supervision_lost(&self) -> bool {
+        self.classification == ProcessExitClassification::SupervisorFailure
+            && self
+                .failure
+                .as_ref()
+                .is_some_and(|failure| failure.code() == "SUPERVISION_LOST")
+    }
+
     pub fn classification(&self) -> ProcessExitClassification {
         self.classification
     }
@@ -4455,6 +4647,28 @@ impl ProcessTreeExit {
                 == ProcessExitClassification::WorkerProtocolFault)
                 .then_some(WorkerProtocolFault::InvalidRecord),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn worker_supervision_lost_for_test(
+        scope: RuntimeGenerationScope,
+        identity: WorkerIdentity,
+        started: bool,
+    ) -> Self {
+        let mut receipt = Self::worker_release_for_test_in_scope(
+            scope,
+            identity,
+            ProcessExitClassification::SupervisorFailure,
+        );
+        receipt.started_boundary_accepted = started;
+        receipt.root_pid = started.then_some(42);
+        receipt.accounting.complete = false;
+        receipt.accounting.peak_private_commit_bytes = None;
+        receipt.failure = Some(safe_supervisor_failure(
+            "SUPERVISION_LOST",
+            "supervisor exited before its terminal record",
+        ));
+        receipt
     }
 
     #[cfg(test)]
@@ -5595,6 +5809,74 @@ mod tests {
     }
 
     #[test]
+    fn service_diagnostic_burst_keeps_the_same_rotated_log_in_one_atomic_write() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = |name| {
+            let path = directory.path().join(name);
+            std::fs::create_dir(&path).unwrap();
+            path
+        };
+        let paths = RuntimePaths::new(root("data"), root("app"), root("runtime")).unwrap();
+        let limit = MAX_DURABLE_SERVICE_DIAGNOSTIC_BYTES;
+        let append = |service: &str, data: &[u8]| {
+            paths.append_bounded_service_log(service, data, limit).unwrap();
+        };
+        let near_full = "retained line\n".repeat(limit / 14);
+        append("separate", near_full.as_bytes());
+        append("batched", near_full.as_bytes());
+        let records = (0..MAX_BUFFERED_PROCESS_OWNER_EVENTS)
+            .map(|n| {
+                let suffix = if n % 2 == 0 { "\n" } else { "" };
+                format!("{n} [service=chatmock generation=1 stream=stderr] line-{n}{suffix}")
+            })
+            .collect::<Vec<_>>();
+        let start = Instant::now();
+        for record in &records {
+            append("separate", record.as_bytes());
+        }
+        let before = start.elapsed();
+        let start = Instant::now();
+        let mut writes = 0;
+        let mut batch = ServiceDiagnosticBatch::default();
+        let mut write = |bytes: &[u8]| {
+            writes += 1;
+            append("batched", bytes);
+        };
+        for record in &records {
+            batch.push(record.as_bytes(), &mut write);
+        }
+        batch.flush(&mut write);
+        batch.flush(&mut write);
+        println!("{} separate writes: {before:?}, batched: {:?}", records.len(), start.elapsed());
+        assert_eq!(writes, 1);
+        let separate = paths.read_bounded_service_log("separate", limit).unwrap();
+        let batched = paths.read_bounded_service_log("batched", limit).unwrap();
+        assert_eq!(separate.len(), batched.len());
+        assert!(separate == batched);
+        assert!(batched.ends_with(b"line-31\n"));
+    }
+
+    #[test]
+    fn diagnostic_batch_preserves_order_at_each_size_boundary() {
+        let mut batch = ServiceDiagnosticBatch::default();
+        let mut writes = Vec::new();
+        let mut write = |bytes: &[u8]| writes.push(bytes.to_vec());
+        let large = vec![b'a'; MAX_SERVICE_DIAGNOSTIC_BATCH_BYTES];
+        let mut exact = large.clone();
+        *exact.last_mut().unwrap() = b'\n';
+        batch.push(b"prefix", &mut write);
+        batch.push(&exact, &mut write);
+        batch.push(&large, &mut write);
+        batch.push(b"end\n", &mut write);
+        batch.flush(&mut write);
+        assert_eq!(writes.len(), 4);
+        assert_eq!(writes[0], b"prefix\n");
+        assert!(writes[1] == exact);
+        assert!(writes[2] == large);
+        assert_eq!(writes[3], b"end\n");
+    }
+
+    #[test]
     fn durable_service_diagnostics_redact_every_sealed_secret_value() {
         let secrets = vec![
             "session-token-0123456789".to_owned(),
@@ -5643,6 +5925,34 @@ mod tests {
         assert!(!record.contains("worker-secret-0123456789"));
         assert!(!record.contains("local-key-abcdef"));
         assert!(record.len() < MAX_DURABLE_WORKER_DIAGNOSTIC_BYTES);
+    }
+
+    #[test]
+    fn stop_receipt_cannot_retroactively_authorize_queued_or_partial_acknowledgements() {
+        let identity = WorkerIdentity {
+            job_id: "job_1".into(),
+            attempt: 1,
+            worker_instance_id: "worker_1".into(),
+        };
+        let mut stream = WorkerEventStream::new(identity.clone());
+        let ack = |sequence| {
+            serde_json::to_string(&WorkerEvent::CancellationAcknowledged {
+                identity: identity.clone(),
+                sequence,
+            })
+            .unwrap()
+                + "\n"
+        };
+        assert_eq!(stream.push_stdout_chunk(&ack(1)), None);
+        assert_eq!(stream.push_stdout_chunk(&ack(2)[..8]), None);
+        stream.graceful_stop_sent();
+        assert_eq!(stream.push_stdout_chunk(&ack(2)[8..]), None);
+        assert_eq!(stream.push_stdout_chunk(&ack(3)), None);
+        assert_eq!(stream.push_stdout_chunk(&ack(4)), None);
+        for expected in [false, false, true, false] {
+            let (_, authorized) = stream.pop_owned_record().unwrap();
+            assert_eq!(authorized, expected);
+        }
     }
 
     #[test]
@@ -5919,6 +6229,117 @@ mod tests {
 
     #[test]
     #[cfg(windows)]
+    #[ignore = "requires BREADBOARD_TEST_SUPERVISOR_EXE and BREADBOARD_TEST_NODE_EXE"]
+    fn a_lost_worker_supervisor_requires_pipe_eof_and_its_reaped_child_handle() {
+        use crate::RuntimeGenerationGuard;
+        use std::fs;
+        use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject};
+
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        for name in ["data", "app", "runtime/bin"] {
+            fs::create_dir_all(root.join(name)).unwrap();
+        }
+        for (variable, name) in [
+            ("BREADBOARD_TEST_SUPERVISOR_EXE", "runtime-supervisor.exe"),
+            ("BREADBOARD_TEST_NODE_EXE", "node.exe"),
+        ] {
+            fs::copy(
+                std::env::var_os(variable).expect(variable),
+                root.join("runtime/bin").join(name),
+            )
+            .unwrap();
+        }
+        fs::write(root.join("app/worker.mjs"), r#"
+            import fs from "node:fs";
+            const { identity } = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+            console.log(JSON.stringify({ type: "ready", identity, protocolVersion: 1, sequence: 1 }));
+            setTimeout(() => process.exit(1), 30000);
+        "#).unwrap();
+        let paths =
+            RuntimePaths::new(root.join("data"), root.join("app"), root.join("runtime")).unwrap();
+        let scope = paths.runtime_generation_scope();
+        let (guard, _prior) =
+            RuntimeGenerationGuard::acquire(scope.clone(), Duration::ZERO, Duration::from_secs(5))
+                .unwrap();
+        let identity = WorkerIdentity {
+            job_id: "job_loss".into(),
+            attempt: 1,
+            worker_instance_id: "worker_loss".into(),
+        };
+        drop(paths.stage_job_input(&identity.job_id, b"{}").unwrap());
+        let claim = WorkerDispatchClaim::for_test(scope.clone(), identity.clone());
+        let pin_bin = |name| {
+            paths
+                .pin_runtime_file_for_launch(&paths.resolve_runtime(name).unwrap())
+                .unwrap()
+        };
+        let request = WorkerLaunchRequest::from_registry(
+            "test-worker".into(),
+            paths.clone(),
+            pin_bin("bin/runtime-supervisor.exe"),
+            pin_bin("bin/node.exe"),
+            Some(
+                paths
+                    .pin_app_file_for_launch(&paths.resolve_app("worker.mjs").unwrap())
+                    .unwrap(),
+            ),
+            TrustedWorkerEnvironment::minimal_for_test(),
+            ProcessOwnerLimits {
+                soft_commit_bytes: 0,
+                hard_commit_bytes: 0,
+                graceful_shutdown: Duration::from_secs(1),
+                supervisor_exit_timeout: Duration::from_secs(3),
+                system_commit_guard: None,
+            },
+        );
+        let launch = prepare_claimed_worker_launch(&claim, request).unwrap();
+        let mut owner = match RunningProcessOwner::spawn_claimed_worker(&guard.membership(), launch)
+        {
+            ProcessSpawnAttempt::Running(owner) => owner,
+            ProcessSpawnAttempt::NotCreated { error, .. } => panic!("{error}"),
+            ProcessSpawnAttempt::Uncertain(_) => panic!("test launch uncertain"),
+        };
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            assert!(Instant::now() < deadline);
+            match owner.read_event(Duration::from_secs(5)) {
+                Ok(ProcessOwnerEvent::Lifecycle(_)) | Err(ProcessOwnerError::EventWaitTimeout) => {}
+                Ok(ProcessOwnerEvent::Worker(event))
+                    if matches!(event.event(), WorkerEvent::Ready { .. }) =>
+                {
+                    break
+                }
+                other => panic!("expected ready, got {other:?}"),
+            }
+        }
+        assert!(owner.confirm_supervision_lost().is_err());
+        const SYNCHRONIZE: u32 = 0x0010_0000;
+        let target = unsafe { OpenProcess(SYNCHRONIZE, 0, owner.root_pid().unwrap()) };
+        assert!(!target.is_null());
+        assert_eq!(unsafe { WaitForSingleObject(target, 0) }, WAIT_TIMEOUT);
+        owner.child.kill().unwrap();
+        loop {
+            assert!(Instant::now() < deadline);
+            match owner.read_event(Duration::from_secs(1)) {
+                Ok(ProcessOwnerEvent::Lifecycle(_)) | Err(ProcessOwnerError::EventWaitTimeout) => {}
+                Err(ProcessOwnerError::MissingTerminalReceipt) => break,
+                other => panic!("expected EOF, got {other:?}"),
+            }
+        }
+        let receipt = owner.confirm_supervision_lost().unwrap();
+        assert_eq!(unsafe { WaitForSingleObject(target, 5_000) }, WAIT_OBJECT_0);
+        unsafe { CloseHandle(target) };
+        assert!(receipt.matches_generation_scope(&scope));
+        assert_eq!(receipt.worker_identity(), Some(&identity));
+        assert!(receipt.supervision_lost());
+        assert!(receipt.into_completion_authority().is_err());
+        assert!(owner.confirm_supervision_lost().is_err());
+    }
+
+    #[test]
+    #[cfg(windows)]
     fn a_paused_controller_can_receive_exit_after_a_full_windows_telemetry_pipe() {
         const CHILD_FLAG: &str = "BREADBOARD_TEST_TELEMETRY_PIPE_CHILD";
         const TERMINAL: &str = r#"{"type":"exit","code":0}"#;
@@ -6085,6 +6506,32 @@ mod tests {
         assert!(bounded_event_deadline(MAX_PROCESS_OWNER_EVENT_WAIT).is_ok());
         assert!(
             bounded_event_deadline(MAX_PROCESS_OWNER_EVENT_WAIT + Duration::from_secs(1)).is_err()
+        );
+    }
+
+    #[test]
+    fn a_refilled_diagnostic_queue_cannot_extend_a_poll_or_lose_the_next_receipt() {
+        let (sender, receiver) = mpsc::sync_channel(MAX_BUFFERED_PROCESS_OWNER_EVENTS);
+        let mut budget = SupervisorReadBudget::new(Duration::ZERO).unwrap();
+        for _ in 0..MAX_BUFFERED_PROCESS_OWNER_EVENTS {
+            sender
+                .try_send(SupervisorRead::Record(b"diagnostic".to_vec()))
+                .unwrap();
+            assert!(matches!(
+                budget.recv(&receiver),
+                Ok(SupervisorRead::Record(_))
+            ));
+        }
+        sender
+            .try_send(SupervisorRead::Record(b"exit".to_vec()))
+            .unwrap();
+        assert!(matches!(
+            budget.recv(&receiver),
+            Err(ProcessOwnerError::EventWaitTimeout)
+        ));
+        let mut next = SupervisorReadBudget::new(Duration::ZERO).unwrap();
+        assert!(
+            matches!(next.recv(&receiver), Ok(SupervisorRead::Record(line)) if line == b"exit")
         );
     }
 

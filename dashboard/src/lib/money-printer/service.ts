@@ -25,7 +25,7 @@ import { once } from "node:events";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
 import net from "node:net";
-import { ServiceLifecycle, waitForServiceReady, type ServiceStartup } from "../service-lifecycle.ts";
+import { canReuseService, ServiceLifecycle, waitForServiceReady, type ServiceStartup } from "../service-lifecycle.ts";
 import { runtimeProcessPath } from "../../../scripts/runtime-v2-paths.mjs";
 import { credentialFingerprint } from "./credentials.ts";
 import { ownedSettings, writeMoneyPrinterConfig } from "./config-file.ts";
@@ -225,8 +225,8 @@ export async function ensureService(options: StartOptions): Promise<MoneyPrinter
   return lifecycle.ensure(wanted, async startup => {
     const existing = runtimeGlobal.__breadboardMoneyPrinterService;
     if (existing) {
-      const usable = existing.fingerprint === wanted && existing.child.exitCode === null &&
-        existing.child.signalCode === null && await reachable(existing.url, startup.signal);
+      const usable = existing.fingerprint === wanted &&
+        await canReuseService(existing.child, startup.signal, () => reachable(existing.url, startup.signal));
       startup.signal.throwIfAborted();
       if (usable && runtimeGlobal.__breadboardMoneyPrinterService === existing) return existing;
       runtimeGlobal.__breadboardMoneyPrinterService = null;

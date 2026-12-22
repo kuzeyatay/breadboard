@@ -60,7 +60,7 @@ test('legacy Learn workers stay exclusive until they release their original leas
   save(f, ['learning-copy/note.md']);
 });
 
-test('save admission serializes users, publication, and the next exclusive operation', async t => {
+test('multi-file saves exclude other saves, publication, and the next exclusive operation', async t => {
   const f = fixture(t);
   const run = learn(f);
   write(f.garden, 'learning/old.md', 'old');
@@ -78,6 +78,52 @@ test('save admission serializes users, publication, and the next exclusive opera
   const next = acquireGardenLearnLease(f.garden, owner);
   assert.equal(next.acquired, true);
   f.keep(next.lease);
+});
+
+test('parallel page writers own separate files and serialize only navigation updates', t => {
+  const f = fixture(t);
+  const run = learn(f);
+  const page = name => f.keep(acquireGardenMutationLease(f.garden, 'update-document', {
+    paths: [name], singleDocument: true,
+  }));
+  const first = page('notes/one.md'), second = page('notes/two.md');
+  assert.throws(() => assertGardenMutationWritePaths(first, f.garden, ['notes/two.md']), /only the requested page/);
+  assert.throws(() => page('NOTES\\One.md'), { code: 'GARDEN_MUTATION_BUSY' });
+  assert.throws(() => page('learning/lesson.md'), { code: 'GARDEN_MUTATION_BUSY' });
+  assert.throws(() => page('notes/../sources/paper.md'), /Invalid Garden document path/);
+  assert.equal(first.tryReserveIndex(), true);
+  assert.equal(second.tryReserveIndex(), false);
+  assert.equal(second.heartbeat(), true);
+  assert.equal(first.release(), true);
+  assert.equal(first.release(), false);
+  assert.equal(second.tryReserveIndex(), true);
+  assert.equal(acquireGardenContentLease(f.garden, { learnLease: run }).acquired, false);
+  assert.throws(() => save(f, ['notes']), { code: 'GARDEN_MUTATION_BUSY' });
+  run.release();
+  assert.equal(acquireGardenLearnLease(f.garden, owner).acquired, false);
+  assert.equal(second.release(), true);
+  assert.equal(fs.existsSync(path.join(f.root, '.physics.learn-build.lock.json.content')), false);
+});
+
+test('a crashed page writer cannot release another process’s live page or block the index', async t => {
+  const f = fixture(t);
+  const moduleUrl = new URL('../src/lib/garden-mutation-lease-core.ts', import.meta.url).href;
+  const child = spawn(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e',
+    `import {acquireGardenMutationLease} from ${JSON.stringify(moduleUrl)};
+     const lease = acquireGardenMutationLease(process.argv[1], 'update-document', {paths:['notes/a.md'], singleDocument:true});
+     if (!lease.tryReserveIndex()) throw Error('Index not available');
+     console.log('ready'); setInterval(()=>{},1000);`, f.garden], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  t.after(() => child.kill());
+  await Promise.race([once(child.stdout, 'data'), once(child, 'exit').then(() => { throw Error('Child failed before acquiring save lease'); })]);
+  const peer = f.keep(acquireGardenMutationLease(f.garden, 'update-document', {paths:['notes/b.md'], singleDocument:true}));
+  assert.equal(peer.tryReserveIndex(), false);
+  const exited = once(child, 'exit');
+  child.kill();
+  await exited;
+  assert.equal(acquireGardenLearnLease(f.garden, owner).acquired, false);
+  assert.equal(peer.tryReserveIndex(), true);
+  assert.equal(peer.release(), true);
+  save(f, ['notes']);
 });
 
 test('publication carries late edits, creation, rename and deletion, then rollback carries still newer edits', async t => {

@@ -3,7 +3,7 @@
 import DefaultAvatar, { BREAD_AVATAR_SRC } from "@/app/components/default-avatar";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode, type MouseEvent, type KeyboardEvent } from "react";
 import { BrowserSiteIcon } from "@/app/browser/browser-site-icon";
-import { ArrowLeft, BookOpen, ChevronRight, ExternalLink, Flag, Globe2, Link2, Lock, LogOut, MessageCircle, MinusCircle, Plus, Trash2, UserPlus, UsersRound, X } from "lucide-react";
+import { BookOpen, ChevronLeft, ChevronRight, ExternalLink, Flag, Globe2, Link2, Lock, LogOut, MessageCircle, MinusCircle, Plus, Trash2, UserPlus, UsersRound, X } from "lucide-react";
 import CrumbsIcon from "@/app/components/crumbs-icon";
 import { shortHandle } from "@/lib/crumbs/handle";
 import type { FeedInteraction } from "@/lib/crumbs/feed-ranking";
@@ -142,7 +142,7 @@ export default function CrumbsClient({ initialTab, initialOrg }: { initialTab?: 
 function Bar({ title, onBack, right, children }: { title: ReactNode; onBack?: () => void; right?: ReactNode; children?: ReactNode }) {
   return <header className={styles.top}>
     <div className={styles.bar}>
-      {onBack && <button type="button" className={styles.back} aria-label="Back" title="Back" onClick={onBack}><ArrowLeft size={20} /></button>}
+      {onBack && <button type="button" className={styles.back} aria-label="Back" title="Back" onClick={onBack}><ChevronLeft size={20} /></button>}
       <h1>{title}</h1>
       {right}
     </div>

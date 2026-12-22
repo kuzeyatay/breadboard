@@ -109,20 +109,20 @@ function chatTurns(conversationId: number, title: string, gardenSlug: string) {
 
 /** The viewer's kept (non-temporary) chats in one Garden, turn by turn. */
 export function readGardenChats(userId: number, clusterId: number, gardenSlug: string): GardenChat[] {
-  const chats = db.prepare(
-    `SELECT cs.id, cs.title, cs.conversation_id AS conversationId
-       FROM chat_sessions cs JOIN conversations c ON c.id = cs.conversation_id
-      WHERE cs.cluster_id = ? AND cs.user_id = ? AND COALESCE(c.temporary, 0) = 0
-      ORDER BY cs.updated_at DESC, cs.id DESC LIMIT 400`,
-  ).all(clusterId, userId) as Array<{ id: number; title: string | null; conversationId: number }>;
-  return chats.flatMap((chat) => {
-    const savedTitle = flat(chat.title ?? "");
+  return readChatRows(chatMarker(userId, clusterId), gardenSlug);
+}
+
+type ChatRevision = [id: number, conversationId: number, title: string | null, revision: number];
+
+function readChatRows(rows: ChatRevision[], gardenSlug: string): GardenChat[] {
+  return rows.flatMap(([id, conversationId, label]) => {
+    const savedTitle = flat(label ?? "");
     const firstQuestion = !savedTitle && (db.prepare(
       "SELECT content FROM conversation_messages WHERE conversation_id = ? AND role = 'user' ORDER BY order_index LIMIT 1",
-    ).get(chat.conversationId) as { content: string | null } | undefined)?.content;
+    ).get(conversationId) as { content: string | null } | undefined)?.content;
     const title = savedTitle || flat(firstQuestion || "").slice(0, 80);
-    const { turns, activityTimes } = chatTurns(chat.conversationId, title, gardenSlug);
-    return turns.length ? [{ id: chat.id, title, turns, activityTimes }] : [];
+    const { turns, activityTimes } = chatTurns(conversationId, title, gardenSlug);
+    return turns.length ? [{ id, title, turns, activityTimes }] : [];
   });
 }
 
@@ -134,13 +134,17 @@ function unit(values: readonly number[]): Float32Array {
   let norm = 0;
   for (const value of values) norm += value * value;
   const scale = norm > 0 ? 1 / Math.sqrt(norm) : 0;
-  return Float32Array.from(values, (value) => value * scale);
+  const result = new Float32Array(values.length);
+  for (let i = 0; i < values.length; i++) result[i] = values[i] * scale;
+  return result;
 }
 
+type TurnVector = readonly number[] | Float32Array;
+
 /** Centred unit vectors of every page and chapter, so a turn scores with dot products. */
-export function preparePages(pages: readonly ChatPageVector[]): { units: Unit[]; center: (vector: readonly number[]) => Float32Array } {
+export function preparePages(pages: readonly ChatPageVector[]): { units: Unit[]; center: (vector: TurnVector) => Float32Array } {
   const centering = embeddingCentering(pages);
-  const center = (vector: readonly number[]) => unit(centeredVector(vector, centering));
+  const center = (vector: TurnVector) => unit(centeredVector(vector, centering));
   const units: Unit[] = [];
   for (const page of pages) {
     units.push({ nodeId: page.nodeId, label: null, vector: center(page.embedding) });
@@ -174,7 +178,7 @@ export function chatSummary(chat: Pick<GardenChat, "title" | "turns">): string {
 export function addChatNodes(
   topology: ThoughtTopology,
   chats: readonly GardenChat[],
-  turnVectors: ReadonlyMap<number, readonly number[]>,
+  turnVectors: ReadonlyMap<number, TurnVector>,
   pages: ReturnType<typeof preparePages> | null,
 ): ThoughtTopology {
   if (chats.length === 0) return topology;
@@ -271,6 +275,12 @@ export function addChatNodes(
     });
   }
 
+  return appendChatNodes(topology, nodes, edges);
+}
+
+function appendChatNodes(topology: ThoughtTopology, nodes: TopologyNode[], edges: TopologyEdge[]): ThoughtTopology {
+  const root = topology.folders.find((folder) => folder.depth === 0);
+  if (!nodes.length || !root) return topology;
   return {
     ...topology,
     folders: [...topology.folders, {
@@ -289,13 +299,15 @@ export function addChatNodes(
 
 // --- Stored turn vectors -------------------------------------------------------
 
-function readTurnVectors(turns: readonly ChatTurn[], model: string): Map<number, number[]> {
-  const vectors = new Map<number, number[]>();
+function readTurnVectors(turns: readonly ChatTurn[], model: string): Map<number, Float32Array> {
+  const vectors = new Map<number, Float32Array>();
   const select = db.prepare("SELECT text_hash AS hash, vector FROM thought_topology_chat_turn_vectors WHERE message_id = ? AND model = ?");
   for (const turn of turns) {
     const row = select.get(turn.messageId, model) as { hash: string; vector: Buffer } | undefined;
     if (row && row.hash === stableHashText(turn.text)) {
-      vectors.set(turn.messageId, Array.from(new Float32Array(row.vector.buffer, row.vector.byteOffset, row.vector.byteLength / 4)));
+      const { vector } = row;
+      const data = vector.byteOffset % 4 === 0 ? vector : Uint8Array.from(vector);
+      vectors.set(turn.messageId, new Float32Array(data.buffer, data.byteOffset, data.byteLength / 4));
     }
   }
   return vectors;
@@ -305,26 +317,38 @@ function readTurnVectors(turns: readonly ChatTurn[], model: string): Map<number,
 export async function embedChatTurns(turns: readonly ChatTurn[]): Promise<number> {
   const settings = embeddingSettings();
   if (!settings.model) return 0;
-  const stored = readTurnVectors(turns, settings.model);
-  const missing = turns.filter((turn) => !stored.has(turn.messageId));
+  // The writer only needs the freshness marker. Avoid materializing all
+  // stored vectors a second time for the duration of a background pass.
+  const stored = db.prepare("SELECT text_hash FROM thought_topology_chat_turn_vectors WHERE message_id = ? AND model = ?").pluck();
+  const missing = turns.filter((turn) => stored.get(turn.messageId, settings.model) !== stableHashText(turn.text));
   const save = db.prepare(
     `INSERT INTO thought_topology_chat_turn_vectors (message_id, text_hash, model, vector) VALUES (?, ?, ?, ?)
      ON CONFLICT(message_id) DO UPDATE SET text_hash = excluded.text_hash, model = excluded.model, vector = excluded.vector`,
   );
-  for (let index = 0; index < missing.length; index += EMBED_BATCH) {
-    const batch = missing.slice(index, index + EMBED_BATCH);
-    const { vectors, model } = await embedTexts(batch.map((turn) => turn.text), settings, { timeoutMs: 120_000 });
+  const persist = db.transaction((batch: ChatTurn[], model: string, vectors: number[][]) => {
     batch.forEach((turn, offset) => {
       // The message may have been deleted while this batch embedded.
       try {
         save.run(turn.messageId, stableHashText(turn.text), model, Buffer.from(Float32Array.from(vectors[offset]).buffer));
       } catch {}
     });
+  });
+  for (let index = 0; index < missing.length; index += EMBED_BATCH) {
+    const batch = missing.slice(index, index + EMBED_BATCH);
+    const { vectors, model } = await embedTexts(batch.map((turn) => turn.text), settings, { timeoutMs: 120_000 });
+    persist(batch, model, vectors);
   }
   return missing.length;
 }
 
-const backfills = new Map<string, Promise<unknown>>();
+// Separate Next routes can load this module more than once for the same
+// database. They must not send the same Garden to the model concurrently.
+const processCaches = globalThis as typeof globalThis & {
+  __breadboardChatBackfills?: WeakMap<typeof db, Map<string, Promise<unknown>>>;
+};
+const byDatabase = (processCaches.__breadboardChatBackfills ??= new WeakMap());
+const backfills = byDatabase.get(db) ?? new Map<string, Promise<unknown>>();
+byDatabase.set(db, backfills);
 
 /** One background embedding pass per key at a time; failures are logged, never thrown. */
 function inBackground(key: string, work: () => Promise<unknown>): void {
@@ -367,11 +391,21 @@ function chatMarker(userId: number, clusterId: number) {
        JOIN conversations c ON c.id = cs.conversation_id
       WHERE cs.cluster_id = ? AND cs.user_id = ? AND COALESCE(c.temporary, 0) = 0
       ORDER BY cs.updated_at DESC, cs.id DESC LIMIT 400`,
-  ).raw().all(clusterId, userId);
+  ).raw().all(clusterId, userId) as ChatRevision[];
 }
 
 const pageCache = new Map<string, { mtimeMs: number; model: string; prepared: ReturnType<typeof preparePages> }>();
-const viewerCache = new Map<string, { signature: string; apply: (topology: ThoughtTopology) => ThoughtTopology }>();
+interface ChatMapEntry {
+  revision: ChatRevision;
+  node?: TopologyNode;
+  edges: TopologyEdge[];
+  missing: boolean;
+}
+
+// Keep only the rendered records. A completed embedding batch advances
+// the revisions of the affected chats, often just one of several hundred.
+// The text, turn vectors and page scoring matrix never enter this cache.
+const viewerCache = new Map<string, { source: string; signature: string; entries: Map<number, ChatMapEntry> }>();
 
 function remember<T>(entries: Map<string, T>, key: string, value: T, limit: number) {
   entries.delete(key);
@@ -415,33 +449,64 @@ export function withViewerChats(
     // Reading every message and scoring every turn costs ~1.3 s on EC 2's 71
     // chats; nothing changes between loads unless a message, a stored vector
     // or the map does, which this one aggregate query notices.
-    const marker = chatMarker(input.userId!, input.clusterId);
-    if (!marker.length) return topology;
-    const pages = topology.build.retrievalMode === "semantic-vector" ? preparedPages(input.gardenDir, input.loadCache) : null;
     const key = `${input.userId}:${input.clusterId}`;
-    const signature = JSON.stringify([marker, topology.sourceRevision, topology.build.generatedAt, pages?.mtimeMs ?? 0]);
-    const cached = viewerCache.get(key);
-    if (cached?.signature === signature) return cached.apply(topology);
-
-    const chats = readGardenChats(input.userId!, input.clusterId, input.gardenSlug);
-    const turns = chats.flatMap((chat) => chat.turns);
-    const vectors = pages ? readTurnVectors(turns, pages.model) : new Map<number, number[]>();
-    if (pages && vectors.size < turns.length && embeddingSettings().model === pages.model) {
-      inBackground(`garden:${key}`, () => embedChatTurns(turns));
+    const marker = chatMarker(input.userId!, input.clusterId);
+    if (!marker.length) {
+      viewerCache.delete(key);
+      return topology;
     }
-    const result = addChatNodes(topology, chats, vectors, pages?.prepared ?? null);
-    const added = {
-      folders: result.folders.slice(topology.folders.length),
-      nodes: result.nodes.slice(topology.nodes.length),
-      edges: result.edges.slice(topology.edges.length),
-    };
-    remember(viewerCache, key, {
-      signature,
-      apply: (base) => added.nodes.length
-        ? { ...base, folders: [...base.folders, ...added.folders], nodes: [...base.nodes, ...added.nodes], edges: [...base.edges, ...added.edges] }
-        : base,
-    }, 24);
-    return result;
+    const pages = topology.build.retrievalMode === "semantic-vector" ? preparedPages(input.gardenDir, input.loadCache) : null;
+    const source = JSON.stringify([input.gardenDir, input.gardenSlug, topology.sourceRevision, topology.build.generatedAt,
+      topology.build.retrievalMode, topology.build.threshold, pages?.mtimeMs, pages?.model]);
+    const cached = viewerCache.get(key);
+    const signature = JSON.stringify(marker);
+    const prior = cached?.source === source ? cached.entries : undefined;
+    const entries = new Map<number, ChatMapEntry>();
+    const changed: ChatRevision[] = [];
+    const backfillKey = `garden:${key}`;
+    const filling = backfills.has(backfillKey);
+    const since = Date.now() - 7 * 86400000;
+    for (const row of marker) {
+      const [id, conversation, title, revision] = row;
+      const old = prior?.get(id);
+      if (old && old.revision[1] === conversation && old.revision[2] === title &&
+          old.revision[3] === revision && (!old.missing || filling || cached?.signature === signature) &&
+          (old.node?.activityTimes?.[0] ?? Infinity) >= since) {
+        entries.set(id, old);
+      } else {
+        changed.push(row);
+        entries.set(id, { revision: row, edges: [], missing: false });
+      }
+    }
+    if (changed.length) {
+      const chats = readChatRows(changed, input.gardenSlug);
+      const turns = chats.flatMap((chat) => chat.turns);
+      const vectors = pages ? readTurnVectors(turns, pages.model) : new Map<number, Float32Array>();
+      const canFill = pages && vectors.size < turns.length && embeddingSettings().model === pages.model;
+      if (canFill && !filling) {
+        const missing = turns.filter((turn) => !vectors.has(turn.messageId));
+        inBackground(backfillKey, () => embedChatTurns(missing));
+      }
+      const result = addChatNodes(topology, chats, vectors, pages?.prepared ?? null);
+      const bySource = new Map<string, ChatMapEntry>();
+      for (const [index, chat] of chats.entries()) {
+        const entry = entries.get(chat.id)!;
+        const node = result.nodes[topology.nodes.length + index];
+        if (!node) continue;
+        entry.node = node;
+        entry.missing = !!canFill && chat.turns.some((turn) => !vectors.has(turn.messageId));
+        bySource.set(node.id, entry);
+      }
+      for (const edge of result.edges.slice(topology.edges.length)) bySource.get(edge.source)?.edges.push(edge);
+    }
+    remember(viewerCache, key, { source, signature, entries }, 24);
+    const nodes: TopologyNode[] = [];
+    const edges: TopologyEdge[] = [];
+    for (const entry of entries.values()) {
+      if (entry.node) nodes.push(entry.node);
+      edges.push(...entry.edges);
+    }
+    return appendChatNodes(topology, nodes, edges);
   } catch (error) {
     console.warn(`[topology-chats] skipped for ${input.gardenSlug}: ${error instanceof Error ? error.message : String(error)}`);
     return topology;
@@ -508,7 +573,7 @@ export function* crossGardenChatSteps(
       }
       const found: CrossGardenChatLink[] = [];
       for (const chat of readGardenChats(userId, source.clusterId, source.slug)) {
-        const vectorsByModel = new Map<string, Map<number, number[]>>();
+        const vectorsByModel = new Map<string, Map<number, Float32Array>>();
         const best = new Map<string, CrossGardenChatLink>();
         for (const target of targets) {
           if (target.slug === source.slug) continue;

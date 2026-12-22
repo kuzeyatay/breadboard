@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import net from "node:net";
-import { ServiceLifecycle, waitForServiceReady, type ServiceStartup } from "../service-lifecycle.ts";
+import { canReuseService, ServiceLifecycle, waitForServiceReady, type ServiceStartup } from "../service-lifecycle.ts";
 import path from "node:path";
 import {
   currentProject,
@@ -224,8 +224,11 @@ export async function ensureService(): Promise<OpenscienceService> {
   return lifecycle.ensure(preparedConfiguration().fingerprint, async startup => {
     const configuration = preparedConfiguration();
     const existing = runtimeGlobal.__breadboardOpenscienceService;
-    if (existing && existing.configFingerprint === configuration.fingerprint) return currentService() as OpenscienceService;
     if (existing) {
+      const usable = existing.configFingerprint === configuration.fingerprint &&
+        await canReuseService(existing.child, startup.signal, existing.baseUrl);
+      startup.signal.throwIfAborted();
+      if (usable && runtimeGlobal.__breadboardOpenscienceService === existing) return currentService() as OpenscienceService;
       runtimeGlobal.__breadboardOpenscienceService = null;
       await lifecycle.retire([existing.child]);
       startup.signal.throwIfAborted();

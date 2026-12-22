@@ -71,8 +71,12 @@ app.whenReady().then(async () => {
   const browserSession = session.fromPartition(BROWSER_SESSION_PARTITION);
   tls.trust(browserSession);
   tls.trust(session.defaultSession);
+  // The main browser partition already reserves onHeadersReceived for PDF
+  // handoff. Exercise ad blocker attachment on a fresh session in isolation.
+  const headersSession = session.fromPartition("fixture-adblock-headers");
+  tls.trust(headersSession);
   let headerCalls = 0;
-  browserSession.webRequest.onHeadersReceived((details, callback) => { headerCalls++; callback({ responseHeaders: details.responseHeaders }); });
+  headersSession.webRequest.onHeadersReceived((details, callback) => { headerCalls++; callback({ responseHeaders: details.responseHeaders }); });
   const loading = path.join(dir, "loading.html"); fs.writeFileSync(loading, "<!doctype html>");
   const preload = path.resolve(__dirname, "../../dist/preload/preload.js");
   const manager = new TabManager({
@@ -80,6 +84,9 @@ app.whenReady().then(async () => {
     loadingHtmlPath: () => loading, recoveryHtmlPath: () => loading, theme: () => "dark",
     openWindow: () => {}, browserExtensionsConfigDir: dir, log: console.log,
   });
+  manager.browserAdBlocker.attachSession(headersSession);
+  await (await headersSession.fetch(article)).text();
+  assert.ok(headerCalls > 0, "attaching the ad blocker preserves an existing headers hook");
   manager.setBrowserUrl(origin + "/browser");
   const window = new BrowserWindow({ show: false, width: 1000, height: 750, webPreferences: { preload, contextIsolation: true, sandbox: true } });
   manager.attach(window);
@@ -92,7 +99,6 @@ app.whenReady().then(async () => {
   const chrome = await until(() => webContents.getAllWebContents().find(c => c.getURL() === origin + "/browser" && !c.isLoading()), "browser controls");
   const result = contents => contents.executeJavaScript("({ads:!!window.adsLoaded, tracker:!!window.trackerLoaded, content:!!window.contentLoaded})");
   assert.deepEqual(await result(page), { ads: false, tracker: false, content: true });
-  assert.ok(headerCalls > 0, "existing headers hook stays installed");
   const state = () => manager.stateFor(chrome).tabs.find(tab => tab.id === manager.stateFor(chrome).activeId).browser.adBlock;
   assert.equal(state().available, true);
   assert.equal(state().blocked, 2);

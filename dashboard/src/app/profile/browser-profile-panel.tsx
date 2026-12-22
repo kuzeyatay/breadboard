@@ -52,7 +52,7 @@ export default function BrowserProfilePanel() {
     };
   }, [read, tabs?.activeId, tabs?.tabs.length]);
 
-  async function act(action: "open" | "reset") {
+  async function act(action: "open" | "reset", site = url) {
     const control = browserSignInsControl();
     if (!control || busy) return;
     setBusy(true);
@@ -60,9 +60,9 @@ export default function BrowserProfilePanel() {
     try {
       if (action === "open") {
         let address: string | undefined;
-        if (url.trim()) {
+        if (site.trim()) {
           try {
-            const value = url.trim();
+            const value = site.trim();
             const parsed = new URL(/^[a-z][a-z\d+.-]*:/i.test(value) ? value : `https://${value}`);
             if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error();
             address = parsed.toString();
@@ -100,8 +100,8 @@ export default function BrowserProfilePanel() {
       </header>
 
       <p className="text-xs leading-5 text-gray-400">
-        Open Breadboard&apos;s browser and sign into the sites you want to use. Your sign-ins stay
-        on this device and are shared with agents working in Breadboard&apos;s browser.
+        Use a saved login or type your password on the website. Close the sign-in tab when
+        you’re done. Bread can then use that account on this device. Keep passwords out of chat.
       </p>
 
       {!available ? (
@@ -131,8 +131,24 @@ export default function BrowserProfilePanel() {
             </div>
           )}
 
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            {[
+              ["Outlook for work or school", "https://outlook.office.com/mail/"],
+              ["Personal Outlook", "https://outlook.live.com/mail/"],
+            ].map(([label, site]) => (
+              <button key={site} type="button" disabled={busy || !canOpen}
+                onClick={() => void act("open", site)}
+                className="neu-surface rounded-xl border border-gray-800 px-3 py-2 text-xs font-medium text-white transition hover:border-gray-700 disabled:opacity-50">
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="mt-2 text-xs leading-5 text-gray-500">
+            If you enable Outlook previews, keep your inbox open in a regular Breadboard tab.
+            Bread skips the sign-in tab and private windows.
+          </p>
           <label className="mt-4 block">
-            <span className="text-[11px] font-medium text-gray-500">Open at (optional)</span>
+            <span className="text-[11px] font-medium text-gray-500">Other website</span>
             <input
               value={url}
               onChange={(event) => setUrl(event.target.value)}

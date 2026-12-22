@@ -7,7 +7,16 @@ import { readSettingsJson } from "./settings-json";
 // Chromium reads the process limit before the main script runs. Passing
 // these at process creation also keeps startup and relaunch in sync.
 const managed = "--breadboard-memory-saver";
-const flags = ["--enable-low-end-device-mode", "--renderer-process-limit=6", "--js-flags=--optimize-for-size"];
+// Low-end mode can quantize CSS tiles to four bits per channel. Keep the
+// memory policy without dithering gradients, translucent panels and icons.
+const fullColor = "--disable-rgba-4444-textures";
+// Low-end mode alone limits each shared V8 heap to ~259 MiB in Electron 43.
+// Several tabs can hit that ceiling together even with ample system memory.
+// Allow short bursts without reserving the space up front. V8 still optimizes
+// for size and the idle sweep retains the previous soft threshold.
+const legacyHeap = "--js-flags=--optimize-for-size";
+const sharedHeap = legacyHeap + " --max-old-space-size=768";
+const flags = ["--enable-low-end-device-mode", "--renderer-process-limit=6", sharedHeap, fullColor];
 const overrides = /^--(?:renderer-process-limit|process-per-site|js-flags|(?:enable|disable)-low-end-device-mode)(?:=|$)/;
 
 // This file lives alongside the GPU startup preferences. The runtime config
@@ -34,18 +43,23 @@ export class MemorySaver {
     return { enabled: this.enabled, active: flags.every(flag => this.args.includes(flag)) };
   }
 
-  // Direct executable launches have no development launcher. Only an
-  // unmarked launch without a custom Chromium policy can bootstrap once.
+  // Direct executable launches have no development launcher. Bootstrap once,
+  // including when a previous build relaunches us with its managed switches.
   needsBootstrap(): boolean {
-    return this.enabled && !this.args.includes(managed) && !this.args.some(arg => overrides.test(arg));
+    if (!this.enabled) return false;
+    if (!this.args.includes(managed)) return !this.args.some(arg => overrides.test(arg));
+    return this.args.includes(legacyHeap) && !this.args.some(arg => arg.startsWith("--js-flags=") && arg !== legacyHeap);
   }
 
   launchArgs(): string[] {
-    if (this.needsBootstrap()) return [...this.args, managed, ...flags];
-    if (this.args.includes(managed) && !this.enabled) {
-      return this.args.filter(arg => arg !== managed && !flags.includes(arg));
+    if (!this.args.includes(managed)) return this.needsBootstrap() ? [...this.args, managed, ...flags] : [...this.args];
+    if (!this.enabled) {
+      return this.args.filter(arg => arg !== managed && arg !== legacyHeap && !flags.includes(arg));
     }
-    return [...this.args];
+    const args = this.args.filter(arg => arg !== legacyHeap);
+    if (this.needsBootstrap()) args.push(sharedHeap);
+    if (!args.includes(fullColor)) args.push(fullColor);
+    return args;
   }
 
   save(enabled: boolean): MemorySaverState {

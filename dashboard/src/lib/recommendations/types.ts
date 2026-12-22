@@ -34,6 +34,8 @@ export interface RecommendationEvidence {
   };
   /** Explicit topical matches, not an assumption that captured work is unfinished. */
   relatedIds?: string[];
+  /** Prepared locally. Only the short proposal may leave the private reader. */
+  connectionAction?: { label: string; prompt: string; priority: number };
 }
 
 export interface Recommendation {
@@ -103,10 +105,13 @@ export function parseRecommendations(value: unknown, evidence: readonly Recommen
     if (!text || seen.has(text.toLowerCase())) return [];
     seen.add(text.toLowerCase());
     const voice = parseVoiceOpener(item.voice);
-    const reason = cardReason(item.reason, sourceIds.map(id => known.get(id)!));
+    const records = sourceIds.map(id => known.get(id)!);
+    const prepared = records.find(r=>r.connectionAction);
+    if (prepared && (sourceIds.length !== 1 || text !== prepared.connectionAction!.prompt)) return [];
+    const reason = prepared?.summary ?? cardReason(item.reason, records);
     return [{ id: sourceIds.join('|'), prompt: text, sourceIds, ...(voice ? { voice } : {}),
       ...(reason && reason !== text ? { reason } : {}),
-      sourceLabel: [...new Set(sourceIds.map(id => { const item = known.get(id)!; return item.source === 'connection' ? item.title : SOURCE_LABELS[item.source]; }))].join(' · ') }];
+      sourceLabel: [...new Set(records.map(item => item.connectionAction?.label ?? (item.source === 'connection' ? item.title : SOURCE_LABELS[item.source])))].join(' · ') }];
   }).slice(0, limit);
 }
 
@@ -130,7 +135,7 @@ export function recommendationBasis(card: Pick<Recommendation, 'sourceIds'>, kno
   if (!sources.length || sources.some(item => !item)) return null;
   // The card API returns this key. Fingerprint content without copying mail
   // snippets and conversation excerpts into the response or persisted board.
-  const content = JSON.stringify(sources.map(item => [item!.id, item!.title, item!.summary, item!.sender, item!.calendarAttachment, item!.attachmentNames, item!.calendar, item!.timestamp]));
+  const content = JSON.stringify(sources.map(item => [item!.id, item!.title, item!.summary, item!.sender, item!.calendarAttachment, item!.attachmentNames, item!.calendar, item!.timestamp, item!.connectionAction]));
   let hash = 2166136261;
   for (let i = 0; i < content.length; i++) hash = Math.imul(hash ^ content.charCodeAt(i), 16777619);
   return hash.toString(36);
@@ -141,7 +146,9 @@ interface ScoredRecommendation { item: Recommendation; family: string; score: nu
 function scoreRecommendation(item: Recommendation, known: ReadonlyMap<string, RecommendationEvidence>, context: RecommendationContext): ScoredRecommendation {
   const sources = item.sourceIds.map(id => known.get(id)!).sort((a, b) => recommendationPriority(b, context) - recommendationPriority(a, context));
   const source = sources[0];
-  const family = source.source === 'outlook' ? 'gmail' : source.source === 'calendar' ? (source.calendar?.kind ?? 'event') : source.source;
+  const app = source.connectionAction?.label.split(' · ')[0].toLowerCase();
+  const family = app === 'outlook' || source.source === 'outlook' ? 'gmail' : app ??
+    (source.source === 'calendar' ? (source.calendar?.kind ?? 'event') : source.source);
   const priority = recommendationPriority(source, context);
   const reason = context.surface === 'web-search' && source.source === 'recall'
     ? `Recall suggested this because you recently viewed “${source.title}”.`
@@ -149,7 +156,8 @@ function scoreRecommendation(item: Recommendation, known: ReadonlyMap<string, Re
   const connections = sources.length > 1 ? evidenceConnections(sources) : [];
   // Extra citations alone don't make a card any better. Reward a connection
   // that changes a decision without labelling that decision more urgent.
-  const bonus = connections[0]?.relation === 'subject-and-overlap' ? 26 :
+  const bonus = source.connectionAction && (source.relatedIds?.length ?? 0) > 1 ? 16 :
+    connections[0]?.relation === 'subject-and-overlap' ? 26 :
     connections.length ? 12 + Math.min(6,connections[0].weight) : 0;
   const value = context.surface === 'web-search' ? (sources.length > 1 ? 8 : 0)
     : source.lesson ? 0 : promptValue(item.prompt, sources);
@@ -182,12 +190,20 @@ export function selectRecommendations(candidates: readonly Recommendation[], evi
   const pool = candidates.filter(applies).map(item => scoreRecommendation(item, known, context));
   // A new email can turn two independent cards already on screen into one
   // better task. The ordinary one-slot replacement cannot merge those cards.
-  const syntheses = pool.filter(candidate => candidate.item.sourceIds.length > 1)
+  // A checked cross-app action uses a single opaque identifier. Count the
+  // exact records it supersedes here, without exposing them as citations.
+  const support = (item: Recommendation) => item.sourceIds.flatMap(id=>{
+    const row=known.get(id);
+    return row?.connectionAction ? [id,...row.relatedIds??[]] : [id];
+  });
+  const syntheses = pool.filter(candidate => support(candidate.item).length > 1)
     .sort((a, b) => b.score - a.score);
   for (const candidate of syntheses) {
+    const replaces = support(candidate.item);
+    const checked = candidate.item.sourceIds.some(id=>known.get(id)?.connectionAction);
     const covered = slots.filter(slot => overlaps(candidate, [slot]));
-    if (!covered.length || !covered.every(slot => (!candidate.item.fallback || slot.item.fallback) && candidate.score > slot.score &&
-      slot.item.sourceIds.every(id => candidate.item.sourceIds.includes(id)))) continue;
+    if (!covered.length || !covered.every(slot => (checked || !candidate.item.fallback || slot.item.fallback) && candidate.score > slot.score &&
+      slot.item.sourceIds.every(id => replaces.includes(id)))) continue;
     slots.splice(slots.indexOf(covered[0]), 1, candidate);
     for (const slot of covered.slice(1)) slots.splice(slots.indexOf(slot), 1);
   }
@@ -208,7 +224,7 @@ export function selectRecommendations(candidates: readonly Recommendation[], evi
     slots[weakest] = challenger.item;
   }
   return slots.map(slot => ({ ...slot.item, score: slot.score,
-    conversationId: slot.item.sourceIds.map(id => known.get(id)).find(source => source?.source === 'chat')?.conversationId,
+    conversationId: slot.item.sourceIds.map(id => known.get(id)).find(source => source?.source === 'chat' || source?.connectionAction)?.conversationId,
     basis: recommendationBasis(slot.item, known) ?? undefined }));
 }
 

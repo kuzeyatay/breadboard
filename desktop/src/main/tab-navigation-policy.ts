@@ -6,7 +6,8 @@ export function tabScreen(url: URL): string {
   const [first = "", second, third, fourth] = url.pathname.split("/").filter(Boolean);
   if ((first === "gardens" && second && third === "pdf" && fourth)
     || ((first === "artifacts" || first === "attachments") && second && third === "pdf")) return "pdf";
-  return first || "dashboard";
+  // "/", /new-tab and /dashboard all forward to /terminal: one screen.
+  return !first || first === "new-tab" || first === "dashboard" ? "terminal" : first;
 }
 
 export function isSameTabScreen(current: string, destination: string): boolean {

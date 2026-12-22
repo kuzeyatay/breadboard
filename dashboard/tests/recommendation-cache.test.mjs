@@ -19,13 +19,14 @@ async function fixture(t) {
     '../db.ts': `const f=()=>globalThis.recommendationCacheFixture;
       export default {
         exec:sql=>{ if(!f().shownDb) throw Error('no store'); return f().shownDb.exec(sql); },
-        prepare:sql=>f().shownDb&&/recommendation_shown_cards/.test(sql)?f().shownDb.prepare(sql):({get:()=>f().allowedGarden}),
+        prepare:sql=>f().shownDb&&/recommendation_shown_cards/.test(sql)?f().shownDb.prepare(sql):
+          ({get:()=>/SELECT sources FROM initiative_settings/.test(sql)?{sources:JSON.stringify(f().sources??{})}:f().allowedGarden}),
       };`,
     '../hermes/route-core.ts': 'export class ApiError extends Error {constructor(status,code,message){super(message);this.status=status;}}',
     '../hermes/runtime-store.ts': 'export const getHermesUserSettings=()=>({composerSwitches:{personalize:globalThis.recommendationCacheFixture.personalize},defaultModel:"test",fallbackModel:"test"});',
     '../recall/settings.ts': 'export const getRecallSettings=()=>({agentAccess:globalThis.recommendationCacheFixture.recall});',
-    './sources.ts': `export const readRecommendationEvidence=async(user,context)=>{
-      const s=globalThis.recommendationCacheFixture;s.reads.push({user,context});
+    './sources.ts': `export const readRecommendationEvidence=async(user,context,options)=>{
+      const s=globalThis.recommendationCacheFixture;s.reads.push({user,context,options});
       if(s.holdRead)await s.holdRead;
       return s.evidence ?? [{id:'chat:'+user,source:'chat',title:'Work '+user,summary:'',gardenSlug:context.gardenSlug}];
     };`,
@@ -40,9 +41,9 @@ async function fixture(t) {
       b.onResolve({filter:/.*/},args=>Object.hasOwn(mocks,args.path)?{path:args.path,namespace:'fixture'}:undefined);
       b.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:mocks[args.path],loader:'js'}));
     }}]});
-  const module={exports:{}};
-  new Function('module','exports','require',built.outputFiles[0].text)(module,module.exports,createRequire(import.meta.url));
-  return {state, ...module.exports};
+  const bundled={exports:{}};
+  new Function('module','exports','require',built.outputFiles[0].text)(bundled,bundled.exports,createRequire(import.meta.url));
+  return {state, ...bundled.exports};
 }
 
 test('recommendations share reads across surfaces but never across accounts or gardens', async t=>{
@@ -55,6 +56,29 @@ test('recommendations share reads across surfaces but never across accounts or g
   await assert.rejects(f.recommendationsForUser(1,{gardenSlug:'private'}),{status:403});
   f.state.personalize=false;assert.deepEqual(await f.recommendationsForUser(1,{}),[]);
   assert.equal(f.state.reads.length,3);
+});
+
+test('only the personal board requests deeper checks and source changes cancel in-flight reads',async t=>{
+  const f=await fixture(t);let release;
+  f.state.sources={drive:true,mailFiles:true,connectedTasks:true,appIdeas:false,unknown:true};
+  await f.recommendationEvidence(1,{});
+  assert.equal(f.state.reads.at(-1).options.connectedCards,false);
+  f.state.holdRead=new Promise(resolve=>{release=resolve;});
+  const pending=f.recommendationsForUser(1,{});
+  const {options}=f.state.reads.at(-1);
+  assert.equal(options.connectedCards,true);
+  assert.deepEqual(options.sources,{drive:true,mailFiles:true,connectedTasks:true,appIdeas:false});
+  f.state.sources={projects:false,mail:false,tasks:false,chats:false};
+  release();
+  assert.deepEqual(await pending,[]);
+  assert.equal(f.state.generates,0);
+  await f.recommendationsForUser(1,{});
+  assert.deepEqual(f.state.reads.at(-1).options.sources,f.state.sources);
+  assert.equal(f.state.generates,1);
+  for (const context of [{pageTitle:"Study guide"},{gardenSlug:"physics"},{surface:"web-search"}]) {
+    await f.recommendationsForUser(1,context);
+    assert.equal(f.state.reads.at(-1).options.connectedCards,false);
+  }
 });
 
 test('three-minute refresh rereads evidence and hands back the cards on screen, separately for each user',async t=>{

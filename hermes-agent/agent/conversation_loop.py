@@ -1202,6 +1202,10 @@ def run_conversation(
         from agent.agent_runtime_helpers import repair_message_sequence_with_cursor
         repaired_seq = repair_message_sequence_with_cursor(agent, messages)
         if repaired_seq > 0:
+            # Repair can move the user's row, including when a model-change
+            # marker and this question were merged. Inject this turn's context
+            # at the surviving row on every pass of the tool loop.
+            current_turn_user_idx = agent._persist_user_message_idx
             request_logger.info(
                 "Repaired %s message-alternation violations before request (session=%s)",
                 repaired_seq,

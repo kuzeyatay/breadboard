@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "ChatGPT visuals for Quartz",
+  "version": "1.2.2",
+  "description": "Copy a ChatGPT answer with its inline visualizations and paste it into a Breadboard Quartz note.",
+  "action": {
+    "default_title": "Copy a ChatGPT answer to Quartz",
+    "default_popup": "popup.html"
+  },
+  "permissions": ["scripting"],
+  "host_permissions": ["https://chatgpt.com/*", "https://chat.openai.com/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://chatgpt.com/*", "https://chat.openai.com/*"],
+      "js": ["plot-tools.js", "copy.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    }
+  ]
+}

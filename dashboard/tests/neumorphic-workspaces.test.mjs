@@ -54,7 +54,8 @@ test("Terminal and Garden retain their existing mechanics while using the shared
   const terminalSidebar = source("../src/app/components/hermes/terminal-sidebar.tsx");
   const panelDock = source("../src/app/components/hermes/side-panel-dock.tsx");
 
-  assert.match(terminal, /bb-neu-tray[\s\S]*fixed inset-x-0 bottom-0/);
+  // The bottom dock sits at the foot of its full-window frame (DockFrame).
+  assert.match(terminal, /bb-neu-tray[\s\S]*pointer-events-auto absolute inset-x-0 bottom-0/);
   // The rail is its own component now, and a little wider than the old one.
   // Collapsed it keeps a narrow column of icons rather than leaving the layout
   // — the two widths below are the fallback for a surface that mounts the rail
@@ -170,9 +171,9 @@ test("artifact cards use raised containers and recessed preview material", () =>
 test("composer image attachments use large responsive previews", () => {
   const composer = source("../src/app/components/assistant-composer.tsx");
 
-  assert.match(composer, /h-36 w-36[\s\S]*?sm:h-44 sm:w-44/);
+  assert.match(composer, /group relative \$\{COMPOSER_ATTACHMENT_TILE_SIZE\}/);
   assert.doesNotMatch(composer, /group relative h-16 w-16/);
-  assert.match(composer, /right-1\.5 top-1\.5 flex h-7 w-7/);
+  assert.match(composer, /right-1\.5 top-1\.5 flex h-6 w-6/);
   assert.match(composer, /onClick=\{\(\) => openLightbox\(index\)\}/);
   assert.match(composer, /onClick=\{\(\) => onRemoveAttachment\(index\)\}/);
 });

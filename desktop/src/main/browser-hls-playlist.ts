@@ -20,7 +20,34 @@ export function isHlsResponse(url: string, contentType = ''): boolean {
   } catch { return false; }
 }
 
-export interface HlsRange { offset: number; length: number }
+const MP4_CHUNK_BYTES = 8 * 1024 * 1024;
+
+export function browserMp4Size(url: string, mime: string, contentRange: string, contentLength: string, status: number): number | undefined {
+  if (!/^video\/mp4(?:;|$)/i.test(mime.trim()) || !/\.mp4$/i.test(new URL(hlsUrl(url)).pathname)) return undefined;
+  const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(contentRange);
+  const size = status === 206 && range && Number(range[1]) <= Number(range[2]) && Number(range[2]) < Number(range[3])
+    ? Number(range[3]) : status === 200 && /^\d+$/.test(contentLength) ? Number(contentLength) : 0;
+  // Individual fragmented-MP4 media segments are not original video files.
+  return Number.isSafeInteger(size) && size >= 16 * 1024 * 1024 && size <= 32 * 1024 ** 3 ? size : undefined;
+}
+
+export async function writeBrowserMp4(url: string, size: number, fetch: HlsFetch, write: (bytes: Buffer) => Promise<void>,
+  progress: (bytes: number, completed: number, total: number) => void, signal: AbortSignal): Promise<void> {
+  const count = Math.ceil(size / MP4_CHUNK_BYTES);
+  for (let index = 0; index < count; index++) {
+    signal.throwIfAborted();
+    const offset = index * MP4_CHUNK_BYTES;
+    const length = Math.min(MP4_CHUNK_BYTES, size - offset);
+    const { bytes } = await fetch(url, length, { offset, length, size });
+    if (bytes.length !== length || (!index && bytes.toString("ascii", 4, 8) !== "ftyp")) {
+      throw new Error("The browser did not receive a complete MP4 file.");
+    }
+    await write(bytes);
+    progress(offset + length, index + 1, count);
+  }
+}
+
+export interface HlsRange { offset: number; length: number; size?: number }
 export interface HlsKey { url: string; iv?: Buffer }
 export interface HlsPart { url: string; range?: HlsRange; key?: HlsKey; sequence: number }
 export interface HlsMedia { kind: 'media'; parts: HlsPart[]; init?: HlsPart; duration: number; extension: 'ts' | 'mp4' }

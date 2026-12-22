@@ -1,6 +1,7 @@
 "use client";
 
 import { pageWorkAllowed, presentedInterval } from "@/lib/presented-work";
+import { DECISIONS_MODEL } from "@/lib/ai-models";
 import { normalizeUnifiedWorkflowDispatch, parseUnifiedWorkflowCommand } from "@/lib/workflows/unified-command.ts";
 
 import { watchLegacyDocumentAssistantHistory } from "@/lib/document-assistant-history-client";
@@ -21,6 +22,8 @@ import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactElement,
+  type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
 import { whenGreetingsSettled } from "@/app/components/use-greeting-typewriter";
@@ -699,6 +702,33 @@ type DockMeasurements = { collapsed: number; openTarget: number };
 function prefersReducedMotion(): boolean {
   if (typeof window === "undefined") return false;
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/**
+ * The bottom dock glides inside this full-window frame instead of moving
+ * itself. The frame is always promoted (`.bb-terminal-dock-frame`), so a glide
+ * only animates a transform the compositor already has. When the dock took
+ * will-change and a transition at the start of every glide, its compositing
+ * changed each time, and with Memory Saver on the chat rail went blank for a
+ * moment at the start of every open and close.
+ *
+ * The frame covers exactly the viewport, so the fixed menus and dialogs inside
+ * the dock still land where the viewport places them. Promoting the dock itself
+ * would have made the dock their containing block. A drawer has no glide, and
+ * its styles select the dock as a direct child of its panel, so it gets no frame.
+ */
+function DockFrame({ enabled, frameRef, style, children }: {
+  enabled: boolean;
+  frameRef: RefObject<HTMLDivElement | null>;
+  style: CSSProperties;
+  children: ReactElement;
+}) {
+  if (!enabled) return children;
+  return (
+    <div ref={frameRef} data-terminal-dock-frame className="bb-terminal-dock-frame" style={style}>
+      {children}
+    </div>
+  );
 }
 
 type HealthState = {
@@ -1583,8 +1613,8 @@ function RuntimeTerminal({
   );
   const session = useAgentSession("dashboard_terminal", sessionCreateOptions);
   const router = useRouter();
-  const { begin: beginAttachmentPreparation, busy: extractingAttachments, error: attachmentUploadError } =
-    useAttachmentPreparation(session.sessionId);
+  const attachmentPreparation = useAttachmentPreparation(session.sessionId);
+  const { begin: beginAttachmentPreparation } = attachmentPreparation;
   const inlineQuestions = useInlineAgentQuestions({
     sessionId: session.sessionId,
     messages: session.messages,
@@ -6769,10 +6799,11 @@ const launchCareerOpsRun = useCallback(
       // their run to whichever conversation is selected when they start.
       if (session.loadingSession) return;
       let text = (textOverride ?? input).trim();
-      const planChat = routesToPlanChat(text, session.messages);
+      // Decision questions can describe actions without authorizing them.
+      const keepInChat = (voice?.model ?? model) === DECISIONS_MODEL || routesToPlanChat(text, session.messages);
       let workflowPlanning = false;
       try {
-        if (!planChat) {
+        if (!keepInChat) {
           text = normalizeUnifiedWorkflowDispatch(text);
           workflowPlanning = Boolean(parseUnifiedWorkflowCommand(text));
         }
@@ -6790,7 +6821,7 @@ const launchCareerOpsRun = useCallback(
       }
       // The one Video capability picks the engine that fits and sends the brief
       // as that engine's own command, so its launcher below runs unchanged.
-      const videoRoute = !planChat && videoCapabilityRoute(text, {
+      const videoRoute = !keepInChat && videoCapabilityRoute(text, {
         hasVideo: chatAttachments.some((attachment) => attachment.type === "video"),
       });
       if (videoRoute) {
@@ -6802,7 +6833,7 @@ const launchCareerOpsRun = useCallback(
       // they have their own deterministic server planner before the generic
       // cron parser. The planner is intentionally narrow and typo-tolerant:
       // “remind my classes and hour erlier today” is a supported request.
-      const calendarReminder = !planChat && textOverride === undefined && chatAttachments.length === 0
+      const calendarReminder = !keepInChat && textOverride === undefined && chatAttachments.length === 0
         ? parseCalendarReminderRequest(text)
         : null;
       if (calendarReminder) {
@@ -6852,7 +6883,7 @@ const launchCareerOpsRun = useCallback(
       // instead of a message. The gate is deliberately narrow — see
       // parseExplicitHookRequest — and covers only the triggers Breadboard
       // fires itself; a webhook's URL and secret belong in the Hooks panel.
-      const hookRequest = !planChat && textOverride === undefined && chatAttachments.length === 0
+      const hookRequest = !keepInChat && textOverride === undefined && chatAttachments.length === 0
         ? parseExplicitHookRequest(text)
         : null;
       if (hookRequest) {
@@ -6906,7 +6937,7 @@ const launchCareerOpsRun = useCallback(
       // branches below are a priority cascade, so without this a second runtime
       // agent or a stacked skill would be silently swallowed into the winner's
       // task string instead of being reported.
-      const conflict = !planChat && findCapabilityConflict({
+      const conflict = !keepInChat && findCapabilityConflict({
         text,
         surface: "dashboard_terminal",
         attachmentCount: chatAttachments.length,
@@ -6918,7 +6949,7 @@ const launchCareerOpsRun = useCallback(
       }
       // A workflow has its own planner; a previously selected specialist must
       // not consume its request or files before it reaches that planner.
-      if (!workflowPlanning && !planChat) {
+      if (!workflowPlanning && !keepInChat) {
       const paperTask = taskFromPaperOrchestraCommand(text);
       if (paperTask !== null) {
         if (paperOrchestra.launching) return;
@@ -7500,7 +7531,7 @@ if (careerOpsAgent) {
             : attachmentOnlyMessageText(pendingAttachments)
       );
       // Capture the page now, before the reader scrolls or navigates away.
-      const sentPage = browserPage && !voice ? browserPage.title : null;
+      const sentPage = model !== DECISIONS_MODEL && browserPage && !voice ? browserPage.title : null;
       // Where the page card reopens it; private browsing keeps no address.
       const sentPageUrl = sentPage && !privateBrowser ? webPageUrl(viewingWebsiteUrl) : undefined;
       const sentWebPage = sentPage ? { title: sentPage, ...(sentPageUrl ? { url: sentPageUrl } : {}) } : null;
@@ -8532,19 +8563,18 @@ if (careerOpsAgent) {
 
   const addAttachmentFiles = useCallback(async (files: File[]) => {
     if (files.length === 0) return;
-    const preparation = beginAttachmentPreparation();
+    const preparation = beginAttachmentPreparation(files);
     let errors: string[] = [];
     // Clear the previous result before reporting this batch's progress.
     setAttachmentStatus("");
     try {
       const result = await extractChatAttachments(files, {
         allowVideo: true,
-        onStatus: (status) => { if (preparation.isCurrent()) setAttachmentStatus(status); },
       });
       errors = result.errors;
       if (!preparation.isCurrent()) return;
       setChatAttachments((current) => [...current, ...result.attachments]);
-      setAttachmentStatus([...result.errors, ...result.warnings].join(" · "));
+      setAttachmentStatus(result.warnings.join(" · "));
       // Optional indexing also runs on the turn path. It must not keep an
       // already uploaded and readable file in the composer's loading state.
       void distillAttachments(result.attachments).catch(() => undefined);
@@ -8574,15 +8604,12 @@ if (careerOpsAgent) {
     if (attachingArtifactIds.size > 0) return;
 
     setAttachingArtifactIds(new Set([sourceId]));
-    const preparation = beginAttachmentPreparation();
+    const preparation = beginAttachmentPreparation([{ name: title }]);
     let errors: string[] = [];
-    setAttachmentStatus(`Attaching ${title}.`);
+    setAttachmentStatus("");
     try {
       const file = await loadFile();
-      const result = await extractChatAttachments([file], {
-        allowVideo: true,
-        onStatus: (status) => { if (preparation.isCurrent()) setAttachmentStatus(status); },
-      });
+      const result = await extractChatAttachments([file], { allowVideo: true });
       errors = result.errors;
       if (!preparation.isCurrent()) return;
       const scoped = result.attachments.map((attachment) => ({
@@ -8595,7 +8622,7 @@ if (careerOpsAgent) {
           ...scoped,
         ]);
       }
-      setAttachmentStatus([...result.errors, ...result.warnings].join(" · "));
+      setAttachmentStatus(result.warnings.join(" · "));
       void distillAttachments(scoped).catch(() => undefined);
     } catch (cause) {
       errors = [cause instanceof Error ? cause.message : `Could not attach ${title}.`];
@@ -9027,7 +9054,7 @@ if (careerOpsAgent) {
       history.filter((item) => item.defaultBotContacted !== false).map((item) => ({
         id: item.id,
         memoryConversationId: item.id,
-        href: `/dashboard?terminalChat=${encodeURIComponent(item.id)}`,
+        href: `/terminal?terminalChat=${encodeURIComponent(item.id)}`,
         title: item.title,
         titlePrefix: item.titlePrefix,
         defaultBotContacted: item.defaultBotContacted,
@@ -9218,6 +9245,9 @@ if (careerOpsAgent) {
   // exist purely to give the shader something to bend: the dock's own
   // background is invisible to it by design.
   const dockRef = useRef<HTMLElement | null>(null);
+  // The frame a bottom dock glides in (DockFrame). A drawer has none, and
+  // anything that moves the dock falls back to the dock itself there.
+  const frameRef = useRef<HTMLDivElement | null>(null);
   const handlePositionRef = useRef<HTMLDivElement | null>(null);
 
   useLayoutEffect(() => {
@@ -9303,7 +9333,10 @@ if (careerOpsAgent) {
       pending.frame = window.requestAnimationFrame(() => {
         pending.frame = null;
         if (pendingDockCommitRef.current !== pending) return;
-        const starting = dockRef.current?.getAnimations().filter((animation) => animation.pending) ?? [];
+        // The transition runs on whatever toggleDock moved: the frame, or a
+        // drawer's dock.
+        const glider = frameRef.current ?? dockRef.current;
+        const starting = glider?.getAnimations().filter((animation) => animation.pending) ?? [];
         if (starting.length === 0) return commit();
         pending.timer = window.setTimeout(commit, DOCK_START_WAIT_MS);
         Promise.all(starting.map((animation) => animation.ready)).then(commit, commit);
@@ -9482,7 +9515,8 @@ if (careerOpsAgent) {
       const transition = open
         ? `transform ${DOCK_OPEN_MS}ms ${DOCK_OPEN_EASING}`
         : `transform ${DOCK_CLOSE_MS}ms ${DOCK_CLOSE_EASING}`;
-      for (const element of [dock, handlePositionRef.current]) {
+      // A bottom dock moves by its frame (DockFrame); a drawer's dock moves itself.
+      for (const element of [frameRef.current ?? dock, handlePositionRef.current]) {
         if (!element) continue;
         element.style.willChange = "transform";
         element.style.transition = transition;
@@ -9727,11 +9761,9 @@ if (careerOpsAgent) {
 
   const dockHeight = glideBox !== null ? `${glideBox}px`
     : isOpen ? `${height}px` : "var(--terminal-collapsed-height)";
-  const terminalStyle: CSSProperties = {
-    // A glide lends the box its own height and moves it by offset instead, so
-    // nothing inside is resized while it travels; dragging owns the height
-    // directly through a shared variable, without rerendering the transcript.
-    height: drawerPresentation ? "100%" : `var(--terminal-drag-height, ${dockHeight})`,
+  // The glide's motion. It moves the dock's frame (DockFrame) and the grip,
+  // never the dock itself.
+  const glideStyle: CSSProperties = {
     transform:
       !drawerPresentation && glide
         ? `translate3d(0, ${glideShift}px, 0)`
@@ -9744,6 +9776,15 @@ if (careerOpsAgent) {
         : `transform ${DOCK_CLOSE_MS}ms ${DOCK_CLOSE_EASING}`
       : undefined,
     willChange: !drawerPresentation && glide ? "transform" : undefined,
+  };
+  // The frame's stylesheet keeps it promoted for good, so its will-change
+  // never changes; only the grip takes it for the length of a glide.
+  const frameStyle: CSSProperties = { transform: glideStyle.transform, transition: glideStyle.transition };
+  const terminalStyle: CSSProperties = {
+    // A glide lends the box its own height and moves it by offset instead, so
+    // nothing inside is resized while it travels; dragging owns the height
+    // directly through a shared variable, without rerendering the transcript.
+    height: drawerPresentation ? "100%" : `var(--terminal-drag-height, ${dockHeight})`,
     // Once the shader owns the bar, the dock's fill has to get out of the way:
     // the scene layer paints above it, and a solid dock would just be a second,
     // flatter surface behind the glass.
@@ -9764,6 +9805,8 @@ if (careerOpsAgent) {
         : "var(--terminal-bar)",
     borderTopColor: glassActive ? "transparent" : "rgba(169, 193, 177, 0.7)",
   };
+  // The grip rides the dock's top edge: the dock's height, the glide's motion.
+  const handleStyle: CSSProperties = { height: terminalStyle.height, ...glideStyle };
   const headerItemAnim = headerClosing
     ? "terminal-boot-conceal"
     : "terminal-boot-reveal";
@@ -9844,10 +9887,13 @@ if (careerOpsAgent) {
       // gliding open) and come back, intact, when it opens again.
       hidden={!drawerPresentation && (!isOpen || glide === "opening")}
       onReveal={() => { if (!drawerPresentation && !isOpen) toggleDock(true); }}>
+    <DockFrame enabled={!drawerPresentation} frameRef={frameRef} style={frameStyle}>
     <section
       ref={dockRef}
-      // Positioned against the viewport, so page padding cannot move it: the
-      // artifact dock shortens its right edge through this attribute instead.
+      // Positioned against its frame, which covers the viewport, so page
+      // padding cannot move it: the artifact dock shortens its right edge
+      // through this attribute instead. The frame lets clicks through to the
+      // page; the dock takes its own.
       data-terminal-dock
       style={terminalStyle}
       data-terminal-presentation={presentation}
@@ -9856,7 +9902,7 @@ if (careerOpsAgent) {
       className={`bb-terminal-dock bb-neu-tray neu-surface-raised z-40 flex flex-col overflow-hidden border-t text-gray-100 ${
         drawerPresentation
           ? "bb-terminal-drawer-surface absolute inset-0"
-          : "fixed inset-x-0 bottom-0"
+          : "pointer-events-auto absolute inset-x-0 bottom-0"
       }`}
     >
       {!drawerPresentation ? <TerminalDockOutline targetRef={dockRef} /> : null}
@@ -10509,8 +10555,7 @@ onClearCareerOps={() => {
                 onAddDocuments={() => attachmentInputRef.current?.click()}
                 onOpenGardenChat={openHistorySession}
                 onPasteFiles={addAttachmentFiles}
-                isAddingDocuments={extractingAttachments}
-                attachmentUploadError={attachmentUploadError}
+                attachmentPreparation={attachmentPreparation}
                 attachments={chatAttachments}
                 onRemoveAttachment={removeChatAttachment}
                 onReplaceAttachment={(index, attachment) =>
@@ -10678,10 +10723,11 @@ onClearCareerOps={() => {
 
       {confirmDialog}
     </section>
+    </DockFrame>
     </WorkspaceSideChat>
     {!drawerPresentation ? (
       <TerminalDockHandle
-        dockStyle={terminalStyle}
+        dockStyle={handleStyle}
         positionRef={handlePositionRef}
         resizing={isResizing}
         open={isOpen && height >= openHeight(null) - 2}

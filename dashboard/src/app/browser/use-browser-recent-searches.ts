@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { useDesktopTabs } from "@/app/components/use-desktop-tabs";
+import { useDesktopTabsReady } from "@/app/components/use-desktop-tabs";
 import { browserRecentSearchesControl } from "@/lib/desktop-browser-tabs";
 import { normalizeRecentSearches } from "./browser-recent-searches";
 import { createBrowserRecentSearchesStore } from "./browser-recent-searches-store";
 
 export function useBrowserRecentSearches(ownerKey: string, pageAddress?: string, privateBrowsing = false) {
-  const desktopReady = useDesktopTabs() !== null;
+  const desktopReady = useDesktopTabsReady();
   const storageKey = `breadboard:browser-searches:${ownerKey}`;
   const store = useMemo(() => createBrowserRecentSearchesStore(() => ({
     key: storageKey,
@@ -24,9 +24,12 @@ export function useBrowserRecentSearches(ownerKey: string, pageAddress?: string,
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
 
   useEffect(() => {
-    const refresh = () => { void store.refresh(); };
+    const refresh = (event?: Event) => {
+      if (privateBrowsing) void store.refresh();
+      else void store.refreshPanes(event);
+    };
     const sync = (event: StorageEvent) => {
-      if (event.key === storageKey || event.key === null) refresh();
+      if (event.key === storageKey || event.key === null) refresh(event);
     };
     refresh();
     window.addEventListener("storage", sync);
@@ -35,7 +38,7 @@ export function useBrowserRecentSearches(ownerKey: string, pageAddress?: string,
       window.removeEventListener("storage", sync);
       window.removeEventListener("focus", refresh);
     };
-  }, [store, storageKey, desktopReady]);
+  }, [store, storageKey, desktopReady, privateBrowsing]);
 
   useEffect(() => {
     // Include searches submitted inside the web page and links opened into a

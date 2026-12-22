@@ -1,8 +1,10 @@
 import { chatMessageAttachments, type ChatAttachment } from "../chat-attachments.ts";
+import { DECISIONS_MODEL } from "../ai-models.ts";
 import type { ChatTextSelectionReference } from "../chat-text-selection.ts";
 import { normalizeChatTokenUsage, type ChatTokenUsage } from "../chat-token-usage.ts";
 import { applyGardenStableTextEvent } from "../hermes/garden-stable-stream.ts";
 import { readGardenResponseData } from "../hermes/garden-response-stream.ts";
+import { handleGardenPageEditResult } from "../garden-document-events.ts";
 import { abortGardenTurnCheckpoint, fetchGardenChat, reserveGardenTurnCheckpoint } from "./garden-turn-client.ts";
 import type { VerificationSummary } from "../hermes/evidence.ts";
 import type { QuartzAssistantSelectionRequest } from "../quartz-assistant-selection.ts";
@@ -119,7 +121,8 @@ export async function runGardenInlineQuestion(input: {
   publish();
   let reserved = false;
   try {
-    const checkpoint = await reserveGardenTurnCheckpoint(input.sessionId, input.clientMessageId, user, input.signal);
+    const checkpoint = await reserveGardenTurnCheckpoint(input.sessionId, input.clientMessageId,
+      input.model === DECISIONS_MODEL ? { ...user, decisionTurn: true } : user, input.signal);
     Object.assign(user, { id: checkpoint.userMessageId });
     answer.id = checkpoint.assistantMessageId;
     reserved = true;
@@ -155,7 +158,8 @@ export async function runGardenInlineQuestion(input: {
       const event = JSON.parse(payload);
       if (["delta", "thinking", "replace", "provisional", "segment"].includes(event.type)) {
         Object.assign(answer, applyGardenStableTextEvent(answer, event));
-      } else if (event.type === "sources") answer.sources = event.sources;
+      } else if (event.type === "tool" && event.status === "completed") handleGardenPageEditResult(event.toolName, event.details);
+      else if (event.type === "sources") answer.sources = event.sources;
       else if (event.type === "usage") answer.usage = normalizeChatTokenUsage(event.usage) ?? undefined;
       else if (event.type === "verification") answer.verification = event.verification;
       else if (event.type === "blocked") answer.content = event.message;

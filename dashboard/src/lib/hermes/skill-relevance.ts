@@ -318,15 +318,22 @@ export function shortlistSkills<T extends SkillRelevanceCandidate>(
     (skill) => !excluded.has(skill.slug.trim().toLowerCase()),
   );
   const ranked = rankSkillsForRequest(request, eligible);
-  const profiles = new Map(
-    eligible.map((skill) => [skill.slug, profile(skill)] as const),
-  );
+  return confidentSkillMatches(request, ranked, limit);
+}
+
+/** Reuse an already ranked catalogue when its complete order is also
+ * needed for discovery. A zero score never warrants a description. */
+export function confidentSkillMatches<T extends SkillRelevanceCandidate>(
+  request: string,
+  ranked: readonly RankedSkill<T>[],
+  limit = DEFAULT_SHORTLIST_LIMIT,
+): RankedSkill<T>[] {
+  if (limit <= 0 || requestTerms(request).length < MIN_REQUEST_TERMS) return [];
   const phrases = requestPhrases(request);
   return ranked
     .filter((entry) => {
       if (entry.score < SHORTLIST_MIN_SCORE) return false;
-      const own = profiles.get(entry.skill.slug);
-      if (!own) return false;
+      const own = profile(entry.skill);
       const strong = entry.matched.some(
         (term) => own.slugTerms.has(term) || own.nameTerms.has(term),
       );

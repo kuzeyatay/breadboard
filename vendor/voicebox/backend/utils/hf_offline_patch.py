@@ -265,6 +265,9 @@ def ensure_original_qwen_config_cached():
 
 
 if os.environ.get("VOICEBOX_OFFLINE_PATCH", "1") != "0":
+    from .device_status import DEFER_INFERENCE
+
     patch_huggingface_hub_offline()
-    patch_transformers_mistral_regex()
+    if not DEFER_INFERENCE:
+        patch_transformers_mistral_regex()
     ensure_original_qwen_config_cached()

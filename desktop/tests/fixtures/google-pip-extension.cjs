@@ -4,10 +4,10 @@ const {createRequire} = require('node:module');
 const {app, BrowserWindow, WebContentsView, ipcMain, dialog, session, webContents} = require('electron');
 const {TabManager, BROWSER_SESSION_PARTITION} = require('../../dist/main/tab-manager');
 const {IPC_CHANNELS, isTabsCommand} = require('../../dist/shared/ipc-contract');
-const {readBrowserExtensionPaths} = require('../../dist/main/browser-extensions');
-const {GOOGLE_PIP_EXTENSION_ID:id} = require('../../dist/main/google-pip-extension');
+const {readBrowserExtensionPaths, GOOGLE_PIP_EXTENSION_ID:id} = require('../../dist/main/browser-extensions');
 require('../../dist/main/browser-picture-in-picture').toggleBrowserPictureInPicture = () => assert.fail('Google action must not call the built-in replacement');
 const [phase, dir] = process.argv.slice(2);
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 app.setPath('userData', path.join(dir, 'profile')); app.on('window-all-closed', () => {});
 const until = async (probe, label) => {
   console.log('Checking:', label);
@@ -67,10 +67,13 @@ app.whenReady().then(async () => {
   dialog.showOpenDialog=async()=>({canceled:false,filePaths:[original]});
   let popup;
   const openPopup=async()=>{
+    await until(()=>chrome.executeJavaScript("document.querySelector('[aria-label=Extensions]')?.getAttribute('aria-expanded') === 'false'"),'toolbar ready for extensions');
+    chrome.focus();
     await new Promise(resolve=>setTimeout(resolve,250));
     await chrome.executeJavaScript("document.querySelector('[aria-label=Extensions]').click()");
     popup=await until(()=>webContents.getAllWebContents().find(c=>c.getURL().startsWith(origin+'/browser/extensions-popover')&&!c.isLoading()),'extensions popup');
     await until(()=>manager.viewChildren(window).find(view=>view.webContents?.id===popup.id)?.getBounds().y>0,'popup visible');
+    popup.focus();
   };
   const click=async selector=>{
     await until(()=>popup.executeJavaScript('Boolean(document.querySelector('+JSON.stringify(selector)+') && !document.querySelector('+JSON.stringify(selector)+').disabled)'),'action available: '+selector);
@@ -78,19 +81,44 @@ app.whenReady().then(async () => {
     popup.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...point});popup.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...point});
   };
   await openPopup();
-  if(phase==='install')await click('.browser-extension-load');
-  const extension=await until(()=>manager.stateFor(chrome).extensions.find(ext=>ext.id===id&&ext.action),'Google background initialized');
+  if(phase==='install'){
+    await click('[data-manage-extensions]');
+    await click('[aria-label="Load unpacked extension"]');
+  }
+  // The host updates the checkmark when clicked. The worker changes the
+  // title and registers its dynamic content script asynchronously.
+  const initialized=enabled=>manager.stateFor(chrome).extensions.find(ext=>ext.id===id &&
+    ext.action?.menus[0]?.checked===enabled && ext.action.title.endsWith(enabled?'(on)':'(off)'));
+  const extension=await until(()=>initialized(phase==='install'),'Google background initialized');
   assert.equal(extension.version,'1.14');
   assert.equal(extension.action.menus[0].checked,phase==='install');
   assert.ok(Object.values(browserSession.serviceWorkers.getAllRunning()).some(worker=>worker.scriptUrl.includes(id)),'real extension worker is running');
-  const bridge=()=>webContents.getAllWebContents().find(c=>c.getURL()===`chrome-extension://${id}/breadboard-extension-host.html`);
-  const registered=()=>bridge().executeJavaScript('chrome.scripting.getRegisteredContentScripts()');
-  assert.equal((await registered()).some(script=>script.id==='autoPip'),phase==='install');
-  assert.equal(await bridge().executeJavaScript('typeof window.breadboardDesktop'), 'undefined','extension host has no product privileges');
+  assert.equal(path.resolve(browserSession.extensions.getExtension(id).path),path.resolve(original),'worker runs straight from the supplied package');
+  assert.equal(browserSession.extensions.getExtension(id).manifest.background.service_worker,'background.js');
+  // Inspect native extension state without relying on a product background page.
+  const inspect=async script=>{
+    const view=new WebContentsView({webPreferences:{session:browserSession,sandbox:true,contextIsolation:true,nodeIntegration:false}});
+    try {
+      await view.webContents.loadURL(`chrome-extension://${id}/manifest.json`);
+      assert.equal(await view.webContents.executeJavaScript('typeof window.breadboardDesktop'),'undefined');
+      return await view.webContents.executeJavaScript(script);
+    } finally { if (!view.webContents.isDestroyed()) view.webContents.close(); }
+  };
+  const registered=()=>inspect('chrome.scripting.getRegisteredContentScripts()');
+  const checkScripts=async enabled=>{
+    const scripts=await until(async()=>{
+      const current=await registered();
+      return current.some(s=>s.id==='autoPip')===enabled && current;
+    },'native script registration '+(enabled?'enabled':'disabled'));
+    assert.deepEqual(scripts.map(script=>script.id),enabled?['autoPip']:[]);
+  };
+  await checkScripts(phase==='install');
   assert.equal(await manager.handleCommand(page,{type:'browser-extension-action',id}),false,'websites cannot invoke extension actions');
   assert.equal(isTabsCommand({type:'browser-extension-action',id,menuId:42}),false);
+  const options='[aria-label="More options for Picture-in-Picture Extension (by Google)"]';
+  await click(options);
   await until(()=>popup.executeJavaScript("document.body.innerText.includes('Automatic picture-in-picture (BETA)')"),'Google context-menu option in popup');
-  assert.equal(await popup.executeJavaScript("document.body.innerText.includes('Built in')"),false,'Google is the primary PiP action when installed');
+  assert.equal(await popup.executeJavaScript(`!!document.querySelector('[aria-label="Picture in Picture"]')`),false,'Google is the primary PiP action when installed');
   const qa=process.env.BREADBOARD_GOOGLE_PIP_QA_DIR;
   if(qa){fs.mkdirSync(qa,{recursive:true});fs.writeFileSync(path.join(qa,phase+'-google-extension.png'),(await popup.capturePage()).toPNG());}
   await click('[aria-label="Run Picture-in-Picture Extension (by Google)"]');
@@ -106,18 +134,21 @@ app.whenReady().then(async () => {
   page.sendInputEvent({type:'keyDown',keyCode:'P',modifiers:['alt']});page.sendInputEvent({type:'keyUp',keyCode:'P',modifiers:['alt']});
   await until(()=>page.executeJavaScript('!document.pictureInPictureElement && !document.querySelector("video").hasAttribute("__pip__")'),'Alt+P invokes Google to exit');
   await openPopup();
+  await click(options);
   if(phase==='install'){
     await click('[role=checkbox]');
-    await until(()=>manager.stateFor(chrome).extensions.find(ext=>ext.id===id)?.action?.menus[0].checked===false,'Google setting switches off');
-    assert.equal(await bridge().executeJavaScript('(async()=> (await chrome.storage.local.get("autoPip")).autoPip)()'),false);
-    assert.equal((await registered()).length,0);
-    const previousHostId = bridge().id;
+    await until(()=>initialized(false),'Google setting switches off');
+    assert.equal(await inspect('(async()=> (await chrome.storage.local.get("autoPip")).autoPip)()'),false);
+    await checkScripts(false);
+    const reloaded=new Promise(resolve=>browserSession.extensions.once('extension-loaded',resolve));
     await click('[aria-label="Reload Picture-in-Picture Extension (by Google)"]');
-    await until(()=>manager.stateFor(chrome).extensions.find(ext=>ext.id===id)?.action?.menus[0].checked===false&&bridge()&&bridge().id!==previousHostId,'reload preserves disabled setting');
-    assert.equal((await registered()).length,0);
+    await reloaded;
+    await until(()=>initialized(false) &&
+      Object.values(browserSession.serviceWorkers.getAllRunning()).some(worker=>worker.scriptUrl.includes(id)),'reload preserves disabled setting');
+    await checkScripts(false);
     // Suspend the actual service worker; the next shortcut must wake it and
     // keep its user gesture after the asynchronous startup work completes.
-    const host=bridge();host.debugger.attach('1.3');await host.debugger.sendCommand('ServiceWorker.enable');
+    const host=page;host.debugger.attach('1.3');await host.debugger.sendCommand('ServiceWorker.enable');
     const version=Object.keys(browserSession.serviceWorkers.getAllRunning())[0];
     await host.debugger.sendCommand('ServiceWorker.stopWorker',{versionId:version});
     await until(()=>!Object.keys(browserSession.serviceWorkers.getAllRunning()).length,'worker stopped');
@@ -129,10 +160,10 @@ app.whenReady().then(async () => {
     assert.deepEqual(readBrowserExtensionPaths(dir),[original],'persist original package path for restart');
   } else {
     await click('[role=checkbox]');
-    await until(()=>manager.stateFor(chrome).extensions.find(ext=>ext.id===id)?.action?.menus[0].checked===true,'Google setting switches on after app restart');
-    assert.deepEqual((await registered()).map(script=>script.id),['autoPip']);
+    await until(()=>initialized(true),'Google setting switches on after app restart');
+    await checkScripts(true);
     await click('[aria-label="Remove Picture-in-Picture Extension (by Google)"]');
-    await until(()=>!browserSession.getExtension(id)&&!bridge(),'remove unloads package and host');
+    await until(()=>!browserSession.extensions.getExtension(id)&&!webContents.getAllWebContents().some(c=>c.getURL().startsWith(`chrome-extension://${id}/`)),'remove unloads package and extension views');
     assert.deepEqual(readBrowserExtensionPaths(dir),[]);
   }
   for(const [name,bytes]of Object.entries(originalFiles))assert.deepEqual(fs.readFileSync(path.join(original,name)),bytes,'downloaded '+name+' remains unchanged');

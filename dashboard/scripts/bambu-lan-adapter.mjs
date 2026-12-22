@@ -124,23 +124,90 @@ export function startCommand(access, input) {
   } };
 }
 
+// Hold exactly the bytes whose digest was approved for the transfer. Bound
+// the read before allocation even if the staged file changed after review.
+async function approvedBytes(input) {
+  const size = input.size;
+  if (!Number.isSafeInteger(size) || size <= 0 || size > 128 * 1024 * 1024) throw safeError("Invalid staged file size.");
+  const file = await fs.open(input.localPath, "r");
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.size !== size) throw safeError("Staged file length changed.");
+    const bytes = Buffer.alloc(size);
+    for (let offset = 0; offset < size;) {
+      const { bytesRead } = await file.read(bytes, offset, Math.min(1024 * 1024, size - offset), offset);
+      if (!bytesRead) throw safeError("Incomplete staged file.");
+      offset += bytesRead;
+    }
+    if ((await file.stat()).size !== size || createHash("sha256").update(bytes).digest("hex") !== input.sha256) {
+      throw safeError("Staged file integrity changed.");
+    }
+    return bytes;
+  } finally { await file.close(); }
+}
+
 export class BambuLanAdapter {
   sessions = new Map();
+  transfers = new Set();
+  closing = null;
+
+  #checkOpen() {
+    if (this.closing) throw safeError("Printer service is stopping.");
+  }
+
+  #retire(serial, session) {
+    if (session.retiring) return session.retiring;
+    session.disconnect();
+    session.retiring = Promise.resolve().then(() => session.client.endAsync(true)).then(
+      () => {
+        if (this.sessions.get(serial) === session) this.sessions.delete(serial);
+      },
+      error => {
+        session.retiring = null;
+        throw error;
+      },
+    );
+    return session.retiring;
+  }
   constructor({ onUploadProgress = async () => {} } = {}) { this.onUploadProgress = onUploadProgress; }
   async session(access) {
     validateAccess(access);
     const key = access.serial, fingerprint = createHash("sha256").update(JSON.stringify(access)).digest("hex");
-    let session = this.sessions.get(key);
-    if (session && session.fingerprint !== fingerprint) { await session.client.endAsync(true); this.sessions.delete(key); session = null; }
-    if (session) { session.lastUsed = Date.now(); return session; }
+    this.#checkOpen();
+    let session;
+    while ((session = this.sessions.get(key))) {
+      const stalled = !session.client.connected && Date.now() - session.createdAt > 10_000;
+      if (session.fingerprint === fingerprint && !session.lost && !stalled) {
+        session.lastUsed = Date.now();
+        return session;
+      }
+      // A concurrent refresh may already have published a replacement
+      // while the previous connection was closing. Re-read before opening.
+      await this.#retire(key, session);
+      this.#checkOpen();
+    }
     if (this.sessions.size >= 16) throw safeError("Too many active printer connections.");
     const client = mqtt.connect(`mqtts://${access.host}:8883`, { username: "bblp", password: access.accessCode, clientId: `bb_${randomUUID().replace(/-/g, "").slice(0,16)}`, rejectUnauthorized: false, reconnectPeriod: 0, connectTimeout: 8000, clean: true, protocolVersion: 4, resubscribe: false });
     session = { client, fingerprint, lastUsed: Date.now(), createdAt: Date.now(), raw: {}, telemetry: null, connected: false, reachable: false, waiters: new Set() };
-    client.stream?.once("secureConnect", () => { session.reachable = true; });
+    session.disconnect = () => {
+      session.lost = true;
+      session.connected = false;
+      for (const notify of session.waiters) notify();
+    };
+    client.stream?.once("secureConnect", () => { if (!session.lost) session.reachable = true; });
     this.sessions.set(key, session);
-    client.on("connect", () => { session.connected = true; client.subscribe(`device/${access.serial}/report`, { qos: 0 }, () => { void this.push(access, session).catch(() => {}); }); });
+    client.on("connect", () => {
+      if (session.lost || this.closing) return;
+      session.connected = true;
+      try {
+        client.subscribe(`device/${access.serial}/report`, { qos: 0 }, error => {
+          if (error) session.disconnect();
+          else if (!session.lost) void this.push(access, session).catch(() => {});
+        });
+      } catch { session.disconnect(); }
+    });
     client.on("message", (_topic, bytes, packet) => {
-      if (packet.retain || bytes.length > MAX_STATUS_BYTES) return;
+      if (session.lost || this.closing || packet?.retain || !bytes || bytes.length > MAX_STATUS_BYTES) return;
       try {
         const parsed = JSON.parse(bytes.toString("utf8"));
         const delta = parsed.print;
@@ -151,29 +218,36 @@ export class BambuLanAdapter {
         for (const notify of session.waiters) notify();
       } catch { /* Malformed status is ignored without logging credentials or raw printer data. */ }
     });
-    const disconnected = () => { session.connected = false; for (const notify of session.waiters) notify(); };
-    client.on("error", disconnected); client.on("close", disconnected);
+    client.on("error", session.disconnect);
+    client.on("close", session.disconnect);
     return session;
   }
   async publish(access, session, payload) {
-    if (!session.client.connected) throw safeError("Printer is disconnected.");
+    this.#checkOpen();
+    if (session.lost || !session.client.connected) throw safeError("Printer is disconnected.");
     let timer;
     try { await Promise.race([session.client.publishAsync(`device/${access.serial}/request`, JSON.stringify(payload), { qos: 0, retain: false }), new Promise((_, reject) => { timer = setTimeout(() => reject(safeError("Printer publish outcome is unconfirmed.")), 8000); timer.unref(); })]); }
     finally { clearTimeout(timer); }
   }
   push(access, session) { return this.publish(access, session, { pushing: { sequence_id: "0", command: "pushall" } }); }
   async observe(access, fresh = false) {
-    let session = await this.session(access);
-    if (!session.client.connected && Date.now() - session.createdAt > 10000) { await session.client.endAsync(true); this.sessions.delete(access.serial); session = await this.session(access); }
+    const session = await this.session(access);
     const since = fresh ? Date.now() : Date.now() - 10000;
     if (session.client.connected) await this.push(access, session);
     if (!session.telemetry || !(Date.parse(session.telemetry.stateObservedAt ?? "") >= since) || !session.connected) {
       await new Promise((resolve, reject) => {
         const timeout = setTimeout(() => { session.waiters.delete(check); reject(safeError("No fresh authenticated printer status.")); }, 10000);
-        const check = () => { if (session.connected && session.telemetry && Date.parse(session.telemetry.stateObservedAt ?? "") >= since) { clearTimeout(timeout); session.waiters.delete(check); resolve(); } };
+        const check = () => {
+          if (!session.lost && !(session.connected && session.telemetry && Date.parse(session.telemetry.stateObservedAt ?? "") >= since)) return;
+          clearTimeout(timeout);
+          session.waiters.delete(check);
+          if (session.lost) reject(safeError("Printer disconnected while awaiting status."));
+          else resolve();
+        };
         session.waiters.add(check); check();
       });
     }
+    if (session.lost) throw safeError("Printer disconnected while awaiting status.");
     return { ...session.telemetry, connected: session.connected };
   }
   async test(access) {
@@ -181,26 +255,36 @@ export class BambuLanAdapter {
     catch { const session = this.sessions.get(access.serial); return { observedAt:timestamp(), connected:false, reachable:Boolean(session?.reachable), authenticated:Boolean(session?.client.connected) }; }
   }
   async upload(access, input) {
+    this.#checkOpen();
     validateAccess(access); filename(input.remoteFilename);
-    const bytes = await fs.readFile(input.localPath);
-    if (bytes.length !== input.size || createHash("sha256").update(bytes).digest("hex") !== input.sha256) throw safeError("Staged file integrity changed.");
+    const bytes = await approvedBytes(input);
+    this.#checkOpen();
     const client = new FtpClient(15000);
-    client.prepareTransfer = enterPassiveModeIPv4_forceControlHostIP;
-    let lastProgress = 0;
-    client.trackProgress(info => { if (info.type === "upload" && Date.now() - lastProgress > 500) { lastProgress = Date.now(); void this.onUploadProgress(input.attemptId, info.bytes).catch(() => {}); } });
+    this.transfers.add(client);
     try {
+      client.prepareTransfer = enterPassiveModeIPv4_forceControlHostIP;
+      let lastProgress = 0;
+      client.trackProgress(info => {
+        if (!this.closing && info.type === "upload" && Date.now() - lastProgress > 500) {
+          lastProgress = Date.now();
+          void Promise.resolve().then(() => this.onUploadProgress(input.attemptId, info.bytes)).catch(() => {});
+        }
+      });
       await client.access({ host: access.host, port: 990, user: "bblp", password: access.accessCode, secure: "implicit", secureOptions: { rejectUnauthorized: false } });
       const socket = client.ftp.socket;
       if (typeof socket.getSession === "function" && !socket.getSession()) await new Promise(resolve => { const done = () => { clearTimeout(timer); socket.off("session", done); resolve(); }; const timer = setTimeout(done, 1000); socket.once("session", done); });
       const remote = access.model === "H2S" ? `/${input.remoteFilename}` : `/cache/${input.remoteFilename}`;
       const existing = await client.list(access.model === "H2S" ? "/" : "/cache");
       if (existing.some(file => file.name === input.remoteFilename)) throw safeError("This job filename already exists on the printer. Inspect the prior attempt; it will not be overwritten.");
+      this.#checkOpen();
       await client.uploadFrom(Readable.from(bytes), remote);
       if (await client.size(remote) !== input.size) throw safeError("Remote upload length differs from the approved file.");
+      this.#checkOpen();
       await this.onUploadProgress(input.attemptId, input.size);
+      this.#checkOpen();
       return { verified: "size" }; // FTPS completion + SIZE, not a remotely verified checksum.
     } catch { throw safeError("FTPS upload or remote file length verification failed."); }
-    finally { client.close(); }
+    finally { if (this.transfers.delete(client)) client.close(); }
   }
   async start(access, input) { const session = await this.session(access); await this.publish(access, session, startCommand(access, input)); }
   async control(access, input) {
@@ -211,7 +295,18 @@ export class BambuLanAdapter {
     await this.publish(access, await this.session(access), { print: { command: input.command === "cancel" ? "stop" : input.command, sequence_id: "0" } });
   }
   async reap(activeIds) {
-    for (const [serial, session] of this.sessions) if (!activeIds.has(serial) && Date.now() - session.lastUsed > 30000) { await session.client.endAsync(true); this.sessions.delete(serial); }
+    for (const [serial, session] of this.sessions) {
+      if (!activeIds.has(serial) && Date.now() - session.lastUsed > 30000) await this.#retire(serial, session);
+    }
   }
-  async close() { await Promise.allSettled([...this.sessions.values()].map(session => session.client.endAsync(true))); this.sessions.clear(); }
+  close() {
+    this.closing ??= Promise.resolve().then(async () => {
+      for (const client of this.transfers) {
+        try { client.close(); } catch { continue; }
+        this.transfers.delete(client);
+      }
+      await Promise.allSettled([...this.sessions].map(([serial, session]) => this.#retire(serial, session)));
+    });
+    return this.closing;
+  }
 }

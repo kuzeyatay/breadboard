@@ -58,6 +58,8 @@
     "qa:electron:explore": "node qa/electron/run-qa.mjs --project=exploratory",
     "qa:electron:hermes": "node qa/electron/run-qa.mjs --project=hermes",
     "qa:electron:packaged": "node qa/electron/run-qa.mjs --project=packaged --skip-desktop-build",
+    "qa:electron:session": "node qa/electron/run-qa.mjs --project=packaged-session --skip-desktop-build",
+    "qa:electron:repo-session": "node qa/electron/run-qa.mjs --project=repo-session --skip-desktop-build --no-trace",
     "qa:electron:packaged-parity": "node qa/electron/run-qa.mjs --project=packaged-parity --skip-desktop-build",
     "qa:electron:headed": "node qa/electron/run-qa.mjs --project=critical --headed --preserve-runtime",
     "qa:electron:trace": "node qa/electron/run-qa.mjs --project=critical --trace --preserve-runtime",

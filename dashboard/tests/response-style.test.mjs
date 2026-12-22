@@ -136,9 +136,9 @@ test("minimal background is the default and is raised only on evidence", () => {
     /someone meeting the subject for the first time can follow/,
   );
   assert.match(style, /Never answer as though a prerequisite is already understood/);
-  // Not a licence to lecture someone about their own work.
-  assert.match(style, /Raise that assumption only on evidence/);
-  assert.match(style, /skip what they have already demonstrated/);
+  assert.match(style, /Match the level the reader demonstrates/);
+  assert.match(style, /briefly restate what it means and apply it here/);
+  assert.match(style, /Respect requests to skip the basics/);
   assert.match(style, /is not permission to pad/);
 });
 
@@ -186,7 +186,7 @@ test("direct chat retains user-selected Concise alongside the shared assistant c
   const direct = source("src/lib/conversations/direct-turn-service.ts");
   assert.match(direct, /chatCorePrompt\(userId\)/);
   assert.match(direct, /directMode \? systemPromptText\("concise-mode", userId\) : ""/);
-  assert.match(direct, /input\.adhdMode .*\? "" : replyDepthPolicy\(questionText, priorRequests\)/);
+  assert.match(direct, /input\.adhdMode .*\? "" : replyDepthPolicy\(questionText, priorRequests,\s+Boolean\(activeGardenSlug/);
   assert.doesNotMatch(direct, /readerComprehensionPrompt|reviewTeachingAnswer/);
 });
 

@@ -769,6 +769,11 @@ async function runRuntimeV2LearnWorker() {
 
   events.ready();
 
+  const cancelledBeforeWork = () => {
+    if (protocolFault) throw protocolFault;
+    return stop.requested();
+  };
+
   const complete = async (value) => {
     if (cancellationTask) await cancellationTask;
     if (stop.requested()) return;
@@ -793,15 +798,18 @@ async function runRuntimeV2LearnWorker() {
   try {
     heartbeat = events.startHeartbeat();
     await heartbeat.ready;
-    if (stop.requested()) return;
+    await new Promise((resolve) => setImmediate(resolve));
+    if (cancelledBeforeWork()) return;
     if (learnRecoveryHasNoContent(launch.dataRoot, request)) {
       await complete({ recoveredJobIds: [], skippedJobIds: [] });
       return;
     }
     await import(pathToFileURL(path.join(path.dirname(ENTRYPOINT_PATH), "learn-worker-import-hook.mjs")).href);
+    if (cancelledBeforeWork()) return;
     const quartzPublishModule = await import(
       pathToFileURL(path.join(layout.sourceRoot, "lib", "quartz-publish.ts")).href
     );
+    if (cancelledBeforeWork()) return;
     if (typeof quartzPublishModule.installSealedRuntimeV2QuartzPublishExecutor !== "function") {
       fail("The sealed Runtime V2 Quartz publication bridge is unavailable.");
     }
@@ -819,11 +827,13 @@ async function runRuntimeV2LearnWorker() {
     let value;
     if (request.operation === "recovery") {
       const learnModule = await import(learnUrl);
+      if (cancelledBeforeWork()) return;
       if (typeof learnModule.recoverAbandonedLearnJobs !== "function") {
         fail("The Runtime V2 Learn recovery export is unavailable.");
       }
       const runtimeUrl = pathToFileURL(path.join(layout.sourceRoot, "lib", "learn-operation-runtime-v2.ts")).href;
       const runtimeModule = await import(runtimeUrl);
+      if (cancelledBeforeWork()) return;
       value = await learnModule.recoverAbandonedLearnJobs({
         contentPath: request.contentPath,
         gardenHasLiveWorker: typeof runtimeModule.runtimeLearnWorkerIsLive === "function"
@@ -833,6 +843,7 @@ async function runRuntimeV2LearnWorker() {
     } else {
       const visualizationWorkerUrl = pathToFileURL(path.join(layout.sourceRoot, "lib", "learn-visualization-worker.ts")).href;
       const { installLearnVisualizationWorker } = await import(visualizationWorkerUrl);
+      if (cancelledBeforeWork()) return;
       installLearnVisualizationWorker();
       const executorUrl = pathToFileURL(
         path.join(layout.sourceRoot, "lib", "learn-operation-executor.ts"),
@@ -853,7 +864,7 @@ async function runRuntimeV2LearnWorker() {
         fail("The Runtime V2 Learn execution exports are unavailable.");
       }
       cancelLearn = learnModule.cancelLatestLearnJob;
-      if (stop.requested()) return;
+      if (cancelledBeforeWork()) return;
 
       value = await executeAdmittedLearnOperation(
         request,
@@ -907,6 +918,7 @@ async function runRuntimeV2LearnWorker() {
     events.failed(failureCode(error), SANITIZED_RUNTIME_FAILURE_MESSAGE);
     process.exitCode = 1;
   } finally {
+    stop.close();
     try {
       await heartbeat?.stop();
     } catch (error) {
@@ -915,7 +927,6 @@ async function runRuntimeV2LearnWorker() {
         error,
       );
     }
-    stop.close();
   }
 }
 

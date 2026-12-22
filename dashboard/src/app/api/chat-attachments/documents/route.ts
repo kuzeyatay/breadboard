@@ -1,6 +1,8 @@
 import { after, NextResponse } from "next/server";
 import { requireUserId, requireReadableCluster } from "@/lib/server-auth";
-import { gardenPdfReference, readGardenPdfPages } from "@/lib/pdf-garden-reading.ts";
+import db from "@/lib/db.ts";
+import { gardenPdfReference, readGardenPdfSource, uploadedGardenPdfSource } from "@/lib/pdf-garden-reading.ts";
+import { pagedGardenReading, unpagedGardenReading } from "@/lib/reader-markdown.ts";
 import { ApiError, apiErrorResponse } from "@/lib/hermes/route-helpers.ts";
 import {
   DOCUMENT_FILENAME_HEADER,
@@ -25,10 +27,9 @@ import {
   readOpenDocument,
 } from "@/lib/document-structure/index.ts";
 import { externalRuntimeFilesystem as fs } from "@/lib/external-runtime-filesystem";
-import { readPdfAttachment } from "@/lib/pdf-attachment-reader.ts";
+import { readPdfWithConversion } from "@/lib/pdf-attachment-reader.ts";
 import { LOCAL_PATH_HEADER, rememberChatDocumentLocalPath } from "@/lib/spaces/local-file-links.ts";
 import { readStoredDocumentText, storeDocumentText } from "@/lib/conversations/document-reading-store.ts";
-import { pdfReadingCovers, pdfReadingPages } from "@/lib/pdf-preparation.ts";
 import { STORE_ONLY_HEADER, sweepOpenedFiles } from "@/lib/conversations/opened-files.ts";
 import { shareFreshUpload } from "@/lib/storage/service.ts";
 
@@ -36,6 +37,20 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const SOURCE_BLOB_HEADER = "x-document-source-blob";
+
+async function pdfConversion(request: Request, userId: number, filePath: string) {
+  const contentPath = process.env.QUARTZ_CONTENT_PATH;
+  if (!contentPath) return null;
+  const source = gardenPdfReference(request);
+  if (source) {
+    const cluster = requireReadableCluster(userId, source.clusterSlug);
+    return readGardenPdfSource({ ...source, clusterSlug: cluster.slug, contentPath, filePath });
+  }
+  // An unlinked upload cannot select another user's notes, including public
+  // or shared courses. The byte comparison is independent of the filename.
+  const owned = db.prepare("SELECT slug FROM clusters WHERE user_id = ?").all(userId) as { slug: string }[];
+  return uploadedGardenPdfSource({ filePath, contentPath, ownedSlugs: owned.map(row => row.slug) });
+}
 
 /**
  * The chat gets its own hard-linked blob. A saved reading of the source that
@@ -48,23 +63,17 @@ async function readStoredPdf(request: Request, userId: number, sourceBlobId: str
     throw new ApiError(404, "document_not_found", "This PDF is no longer stored. Reopen it and try again.");
   }
   const saved = readStoredDocumentText({ userId, blobId: source.blobId });
-  const covered = saved !== null && (ocrPages
-    ? ocrPages.every(page => pdfReadingCovers(saved, { wholeDocument: false, page }))
-    : pdfReadingCovers(saved, { wholeDocument: true }));
+  const converted = saved && (pagedGardenReading(saved) || unpagedGardenReading(saved))
+    ? null : await pdfConversion(request, userId, source.path);
   const stored = linkDocumentBlob({ userId, source });
-  let text = saved ?? "";
-  let warning = "";
-  if (!covered) {
-    const reading = await readPdfAttachment(stored.path, {
-      userId,
-      signal: request.signal,
-      ocrPages,
-      pageReadings: saved ? pdfReadingPages(saved) : undefined,
-    }).catch((error) => {
-      removeDocumentBlob({ userId, blobId: stored.blobId });
-      throw new ApiError(422, "document_read_failed", error instanceof Error ? error.message : "The PDF could not be read. Retry the attachment.");
-    });
-    ({ text, warning } = reading);
+  const { text, warning } = await readPdfWithConversion(stored.path, {
+    userId, signal: request.signal, ocrPages, saved, converted,
+    currentPage: Number(request.headers.get("x-pdf-current-page")),
+  }).catch((error) => {
+    removeDocumentBlob({ userId, blobId: stored.blobId });
+    throw new ApiError(422, "document_read_failed", error instanceof Error ? error.message : "The PDF could not be read. Retry the attachment.");
+  });
+  if (saved !== text) {
     try { storeDocumentText({ userId, blobId: source.blobId }, text); } catch { /* Only a shortcut. */ }
   }
   storeDocumentText({ userId, blobId: stored.blobId }, text);
@@ -180,24 +189,17 @@ export async function POST(request: Request) {
     }
 
     if (format === "pdf") {
-      const source = gardenPdfReference(request);
-      let pageReadings: Record<number, string> | undefined;
+      let converted: ReturnType<typeof readGardenPdfSource> = null;
       try {
-        if (source && process.env.QUARTZ_CONTENT_PATH) {
-          const cluster = requireReadableCluster(userId, source.clusterSlug);
-          pageReadings = readGardenPdfPages({ ...source, clusterSlug: cluster.slug,
-            contentPath: process.env.QUARTZ_CONTENT_PATH, filePath: stored.path }) ?? undefined;
-        }
+        converted = await pdfConversion(request, userId, stored.path);
       } catch (error) {
         removeDocumentBlob({ userId, blobId: stored.blobId });
         throw error;
       }
-      const reading = await readPdfAttachment(stored.path, {
-        userId,
-        signal: request.signal,
+      const reading = await readPdfWithConversion(stored.path, {
+        userId, signal: request.signal, ocrPages, converted,
         handwriting: request.headers.get("x-document-handwriting") === "true",
-        ocrPages,
-        pageReadings,
+        currentPage: Number(request.headers.get("x-pdf-current-page")),
       }).catch((error) => {
         removeDocumentBlob({ userId, blobId: stored.blobId });
         throw new ApiError(422, "document_read_failed", error instanceof Error ? error.message : "The PDF could not be read. Retry the attachment.");

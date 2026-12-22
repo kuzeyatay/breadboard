@@ -15,7 +15,7 @@ const source = ts.createSourceFile(file, fs.readFileSync(file, "utf8"), ts.Scrip
 const declarations = new Map();
 let actions, body, activity;
 function visit(node) {
-  if (ts.isVariableDeclaration(node) && ["responseFailure", "responseContent", "retryResponse", "liveIntermediateTurn", "liveDraft", "heldAnswerKey", "answerBody"].includes(node.name.getText(source))) {
+  if (ts.isVariableDeclaration(node) && ["responseFailure", "responseContent", "retryResponse", "liveIntermediateTurn", "liveDraft", "heldAnswerKey", "tail", "earlierReplies", "answerBody"].includes(node.name.getText(source))) {
     declarations.set(node.name.getText(source), `const ${node.getText(source)};`);
   }
   if (ts.isJsxExpression(node)) {
@@ -27,7 +27,7 @@ function visit(node) {
   ts.forEachChild(node, visit);
 }
 visit(source);
-assert.equal(declarations.size, 7);
+assert.equal(declarations.size, 9);
 assert.ok(actions && body && activity);
 
 // Execute the real failure-content logic and transcript JSX. Keep unrelated
@@ -43,6 +43,7 @@ const bundle = await esbuild.build({
     const SelectableAssistantMarkdown = ChatMarkdown, SteeredAssistantResponse = ChatMarkdown;
     export function Fixture({message, delegationInterrupted = false, failureText = null, failureInline = false, running = false, disabled = false, branched = true}) {
       const index = 1, lastAssistantIndex = 1, visibleAssistantContent = message.content;
+      const messages = [null,message], replyParts = undefined;
       const continuation = {}, storedAssistantContent = message.content, inlineCorrections = [];
       const preparationLabel = undefined, surface = 'dashboard_terminal', sessionId = null;
       const messageRewriteReview = () => undefined, naturalRewriteFor = () => undefined;
@@ -71,10 +72,10 @@ const bundle = await esbuild.build({
   bundle: true, write: false, platform: "node", format: "cjs", jsx: "automatic",
   alias: { "@": path.join(root, "src") }, external: ["react", "react-dom", "react/jsx-runtime"], logLevel: "silent",
 });
-const module = { exports: {} };
-new Function("require", "module", "exports", bundle.outputFiles.find(file => file.path.endsWith(".js")).text)(createRequire(import.meta.url), module, module.exports);
+const fixtureModule = { exports: {} };
+new Function("require", "module", "exports", bundle.outputFiles.find(file => file.path.endsWith(".js")).text)(createRequire(import.meta.url), fixtureModule, fixtureModule.exports);
 function render(message, overrides = {}) {
-  return renderToStaticMarkup(React.createElement(module.exports.Fixture, {
+  return renderToStaticMarkup(React.createElement(fixtureModule.exports.Fixture, {
     message: { role: "assistant", clientMessageId: "saved-message", responseDurationMs: 11000, ...message }, ...overrides,
   }));
 }

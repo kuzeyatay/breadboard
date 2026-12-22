@@ -21,6 +21,8 @@ import { maxResearchInvocation } from "../src/lib/max-research/identity.ts";
 import * as quartzSelection from "../src/lib/quartz-assistant-selection.ts";
 import { normalizeChatTextSelectionReference } from "../src/lib/chat-text-selection.ts";
 import { inlineQuestionTrail } from "../src/lib/conversations/inline-questions.ts";
+import { inlineReplyContext } from "../src/lib/conversations/inline-replies.ts";
+import { DECISIONS_MODEL } from "../src/lib/ai-models.ts";
 import { shouldGenerateConversationTitleForTurn } from "../src/lib/conversations/title-service.ts";
 import { parseUnifiedWorkflowCommand } from "../src/lib/workflows/unified-command.ts";
 import { renderUnifiedWorkflowGuidance } from "../src/lib/workflows/unified-guidance.ts";
@@ -99,9 +101,10 @@ async function dispatch(payload, { title = 'New chat', orderIndex = 0, commandRe
   };
   const noop = () => {};
   const empty = () => "";
-  const scope = { hermesPromptText, normalizeChatTextSelectionReference, inlineQuestionTrail, parseBrowserTerminalAccess,
+  const scope = { DECISIONS_MODEL, hermesPromptText, normalizeChatTextSelectionReference, inlineQuestionTrail, inlineReplyContext, withSelectionPair: messages => messages, parseBrowserTerminalAccess,
     resolvePlanModeTurn: () => null, agentPreferencesContext: empty, earlierChatContext: async () => "",
     answerFeedbackContext: empty, recentActivityContext: empty, withGardenConnections: text => text, codeOriginPrompt: empty,
+    interruptedReplyContext: () => payload.testStoppedAnswer ?? "",
     browserTerminalPrompt: () => "", setBrowserTerminalContext: () => {},
     resolveUnifiedWorkflowContinuation: () => workflowContinuation,
     selectedGardenDocumentQuestionPrompt: functions("lib/hermes/garden-reader.ts", ["selectedGardenDocumentQuestionPrompt"], {}, "selectedGardenDocumentQuestionPrompt"),
@@ -198,6 +201,17 @@ test("Garden enrolls a goal with its workspace tools and Garden context", async 
   for (const tool of ["workspace_read", "workspace_write", "workspace_patch", "terminal_execute_command", "mcp_call"]) {
     assert.equal(result.run.dispatch.tools[tool], true, tool);
   }
+});
+
+test("a stopped answer resumes at the reader's last words without fetching unrelated pages", async () => {
+  const prompt = "Continue the interrupted crossing calculation.";
+  const payload = { ...request(false), testStoppedAnswer: prompt, messages:[{role:"user", content:"continue"}] };
+  const resumed = await dispatch(payload, {orderIndex: 2});
+  assert.ok(resumed.run.dispatch.system.includes(prompt));
+  assert.equal(resumed.recall, undefined);
+  const selected = await dispatch({...payload, selectedText:"This passage is the new question."}, {orderIndex: 2});
+  assert.ok(!selected.run.dispatch.system.includes(prompt));
+  assert.deepEqual(selected.recall, []);
 });
 
 test("a selected workflow survives Garden dispatch and recovery without broader agent privileges", async () => {
@@ -361,6 +375,20 @@ test("a recovered Garden session reads the latest live approval setting", async 
   assert.equal(turn.start.currentApprovalBypass(), true);
   turn.run.dispatch.teamApproval = false;
   assert.equal(turn.start.currentApprovalBypass(), false);
+});
+
+test("a Markdown edit from Garden chat reaches the tool with the owner's YOLO setting", async () => {
+  for (const [yoloMode, autonomyTier, canSave] of [
+    [true, "autonomous", true], [true, "semi_autonomous", true],
+    [true, "supervised", false], [false, "autonomous", false],
+  ]) {
+    const payload = { ...request(false), yoloMode,
+      messages: [{ role: "user", content: "Edit the Garden Markdown note to clarify its first paragraph." }] };
+    const result = await dispatch(payload, { autonomyTier });
+    assert.equal(result.firstStart.tools.garden_propose_page_revision, true);
+    assert.equal(result.run.dispatch.gardenEditApproval, canSave);
+    assert.equal(result.run.dispatch.teamApproval, yoloMode && autonomyTier === "autonomous");
+  }
 });
 
 test("a fresh Garden workspace can check a version without a folder approval under YOLO", async () => {

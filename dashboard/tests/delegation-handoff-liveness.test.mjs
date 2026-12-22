@@ -14,11 +14,14 @@ const session = read("../src/app/components/hermes/use-agent-session.ts");
 test("Terminal consumes delegation requests before the completed frame paints", () => {
   assert.match(
     terminal,
-    /useLayoutEffect\(\(\) => \{\s*for \(const request of session\.agentLaunchRequests\)/,
+    // Only once the owning conversation is known (a restored launch fed in
+    // under the null scope could never be selected again).
+    /useLayoutEffect\(\(\) => \{[\s\S]{0,700}if \(session\.loadingSession \|\| !session\.sessionId\) return;\s*for \(const request of session\.agentLaunchRequests\)/,
   );
   assert.match(
     terminal,
-    /useLayoutEffect\(\(\) => \{\s*if \(session\.loadingSession \|\| pendingLaunchContinuation\)/,
+    // The queued hand-back waits for the surface to be ready for it.
+    /if \(!pendingLaunchContinuation \|\| !launchReady\) return;/,
   );
 });
 
@@ -26,7 +29,7 @@ test("delegation hand-backs remain pending until a continuation turn starts", ()
   assert.match(session, /onTurnStarted\?: \(\) => void/);
   assert.match(
     session,
-    /setMessages\(baseline\);[\s\S]{0,700}try \{\s*options\?\.onTurnStarted\?\.\(\)/,
+    /setMessages\(baseline\);[\s\S]{0,1600}try \{\s*options\?\.onTurnStarted\?\.\(\)/,
   );
 
   for (const [name, source] of [
@@ -56,16 +59,16 @@ test("delegation hand-backs remain pending until a continuation turn starts", ()
 test("an unfinished delegation exposes no completed-message actions", () => {
   assert.match(
     panel,
-    /suppressActions=\{[\s\S]{0,180}index === lastAssistantIndex && delegationInFlight/,
+    /suppressActions=\{[\s\S]{0,180}index === lastVisibleAssistantIndex && delegationInFlight/,
   );
   assert.match(
     garden,
-    /!externalRun &&\s*!delegatedAgentActive &&\s*!\(isStreaming && i === lastAssistantIndex\)/,
+    /!externalRun &&\s*!delegatedAgentActive &&[\s\S]{0,200}!responseStreaming &&/,
   );
 });
 
 test("Garden hand-backs bypass the person's runtime-agent selection", () => {
-  const routingStart = garden.indexOf("if (!internalAgentContinuation) {");
+  const routingStart = garden.indexOf("if (!internalAgentContinuation && !textSelection && !workflowPlanning && !planChat) {");
   const normalTurnStart = garden.indexOf(
     "const responseStartedAt = performance.now()",
     routingStart,

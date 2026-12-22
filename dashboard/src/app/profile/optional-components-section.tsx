@@ -10,6 +10,8 @@ interface ComponentRow {
   name: string;
   detail: string;
   installed: boolean | null;
+  linked?: boolean;
+  unavailable?: boolean;
 }
 
 interface JobStatus {
@@ -110,16 +112,18 @@ export function OptionalComponentsSection() {
                 )}
               </div>
               <span className="text-xs text-gray-500">
-                {row.installed === null ? "Runtime offline" : row.installed ? "Installed" : "Not installed"}
+                {row.unavailable ? "Unavailable"
+                  : row.linked ? (row.installed ? "Linked" : "Drive unavailable")
+                  : row.installed === null ? "Runtime offline" : row.installed ? "Installed" : "Not installed"}
               </span>
-              <button
+              {!row.linked && !row.unavailable && <button
                 type="button"
                 disabled={busy || row.installed === null}
                 onClick={() => void start(row.id, row.installed ? "remove" : "install")}
                 className="neu-button rounded-lg border border-gray-800 px-3 py-1.5 text-xs text-gray-300 transition-colors hover:text-white disabled:opacity-50"
               >
                 {busy ? "Working." : row.installed ? "Remove" : "Install"}
-              </button>
+              </button>}
             </li>
           );
         })}

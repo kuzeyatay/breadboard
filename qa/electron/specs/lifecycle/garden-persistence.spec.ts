@@ -146,7 +146,7 @@ test.describe("garden lifecycle", () => {
     });
 
     await openGardenWorkspace(page, garden);
-    await page.goto(new URL("/dashboard", page.url()).toString(), {
+    await page.goto(new URL("/terminal", page.url()).toString(), {
       waitUntil: "domcontentloaded",
     });
 

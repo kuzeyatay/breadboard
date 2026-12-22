@@ -46,7 +46,8 @@ test("editing a sent message creates and persists switchable transcript variants
   assert.match(runtimePanel, /saveConversationBranches/);
   assert.match(branchHelpers, /variants\.push\(variant\)/);
   assert.match(runtimePanel, /createConversationBranch\(/);
-  assert.match(runtimePanel, /onEditMessage\(messageIndex, text, branch\.groupId\)/);
+  // Attachments the person removed while editing travel with the edit.
+  assert.match(runtimePanel, /onEditMessage\(messageIndex, text, branch\.groupId(?:, detachedAttachmentNames)?\)/);
   // Switching splices only the branched turn back in. Swapping the whole
   // snapshot was destructive: everything said after the branch point belongs
   // to no variant, and vanished on every press.
@@ -112,7 +113,8 @@ test("resending an answer creates a sibling branch in the existing conversation"
   assert.match(branchRuntimeRoute, /historyOverride: runtimeMessagesForBranch\(history\)/);
   assert.match(messageRoute, /branchHistory,\s+branchContextId:/);
   assert.match(turnService, /const currentConversationMessages\s*=\s*input\.branchHistory\s*\?\?/);
-  assert.match(turnService, /recentMessages: currentConversationMessages/);
+  assert.match(turnService, /inlineReplyContext\(currentConversationMessages,[^;]*!input\.branchHistory/);
+  assert.match(turnService, /recentMessages: replyContext\.messages/);
   assert.match(turnService, /includeConversationState: input\.branchHistory === undefined/);
 });
 

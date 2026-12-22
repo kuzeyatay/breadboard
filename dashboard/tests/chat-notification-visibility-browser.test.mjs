@@ -18,6 +18,8 @@ test('only readable messages suppress delivery across panes, editors, overlays a
       import {useUnreadChats} from './src/lib/conversations/unread-client';
       import {useChatNotificationView} from './src/lib/use-chat-notification-view';
       import {isChatNotificationRecordViewed,chatNotificationTargetKey} from './src/lib/chat-notification-inbox';
+      import {visibleNotificationMessageKeys} from './src/lib/chat-notification-visibility';
+      window.readable=visibleNotificationMessageKeys;
       import {notifyTaskCompleted} from './src/lib/task-completion-notification';
       window.isViewed=isChatNotificationRecordViewed; window.complete=notifyTaskCompleted;
       function Surface({target,keys=[],mode='',name='chat'}) {
@@ -98,6 +100,37 @@ test('only readable messages suppress delivery across panes, editors, overlays a
     await page.goto(`http://127.0.0.1:${server.address().port}${route}`);await page.waitForFunction(()=>window.refresh);return page;
   }
   const page=await pageAt('/chat',1),overlay=await pageAt('/overlay',null);
+  const scrolling = await page.evaluate(() => {
+    const root = document.createElement('section');
+    root.dataset.notificationChat = 'test-scroll';
+    root.style.cssText = 'height:100px;overflow:auto;width:300px';
+    for (let i = 0; i < 80; i++) {
+      const row = document.createElement('div');
+      row.dataset.notificationMessage = JSON.stringify(['row-' + i]);
+      row.style.height = '100px';
+      row.textContent = 'Answer ' + i;
+      root.append(row);
+    }
+    document.body.append(root);
+    const style = window.getComputedStyle;
+    let styleReads = 0;
+    try {
+      window.getComputedStyle = (...args) => { styleReads++; return style(...args); };
+      const first = window.readable(['test-scroll']);
+      const calls = styleReads;
+      root.scrollTop = 3200;
+      const afterScroll = window.readable(['test-scroll']);
+      // Changing position can make a previously clipped reply readable
+      // outside a static scroller. No geometry may survive between scans.
+      root.lastElementChild.style.cssText = 'position:fixed;top:200px;left:8px;width:200px;height:80px';
+      const fixed = window.readable(['test-scroll']);
+      return {first, calls, afterScroll, fixed};
+    } finally { window.getComputedStyle = style; root.remove(); }
+  });
+  assert.deepEqual(scrolling.first, ['row-0']);
+  assert.deepEqual(scrolling.afterScroll, ['row-32']);
+  assert.deepEqual(scrolling.fixed, ['row-32', 'row-79']);
+  assert.ok(scrolling.calls < 80, 'offscreen messages must skip ancestor style reads');
   const terminal={surface:'dashboard_terminal',chatId:'conv_terminal'};
   const garden={surface:'garden_chat',gardenSlug:'signals',chatId:'42',conversationId:'conv_terminal'};
   const add=(id,target=terminal,kind='chat_response')=>{

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { tierAllows } from "@/lib/hermes/autonomy.ts";
 import { getAgentRuntimeByKind } from "@/lib/agent-runtime/runtime.ts";
 import {
   apiErrorResponse,
@@ -42,8 +43,10 @@ export async function POST(
     if (!privateChat || dispatch.swarmWorker || dispatch.approvalModeFixed || dispatch.interactive === false) {
       throw new ApiError(403, "approval_mode_fixed", "This run uses its assigned approval policy.");
     }
-    const enabled = body.enabled && getHermesUserSettings(userId).autonomyTier === "autonomous";
-    if (!enabled) setRunApprovalBypass(active.id, false);
+    const tier = getHermesUserSettings(userId).autonomyTier;
+    const enabled = body.enabled && tier === "autonomous";
+    const gardenEditApproval = body.enabled && tierAllows(tier, "write");
+    if (!enabled) setRunApprovalBypass(active.id, false, gardenEditApproval);
     await getAgentRuntimeByKind(session.runtimeKind).setApprovalBypass({
       externalSessionId: session.externalSessionId,
       liveSessionId: session.liveSessionId,

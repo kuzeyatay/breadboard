@@ -57,7 +57,7 @@ export function ThreadPanel({ roomPublicId, rootId, userId, onClose, onChanged }
 
       onRetry={() => void thread.retry(message)}
 
-      runHref={message.metadata?.requestedByMemberId === thread.selfMemberId && typeof message.metadata.conversationPublicId === "string" && message.metadata.externalAgentRun ? `/dashboard?conversation=${encodeURIComponent(message.metadata.conversationPublicId)}` : undefined}
+      runHref={message.metadata?.requestedByMemberId === thread.selfMemberId && typeof message.metadata.conversationPublicId === "string" && message.metadata.externalAgentRun ? `/terminal?conversation=${encodeURIComponent(message.metadata.conversationPublicId)}` : undefined}
       onApprove={message.metadata?.requestedByMemberId === thread.selfMemberId ? () => void thread.approve(message.id) : undefined}
 
       onStop={message.metadata?.requestedByMemberId === thread.selfMemberId || thread.detail?.permissions.canManage ? () => void thread.stop(message.id) : undefined}

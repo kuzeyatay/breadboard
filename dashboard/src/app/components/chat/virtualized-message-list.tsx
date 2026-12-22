@@ -65,6 +65,8 @@ export type VirtualizedMessageListProps<T> = {
   bridge: ChatVirtualBridge;
   /** The space the un-virtualized list drew between rows, in px. */
   gap: number;
+  /** Keep adjacent bubbles in document flow while wrapping and typing change their heights. */
+  flowRows?: boolean;
   overscan?: number;
   /**
    * Conversation identity. When it changes every measurement is thrown away,
@@ -96,6 +98,7 @@ export default function VirtualizedMessageList<T>({
   scrollRef,
   bridge,
   gap,
+  flowRows = false,
   overscan = CHAT_OVERSCAN,
   resetKey = null,
   className,
@@ -532,6 +535,10 @@ export default function VirtualizedMessageList<T>({
   }, [resetKey, scrollRef, virtualizer]);
 
   const virtualItems = virtualizer.getVirtualItems();
+  // The virtualizer still chooses the mounted slice and scroll offset. Let
+  // the browser space consecutive bubbles immediately, even before a resize
+  // observer catches up with wrapping or a streaming answer.
+  const stack = flowRows && virtualItems.every((item,i) => !i || item.index === virtualItems[i-1]!.index + 1);
   renderedRangeRef.current = [virtualItems[0]?.index, virtualItems.at(-1)?.index];
 
   useEffect(() => {
@@ -551,6 +558,10 @@ export default function VirtualizedMessageList<T>({
 
   const containerStyle: CSSProperties = {
     height: virtualizer.getTotalSize(),
+    ...(stack ? {
+      display: "flex", flexDirection: "column", rowGap: gap,
+      minHeight: virtualizer.getTotalSize(), height: "auto",
+    } as const : {}),
     width: "100%",
     position: "relative",
     // The transcripts lay this container out in a flex column (which is what
@@ -581,7 +592,13 @@ export default function VirtualizedMessageList<T>({
             data-index={virtualRow.index}
             {...(readingId ? { [CHAT_READING_ATTRIBUTE]: readingId(item, virtualRow.index) ?? undefined } : {})}
             ref={measureRow}
-            style={{
+            style={stack ? {
+              position: "relative",
+              width: "100%",
+              minWidth: 0,
+              flexShrink: 0,
+              marginTop: virtualRow === virtualItems[0] ? virtualRow.start : 0,
+            } : {
               position: "absolute",
               top: 0,
               left: 0,

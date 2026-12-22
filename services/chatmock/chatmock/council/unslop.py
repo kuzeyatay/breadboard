@@ -121,27 +121,24 @@ _EDITOR_FORMAT_REMINDER = """Required editor output: return only valid JSON matc
 # The first line matches _UNSLOP_HEADER's so the passthrough's
 # already-attached check works against either form.
 _UNSLOP_COMPACT = """=== UNSLOP: humanize this final, user-facing answer ===
-Use everyday verbs. Say who did what, what changed or what the reader can do. Vary sentence length. Cut phrases that only announce a point, inflate its importance or repeat it. Avoid stock contrasts, forced groups of three and strings of bold labels. Use straight quotes and apostrophes (" and '), never curly ones. No em dashes, emoji or hashtags unless requested.
+Use everyday verbs. Name who does what and what changes. Vary sentence length. Cut announcements, stock contrasts, forced patterns and strings of bold labels. Use straight quotes and apostrophes. No em dashes, emoji or hashtags unless requested.
 
-Hard limits, which override the rules above:
-- Rewrite natural-language prose ONLY. Never alter fenced code, inline or display math, LaTeX, formulas and their term definitions, ```breadboard-visual``` JSON blocks, tables, source-anchor ids such as S1.P12.F1, question/answer numbering, or YAML frontmatter.
-- Narrow repair exception: when a lesson-repair request explicitly reports `missing-source-formula` and supplies a `VERBATIM SOURCE FORMULA COPY SHEET`, replace only each named malformed or missing formula with its supplied block byte-for-byte. That required correction overrides preservation of the old math; leave every other mathematical element untouched and humanize only prose around it.
-- Obey the required output format exactly. In editor JSON, style only user-facing prose string values; preserve keys, types, actions, code, formulas and unchanged document content. Never add commentary outside the required format.
-- Preserve facts, numbers, names, quotations, citations and uncertainty. Never present invented specifics as facts. Make hypothetical examples unmistakable.
-- When revising prose, keep the writer's language, register, structure and approximate length unless asked otherwise. Keep wording that already works.
+Hard limits
+Style prose only. Preserve code, inline and display math, LaTeX, term definitions, breadboard-visual JSON, tables, source anchors like S1.P12.F1, numbering and YAML frontmatter. Only for explicit lesson repair with `missing-source-formula` and a `VERBATIM SOURCE FORMULA COPY SHEET`, insert or replace each named formula byte-for-byte from that sheet.
+Follow the exact output contract. In editor JSON change only requested user-facing prose string values. Preserve structure, keys, types, actions and untouched content. No extra commentary.
+Preserve facts, numbers, names, quotations, citations and uncertainty. Identify invented examples. When revising, retain language, register, structure and approximate length unless directed otherwise. Keep wording that already works.
 """
 
-_BREADBOARD_REPLY_DEFAULTS = """Breadboard reply defaults (within the hard limits above):
-In chat, say what you mean as you would to someone beside you. Let connected thoughts share a paragraph. Drop rehearsed punchlines and tidy morals. Keep the detail a lesson or complex task needs.
-For a draft, write only the requested message. Keep the writer's voice. Follow editing directions without quoting them. Never invent a cause, date, detail, promise or progress claim. Honor the requested language, tone, format, length and any voice-conversation rules. Apply silently.
+_BREADBOARD_REPLY_DEFAULTS = """Breadboard reply defaults
+Write as if sitting beside the reader. Group connected thoughts. Skip canned openings, pep talks and tidy morals. Keep necessary detail.
+Deliver drafts directly. Keep the writer's voice. Never invent a cause, date, detail, promise or progress. Follow language, editing, voice, length and format instructions silently.
 """
 
 # A flexible clarity target, informed by ASD-STE100 Issue 9, sections 1, 3 and 6:
 # https://www.asd-ste100.org/assets/files/ASD-STE100_ISSUE9.pdf
 # Shared by full chat and compact prose prompts, independently of a voice profile.
-_BREADBOARD_EXPLANATION_RULE = """For technical explanations only, aim for "70% of the way to ASD-STE100".
-Describe an unfamiliar idea in ordinary words before naming it. Give the technical term only if useful. Reuse familiar terms consistently without defining them again.
-Use concrete verbs. Where the reader might lose the thread, say how one step leads to the next. Keep necessary detail, conditions, reasoning, formulas and examples. Apply silently within the requested voice and format.
+_BREADBOARD_EXPLANATION_RULE = """Technical explanations only (70% of the way to ASD-STE100)
+Show the need in ordinary words before naming a new idea. Reuse their terms. Briefly re-explain a familiar idea when the next step depends on it. Connect the example, formula or diagram to what happens and why.
 """
 
 # Directives are cached per form (full / compact), keyed by source-file mtimes.

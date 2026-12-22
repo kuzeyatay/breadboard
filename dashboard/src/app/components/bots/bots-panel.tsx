@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Copy, MessageCircle, Plus, Settings2, Trash2 } from "lucide-react";
+import { ChevronLeft, Copy, MessageCircle, Plus, Settings2, Trash2 } from "lucide-react";
 import type { BotDefinition, BotInput } from "@/lib/bots/types";
 import { duplicateBotName } from "@/vendor/hermes-bots/identity";
 import { requestChatNotificationOpen, chatNotificationHref } from "@/lib/chat-notification-inbox";
@@ -84,7 +84,7 @@ export default function BotsPanel({ onNavigate, editBotId }: { onNavigate: () =>
       const { conversationId } = await mutate("POST", { action: "chat", id: bot.id });
       const target = { surface: "dashboard_terminal" as const, chatId: conversationId };
       notifyHermesSessionsChanged("dashboard_terminal");
-      if (pathname === "/dashboard") requestChatNotificationOpen(target);
+      if (pathname === "/terminal") requestChatNotificationOpen(target);
       else router.push(chatNotificationHref(target));
       onNavigate();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "The chat could not be opened."); }
@@ -97,7 +97,7 @@ export default function BotsPanel({ onNavigate, editBotId }: { onNavigate: () =>
     finally { setBusy(false); }
   }
   if (editor?.id === BREAD_BOT.id) return <section aria-label="Bread settings" className="space-y-4 p-1">
-    <div className="flex items-center justify-between"><button type="button" onClick={closeEditor} className="rounded-lg px-2 py-1 text-sm text-[var(--ink-muted)] hover:bg-[var(--paper-strong)]">← Bots</button><h3 className="text-sm font-medium">{BREAD_BOT.name}</h3></div>
+    <div className="flex items-center justify-between"><button type="button" onClick={closeEditor} className="rounded-lg px-2 py-1 text-sm text-[var(--ink-muted)] hover:bg-[var(--paper-strong)]"><ChevronLeft className="inline" size="1em" aria-hidden="true" /> Bots</button><h3 className="text-sm font-medium">{BREAD_BOT.name}</h3></div>
     <SettingsTelegramInitiative />
   </section>;
   if (editor) {

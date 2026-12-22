@@ -589,19 +589,33 @@ export function SelectionQuoteText({ quote }: { quote: string }) {
   );
 }
 
+type SelectionPreview = Pick<ChatTextSelectionReference, "quote" | "additionalReplies"> &
+  Partial<Pick<ChatTextSelectionReference, "id" | "sourceMessageId">>;
+
 export function SelectionComposerContext({
   selection,
   onCancel,
   widthClassName = "max-w-3xl",
   attached = false,
 }: {
-  selection: Pick<ChatTextSelectionReference, "mode" | "quote">;
-  onCancel: () => void;
+  selection: SelectionPreview & Pick<ChatTextSelectionReference, "mode">;
+  onCancel: (replyId?: string) => void;
   widthClassName?: string;
   attached?: boolean;
 }) {
-  return (
+  const cards = [selection, ...(selection.additionalReplies ?? [])];
+  const stack = useRef<HTMLDivElement>(null);
+  const previousCount = useRef(0);
+  useLayoutEffect(() => {
+    if (stack.current && cards.length > previousCount.current) {
+      stack.current.scrollTop = stack.current.scrollHeight;
+    }
+    previousCount.current = cards.length;
+  }, [cards.length]);
+
+  const rows = cards.map((card, index) => (
     <div
+      key={card.id ?? index}
       data-composer-selection=""
       data-composer-selection-attached={attached ? "" : undefined}
       role="group"
@@ -614,19 +628,28 @@ export function SelectionComposerContext({
     >
       <SelectionArrowIcon className="mt-0.5 h-4 w-4 shrink-0 text-[var(--botanical)]" />
       <p className="min-w-0 flex-1 line-clamp-2 break-words leading-5 text-[var(--ink-muted)]">
-        <SelectionQuoteText quote={selection.quote} />
+        <SelectionQuoteText quote={card.quote} />
       </p>
       <button
         type="button"
-        onClick={onCancel}
+        onClick={() => onCancel(cards.length > 1 ? card.id : undefined)}
         className="-my-0.5 shrink-0 rounded-full p-1 text-[var(--ink-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--paper-strong)_72%,transparent)] hover:text-[var(--ink-heading)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--botanical)]"
-        aria-label="Cancel selected-text question"
-        title="Cancel"
+        aria-label={cards.length > 1 ? `Remove reply ${index + 1} of ${cards.length}` : "Cancel selected-text question"}
+        title={cards.length > 1 ? "Remove reply" : "Cancel"}
       >
         <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} aria-hidden>
           <path strokeLinecap="round" d="m6 6 12 12M18 6 6 18" />
         </svg>
       </button>
+    </div>
+  ));
+  if (rows.length === 1) return rows[0];
+  return (
+    <div
+      ref={stack}
+      className={`bb-composer-selection-stack max-h-[min(32dvh,13rem)] overflow-y-auto overscroll-contain ${attached ? "bb-composer-selection-attached border-[var(--line)]" : ""}`}
+    >
+      {rows}
     </div>
   );
 }
@@ -634,18 +657,18 @@ export function SelectionComposerContext({
 export function QuotedChatSelection({
   selection,
 }: {
-  selection: Pick<ChatTextSelectionReference, "quote"> & { sourceMessageId?: string };
+  selection: SelectionPreview;
 }) {
   if (selection.sourceMessageId === SIDE_CHAT_CONTEXT_SOURCE) return null;
-  return (
-    <div className="mb-1 flex max-w-xl items-start gap-2 px-1 text-left text-xs leading-5 text-[var(--ink-muted)]">
+  return [selection, ...(selection.additionalReplies ?? [])].map((item, index) => (
+    <div key={item.id ?? index} className="mb-1 flex max-w-xl items-start gap-2 px-1 text-left text-xs leading-5 text-[var(--ink-muted)]">
       <SelectionArrowIcon className="mt-0.5 h-4 w-4 shrink-0 text-[var(--botanical)]" />
-      <span className="line-clamp-3">
+      <span className="min-w-0 line-clamp-3 break-words">
         <span className="font-medium text-[var(--ink-heading)]">Selected text: </span>
-        “<SelectionQuoteText quote={selection.quote} />”
+        “<SelectionQuoteText quote={item.quote} />”
       </span>
     </div>
-  );
+  ));
 }
 
 const NO_ANSWER_ANNOTATIONS: readonly ChatTextAnnotation[] = [];
@@ -774,6 +797,7 @@ export function InlineSelectionAnswerPopover({
   const contentRef = useRef<HTMLDivElement>(null);
   const notificationAnswerRef = useRef<HTMLDivElement>(null);
   const scheduleLayoutRef = useRef<() => void>(() => {});
+  const raisedRef = useRef(false);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const actionsRef = useRef<HTMLButtonElement>(null);
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -934,7 +958,14 @@ export function InlineSelectionAnswerPopover({
     popover.dataset.inlineAnswerLayer = source?.closest("[data-terminal-dock], [data-garden-assistant-panel], [data-pdf-assistant-panel], [data-pdf-highlight-host]")
       ? "45"
       : source?.closest<HTMLElement>(".bb-inline-answer")?.dataset.inlineAnswerLayer ?? "25";
-    raiseInlineAnswer(popover);
+    // Only opening a card brings it forward. This effect also reruns whenever
+    // a host hands over a fresh anchor (the Quartz page does on every scroll,
+    // including a scroll inside a reply card); raising then would pull the
+    // earlier card over the one being scrolled.
+    if (!raisedRef.current) {
+      raisedRef.current = true;
+      raiseInlineAnswer(popover);
+    }
     const setStyle = (property: "width" | "maxHeight" | "left" | "top" | "visibility", value: string) => {
       if (popover.style[property] !== value) popover.style[property] = value;
     };

@@ -32,10 +32,8 @@ test("persistent team panel approves, pauses, resumes and stops through the actu
   const client=await build({stdin:{contents:`import React from 'react';import {createRoot} from 'react-dom/client';import {SwarmActivity} from './src/app/components/hermes/swarm-activity.tsx';createRoot(document.getElementById('root')).render(<SwarmActivity conversationId="conv_browser"/>);`,resolveDir:process.cwd(),loader:"tsx"},bundle:true,write:false,platform:"browser",format:"iife",jsx:"automatic"});
   const stubs={
     "@/lib/db.ts":"export default globalThis.__swarmBrowser.db;",
-    "@/lib/swarm/service.ts":"export const swarmStore=()=>globalThis.__swarmBrowser.store;",
     "@/lib/swarm/pump.ts":"export const wakeSwarm=()=>{};",
     "@/lib/server-auth.ts":"export const requireUserId=async()=>1;export class RouteError extends Error{constructor(status,message){super(message);this.status=status;}}export const routeErrorResponse=e=>Response.json({error:e.message},{status:e.status??500});",
-    "@/lib/conversations/store.ts":"export const getConversationForUser=(id,user)=>{const row=globalThis.__swarmBrowser.db.prepare('SELECT * FROM conversations WHERE public_id=? AND user_id=?').get(id,user);if(!row)throw Object.assign(Error('Not found'),{status:404});return row;};export const getConversationForLegacyChatSession=()=>null;",
   };
   const apiBundle=await build({entryPoints:["src/app/api/swarm/route.ts"],bundle:true,write:false,platform:"node",format:"cjs",packages:"external",plugins:[{name:"test-session",setup(b){
     b.onResolve({filter:/.*/},args=>stubs[args.path]!==undefined?{path:args.path,namespace:"stub"}:undefined);

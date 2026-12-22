@@ -1916,6 +1916,16 @@ body > :is(.h-screen, .bb-calendar-shell) .breadboard-flower-navbar {
   top: 0;
 }
 
+/* A viewport-height page never scrolls as a whole: its chat, lists and panes
+   scroll inside it. `overflow: hidden` still lets scrollIntoView, focus and
+   scrollTop move the box, and the send button's glow canvas hangs past the
+   bottom edge. Jumping to a chat message then scrolled the Gardens page 22px:
+   the navbar slid under the window tabs and a bare band opened at the bottom.
+   `clip` crops identically but leaves nothing to scroll. */
+body > .h-screen.overflow-hidden {
+  overflow: clip;
+}
+
 /* Electron's native Windows controls sit over this compact drag strip. It is
    absent in browser sessions because only the preload bridge sets the attribute. */
 .desktop-title-bar {
@@ -5283,7 +5293,7 @@ html[data-theme="dark"] .browser-dock-network[data-online="false"] .browser-netw
   outline-offset: 3px;
 }
 
-.browser-dock > button[data-state="open"] {
+.browser-dock > button[data-state="open"]:not(.browser-dock-weather) {
   outline: 2px solid color-mix(in srgb, var(--browser-widget-accent) 50%, transparent);
   outline-offset: 2px;
 }
@@ -7782,6 +7792,18 @@ html[data-breadboard-desktop="true"] body > .bb-calendar-shell {
   padding: 0.75rem 1.25rem;
 }
 
+.bb-composer-header > .bb-composer-selection-stack {
+  padding: 0;
+}
+
+.bb-composer-selection-stack > .bb-composer-selection-attached {
+  padding: 0.625rem 1.25rem;
+}
+
+.bb-composer-selection-stack > .bb-composer-selection-attached + .bb-composer-selection-attached {
+  border-top-width: 1px;
+}
+
 /* Name the affected child: a universal subject after :has() makes Chromium's
    shared invalidation set restyle the whole document on textarea text edits. */
 .bb-composer-header:has([data-composer-selection-attached]) > .bb-composer-queue {
@@ -8022,6 +8044,21 @@ html[data-breadboard-desktop="true"] body > .bb-calendar-shell {
 .bb-terminal-dock {
   border-start-start-radius: var(--terminal-bar-radius);
   border-start-end-radius: var(--terminal-bar-radius);
+}
+
+/* The bottom dock glides inside this frame (DockFrame in
+   dashboard-agent-terminal.tsx). It stays promoted, so starting or ending a
+   glide never changes the dock's compositing; when it did, the chat rail went
+   blank for a moment at every open and close with Memory Saver on. The frame
+   covers exactly the viewport, so fixed menus and dialogs inside the dock land
+   where they would without it. Clicks pass through to the page; the dock takes
+   its own. */
+.bb-terminal-dock-frame {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  will-change: transform;
 }
 
 .bb-terminal-dock[data-terminal-collapsed="true"] > header {
@@ -9235,6 +9272,12 @@ b {
   display: block;
   width: 100%;
   height: auto;
+}
+
+.chat-markdown [data-chat-diagram] > svg[data-chat-plot] {
+  max-width: 32rem;
+  margin-inline: auto;
+  font-variant-numeric: tabular-nums;
 }
 
 .chat-markdown-image[role="button"] {
@@ -13693,6 +13736,36 @@ html[data-breadboard-desktop="true"] body > .bb-wm-shell {
   z-index: 30;
 }
 
+.bb-live-code-changes {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 8px;
+}
+
+.bb-live-code-changes-pill {
+  padding: 7px 12px;
+  border: 1px solid #dadada;
+  border-radius: 9999px;
+  background: #f2f2f2;
+  color: #4a4a4a;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.bb-live-code-additions { color: #087448; }
+.bb-live-code-deletions { color: #ae2828; }
+
+:root[data-theme="dark"] .bb-live-code-changes-pill {
+  border-color: #3a3a3a;
+  background: #2c2c2c;
+  color: #b9b9b9;
+}
+
+:root[data-theme="dark"] .bb-live-code-additions { color: #45d68d; }
+:root[data-theme="dark"] .bb-live-code-deletions { color: #ff5f5f; }
+
 /* Garden-card controls belong to the card's right edge, independent of the
    resizable content column. A dedicated physical inset avoids the toolbar
    falling back to its static DOM position and colliding with the title when a
@@ -13914,8 +13987,10 @@ html[data-user-idle] .bb-terminal-dock-outline path {
 }
 
 /* The live drag owns both edges; a cancelled click-glide must not keep
-   translating them while React commits the new resting height. */
+   translating them while React commits the new resting height. A bottom dock
+   glides by its frame, so the frame of a dock being dragged stands still too. */
 .bb-terminal-dock[data-terminal-resizing="true"],
+.bb-terminal-dock-frame:has(> .bb-terminal-dock[data-terminal-resizing="true"]),
 [data-terminal-handle-position][data-terminal-resizing="true"] {
   transform: none !important;
   transition: none !important;

@@ -1109,6 +1109,23 @@ impl RuntimePaths {
         if bytes.is_empty() || bytes.len() > maximum_bytes {
             return Err(PathError::OversizedFile { maximum_bytes });
         }
+        let pinned = self.publish_data_file(relative, maximum_bytes, |file| file.write_all(bytes))?;
+        if !file_matches_bytes(&pinned._file, bytes)? {
+            return Err(PathError::FileChanged);
+        }
+        pinned.revalidate()?;
+        Ok(pinned)
+    }
+
+    // Both byte buffers and the Windows dump writer use the same one-link
+    // sibling, root checks and atomic publication. The latter must write to
+    // a file handle directly, without allocating a second copy in memory.
+    fn publish_data_file(
+        &self,
+        relative: &str,
+        maximum_bytes: usize,
+        write: impl FnOnce(&mut File) -> io::Result<()>,
+    ) -> Result<TrustedFilePin, PathError> {
         let destination = self.resolve_data(relative)?;
         let parent = destination
             .relative()
@@ -1131,10 +1148,18 @@ impl RuntimePaths {
         }
 
         let mut staging = self.create_temporary_staging_file(&destination)?;
-        staging.file.write_all(bytes).map_err(PathError::Io)?;
+        write(&mut staging.file).map_err(PathError::Io)?;
         staging.file.flush().map_err(PathError::Io)?;
+        let length = staging.file.metadata().map_err(PathError::Io)?.len();
+        if length == 0 || length > maximum_bytes as u64 {
+            return Err(PathError::OversizedFile { maximum_bytes });
+        }
         staging.file.sync_all().map_err(PathError::Io)?;
-        verify_regular_file(&self.data_root, &staging.path, &staging.file, true)?;
+        let identity = verify_regular_file(&self.data_root, &staging.path, &staging.file, true)?;
+        if identity != staging.identity {
+            return Err(PathError::FileChanged);
+        }
+        parent_pin.revalidate()?;
         install_file_replace(staging.path.absolute(), destination.absolute())
             .map_err(PathError::Io)?;
         staging.published = true;
@@ -1142,13 +1167,66 @@ impl RuntimePaths {
         drop(staging);
 
         let pinned = self.pin_existing_data_file(&destination)?;
-        if !file_matches_bytes(&pinned._file, bytes)? {
+        if file_identity(&pinned._file)? != identity {
             return Err(PathError::FileChanged);
         }
         pinned.revalidate()?;
         parent_pin.revalidate()?;
         self.data_root.revalidate()?;
         Ok(pinned)
+    }
+
+    /// One local, filtered stack snapshot for this host only. The desktop
+    /// validates the PID, process creation time and image before collecting it.
+    /// This is deliberately separate from Windows exception reporting.
+    #[cfg(windows)]
+    pub(crate) fn write_runtime_failure_snapshot(
+        &self,
+        thread_id: u32,
+        reason: crate::runtime_fault::RuntimeFault,
+    ) -> Result<(), PathError> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::Diagnostics::Debug::{
+            MiniDumpFilterMemory, MiniDumpIgnoreInaccessibleMemory, MiniDumpWithThreadInfo,
+            MiniDumpWriteDump, MINIDUMP_USER_STREAM, MINIDUMP_USER_STREAM_INFORMATION,
+        };
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId};
+
+        const LIMIT: usize = 32 * 1024 * 1024;
+        self.publish_data_file("runtime-v2/last-runtime-fault.dmp", LIMIT, |file| {
+            // Version, original failing thread, closed reason. A separate
+            // writer preserves the requesting thread's stack. This is not
+            // an SEH exception and must not invent an exception record.
+            let mut context = [1u32, thread_id, reason as u32];
+            let mut stream = MINIDUMP_USER_STREAM {
+                Type: 0x4242_0001,
+                BufferSize: std::mem::size_of_val(&context) as u32,
+                Buffer: context.as_mut_ptr().cast(),
+            };
+            let streams = MINIDUMP_USER_STREAM_INFORMATION {
+                UserStreamCount: 1,
+                UserStreamArray: &mut stream,
+            };
+            // SAFETY: the OS supplies both halves of the current process
+            // identity. The exclusive staging file and the single typed
+            // stream outlive this call. No additional memory or handle data.
+            let success = unsafe {
+                MiniDumpWriteDump(
+                    GetCurrentProcess(),
+                    GetCurrentProcessId(),
+                    file.as_raw_handle(),
+                    MiniDumpFilterMemory | MiniDumpWithThreadInfo | MiniDumpIgnoreInaccessibleMemory,
+                    std::ptr::null(),
+                    &streams,
+                    std::ptr::null(),
+                )
+            };
+            if success == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        })?;
+        Ok(())
     }
 
     /// Creates the only directory capability accepted by the authoritative

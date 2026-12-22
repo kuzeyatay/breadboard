@@ -203,6 +203,48 @@ for (const interruption of ["status", "window"]) {
   });
 }
 
+test("persistent startup status failures offer Retry, recover on the next good poll and leave an open window alone", async () => {
+  let available = false;
+  let shown = 0;
+  const snapshot = { acceptingWork: true, services: [] };
+  const runtime = {
+    state: "ready",
+    async status() {
+      if (!available) throw new Error("private diagnostic detail");
+      return snapshot;
+    },
+    snapshot: () => snapshot,
+  };
+  const phases: string[] = [];
+  const lifecycle = Object.assign(Object.create(AppLifecycle.prototype), {
+    runtime, runtimeDashboardUrl: "http://127.0.0.1:41235/", dashboardShown: false,
+    startupState: { phase: "starting" }, lastRuntimeStatusSignature: null,
+    runtimeRootRetryAttempt: 0,
+    logs: { forService: () => ({ write() {}, readTail: () => [] }) },
+    windows: {
+      sendToRenderer(_channel: string, value: { phase: string }) { phases.push(value.phase); },
+      async showDashboard() { shown++; },
+    },
+  });
+  for (let i = 0; i < 2; i++) await lifecycle.refreshRuntimeStatus();
+  assert.deepEqual(phases, []);
+  await lifecycle.refreshRuntimeStatus();
+  assert.equal(lifecycle.startupState.failure.serviceId, "desktop-runtime");
+  assert.doesNotMatch(lifecycle.startupState.failure.reason, /private diagnostic detail/);
+  await lifecycle.refreshRuntimeStatus();
+  assert.deepEqual(phases, ["failed"]);
+  assert.ok(!lifecycle.runtimeRootRetryTimer);
+  available = true;
+  await lifecycle.refreshRuntimeStatus();
+  assert.equal(shown, 1);
+  assert.equal(lifecycle.startupState.failure, undefined);
+  available = false;
+  for (let i = 0; i < 4; i++) await lifecycle.refreshRuntimeStatus();
+  assert.deepEqual(phases, ["failed", "ready"]);
+  assert.equal(lifecycle.runtime, runtime);
+  assert.ok(!lifecycle.runtimeRootRetryTimer);
+});
+
 test("a retired runtime waiting on its welcome screen cannot block or undo the replacement dashboard", async t => {
   const firstUrl = "http://127.0.0.1:43121/";
   const nextUrl = "http://127.0.0.1:43122/";
@@ -432,6 +474,43 @@ test("quitting cancels pending Runtime recovery timers", () => {
     quitHandler,
     /this\.quitting = true;[\s\S]{0,160}this\.clearScheduledRuntimeRootRetry\(\);\s*this\.clearRuntimeRootStabilityTimer\(\);/,
   );
+});
+
+test("Runtime backoff resets once after uninterrupted readiness despite optional service churn", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const messages: string[] = [];
+  const lifecycle = Object.assign(Object.create(AppLifecycle.prototype), {
+    dashboardShown: true, runtime: { state: "ready" }, quitting: false,
+    lastRuntimeStatusSignature: null, runtimeRootStabilityTimer: null, runtimeRootRetryAttempt: 3,
+    logs: { forService: () => ({ write(line: string) { messages.push(line); } }) },
+    setStartupState() {},
+  }) as {
+    applyRuntimeSnapshot(s: unknown): Promise<void>;
+    refreshRuntimeStatus(): Promise<void>;
+    runtimeRootRetryAttempt: number;
+    runtimeRootStabilityTimer: NodeJS.Timeout | null;
+  };
+  const apply = (acceptingWork: boolean, restarts = 0) => lifecycle.applyRuntimeSnapshot({
+    acceptingWork,
+    services: [{ id: "local", required: false, state: "ready", restarts }],
+  });
+  await apply(true);
+  t.mock.timers.tick(50_000);
+  await apply(false);
+  assert.equal(lifecycle.runtimeRootStabilityTimer, null);
+  await apply(true);
+  t.mock.timers.tick(50_000);
+  await lifecycle.refreshRuntimeStatus(); // No status method, simulating a failed poll.
+  assert.equal(lifecycle.runtimeRootStabilityTimer, null);
+  assert.equal(lifecycle.runtimeRootRetryAttempt, 3);
+  await apply(true);
+  t.mock.timers.tick(50_000);
+  await apply(true, 1);
+  t.mock.timers.tick(10_000);
+  assert.equal(lifecycle.runtimeRootRetryAttempt, 0);
+  await apply(true, 2);
+  assert.equal(lifecycle.runtimeRootStabilityTimer, null);
+  assert.equal(messages.filter(line => line.includes("retry backoff reset")).length, 1);
 });
 
 test("a service failure after the dashboard is shown keeps the open window", async () => {

@@ -40,6 +40,8 @@ test('Quartz sent-message controls work on hover, focus and touch and preserve t
       const ActivityPanel=()=>null,ChatTimeSeparator=()=>null,AssistantMessageActions=()=>null,ChatMessageAttachments=()=>null,ChatVideoLinkEmbeds=()=>null,QuotedChatSelection=()=>null,InlineProposalCards=()=>null,InlineArtifactCards=()=>null;
       const AssistantRichResponse=({markdown})=>markdown,SelectableAssistantMarkdown=({content})=><p>{content}</p>;
       ${declarations.get('TranscriptRow')}
+      ${declarations.get('foldedReplyTail')}
+      ${declarations.get('storedChatMessage')}
       window.sent=[];window.saved=[];window.branches=[];
       Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text}}});
       function App(){

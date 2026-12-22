@@ -140,6 +140,17 @@ test("topical Recall leaves unrelated windows out and respects supplied selectio
   const read = (query, extra = {}) => context.recentActivityContext({ ...allowed, query, now, ...extra }, db);
   assert.equal(read("What color is a flamingo?"), "");
   assert.equal(read("Can you explain this?", { suppliedSubject: true }), "");
+  assert.equal(read("Why is the slope of a step function zero?", { suppliedSubject: true }), "");
+  assert.equal(read("What is it about this?", { hasConversation: true }), "");
+  assert.equal(read("why is the slope of a step function zero?", { gardenId: 5 }), "");
+  assert.equal(read("Is perceptron training the same as deep reinforcement learning?"), "");
+  const specific = read("What did I just see on my screen about the step function?", { suppliedSubject: true });
+  assert.match(specific, /slope zero/);
+  assert.doesNotMatch(specific, /## Timeline|## What they were doing|Math 1|Pomodoro|Neuro Comp/);
+  assert.equal(read("What did I just see on my screen about submarine windows and hatchways?"),"");
+  assert.match(read("How long did I have the step function on my screen?"),/## Timeline/);
+  assert.match(read("What did I see on screen after reading about the step function?"),/## Timeline/);
+  assert.equal(read("Don't use screenpipe. Why is the slope of a step function zero?"), "");
   assert.match(read("Can you explain this slide?"), /## On screen/);
   assert.equal(read("Just answer this question about flamingos"), "");
   assert.match(read("What was I just reading?"), /Signals and systems/);

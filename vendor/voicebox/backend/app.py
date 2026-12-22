@@ -102,15 +102,24 @@ if not os.environ.get("HSA_OVERRIDE_GFX_VERSION"):
 if not os.environ.get("MIOPEN_LOG_LEVEL"):
     os.environ["MIOPEN_LOG_LEVEL"] = "4"
 
-import torch
+from . import config
+from .utils.device_status import DEFER_INFERENCE, device_status, start_device_probe
+from .utils.platform_detect import get_backend_type
+
+if DEFER_INFERENCE:
+    start_device_probe()
+else:
+    # Keep the DLL load order for existing installations.
+    import torch
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from urllib.parse import quote
 
-from . import __version__, config, database
+from . import __version__, database
 from .services import tts, transcribe, llm
 from .database import get_db
-from .utils.platform_detect import get_backend_type
+from .backends import existing_backend
 from .utils.progress import get_progress_manager
 from .services.task_queue import create_background_task, init_queue
 from .routes import register_routers
@@ -322,15 +331,22 @@ async def _run_startup(application: FastAPI) -> None:
     finally:
         db.close()
 
-    backend_type = get_backend_type()
-    logger.info("Backend: %s", backend_type.upper())
-    logger.info("GPU: %s", _get_gpu_status())
+    if DEFER_INFERENCE:
+        device = device_status()
+        logger.info("Backend: %s", device["backend_type"].upper())
+        logger.info("GPU: %s", device["gpu_type"] or "None (CPU only)")
+        if warning := device["gpu_compatibility_warning"]:
+            logger.warning("GPU COMPATIBILITY: %s", warning)
+    else:
+        backend_type = get_backend_type()
+        logger.info("Backend: %s", backend_type.upper())
+        logger.info("GPU: %s", _get_gpu_status())
 
-    from .backends.base import check_cuda_compatibility
+        from .backends.base import check_cuda_compatibility
 
-    _compatible, _cuda_warning = check_cuda_compatibility()
-    if not _compatible:
-        logger.warning("GPU COMPATIBILITY: %s", _cuda_warning)
+        _compatible, _cuda_warning = check_cuda_compatibility()
+        if not _compatible:
+            logger.warning("GPU COMPATIBILITY: %s", _cuda_warning)
 
     from .services.cuda import check_and_update_cuda_binary
     from .services.rocm import check_and_update_rocm_binary
@@ -360,15 +376,18 @@ async def _run_shutdown() -> None:
     """Unload models on lifespan exit."""
     logger.info("Voicebox server shutting down...")
     try:
-        tts.unload_tts_model()
+        if existing_backend("qwen") is not None:
+            tts.unload_tts_model()
     except Exception:
         logger.exception("Failed to unload TTS model")
     try:
-        transcribe.unload_whisper_model()
+        if existing_backend("whisper") is not None:
+            transcribe.unload_whisper_model()
     except Exception:
         logger.exception("Failed to unload Whisper model")
     try:
-        llm.unload_llm_model()
+        if existing_backend("qwen_llm") is not None:
+            llm.unload_llm_model()
     except Exception:
         logger.exception("Failed to unload LLM model")
 

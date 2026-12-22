@@ -47,7 +47,7 @@ export async function POST(request: Request) {
       { targetFolder },
     );
 
-    revalidatePath("/dashboard");
+    revalidatePath("/terminal");
     revalidatePath("/garden");
     for (const garden of result.gardens) {
       revalidatePath(`/gardens/${garden.slug}`);

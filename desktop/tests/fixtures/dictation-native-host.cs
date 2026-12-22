@@ -15,10 +15,24 @@ internal static class DictationNativeHost
 {
     private static Type helper;
     private static Form form;
+    private sealed class EditCounter : NativeWindow
+    {
+        internal int Replacements;
+        protected override void WndProc(ref Message message) {
+            // Replacing a selection can raise both a deletion and insertion
+            // TextChanged notification even for a single EM_REPLACESEL.
+            if (message.Msg == 0x00C2) Replacements++;
+            base.WndProc(ref message);
+        }
+    }
+    private static readonly EditCounter edits = new EditCounter();
     private static TextBox field, other;
     private static Label status;
     private static int submits;
+    private static readonly bool isolated = !String.IsNullOrEmpty(Environment.GetEnvironmentVariable("BREADBOARD_DICTATION_ISOLATED"));
+    private static bool guarded;
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
     [StructLayout(LayoutKind.Sequential)] private struct HookKey { public uint Key, Scan, Flags, Time; public UIntPtr Extra; }
     private static Delegate previewHook;
@@ -71,26 +85,56 @@ internal static class DictationNativeHost
             Dispatcher.Invoke((Action)delegate {
                 bool handled = (IntPtr)Call("OnKeyboard", 0, new IntPtr(up ? 0x101 : 0x100), data) == new IntPtr(1);
                 if (handled != (!up && (key == 0xA0 || key == 0xA1)))
-                    throw new Exception("The second modifier down must be suppressed and modifier releases must pass through");
+                    throw new Exception("Unexpected hook result for " + key + (up ? " up" : " down") + ", handled=" + handled);
             });
         } finally { Marshal.FreeHGlobal(data); }
     }
     private static object Command(string operation)
     {
-        if (operation == "focus") form.Invoke((Action)delegate { form.Activate(); field.Focus(); field.Select(field.Text.Length, 0); });
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        long guardMs = 0;
+        if (operation == "focus") form.Invoke((Action)delegate {
+            if (isolated) { form.BringToFront(); SetForegroundWindow(form.Handle); }
+            form.Activate(); field.Focus(); field.Select(field.Text.Length, 0);
+        });
         if (operation == "other") form.Invoke((Action)delegate { other.Focus(); });
+        if (isolated && operation == "clear") form.Invoke((Action)delegate { field.Clear(); });
+        if (isolated && operation == "selection") form.Invoke((Action)delegate {
+            field.Text = "Before REPLACE after"; field.Select(7, 7); field.ClearUndo();
+        });
+        if (isolated && operation == "undo") form.Invoke((Action)delegate { field.Undo(); });
         if (operation.StartsWith("status ")) form.Invoke((Action)delegate { status.Text = operation.Substring(7); });
         if (operation == "start") {
             // Refuse to run a native stimulus unless our own fixture is focused.
-            if ((IntPtr)Call("GetForegroundWindow") != form.Handle ||
-                !Automation.Compare(AutomationElement.FromHandle(field.Handle), AutomationElement.FocusedElement))
-                throw new Exception("Native verification field does not own foreground focus");
-            Key(0xA2, false); Key(0xA0, false);
+            if ((IntPtr)Call("GetForegroundWindow") != form.Handle)
+                throw new Exception("Test window is not foreground");
+            while (!Automation.Compare(AutomationElement.FromHandle(field.Handle), AutomationElement.FocusedElement)) {
+                if (!isolated || timer.ElapsedMilliseconds > 2000 || GetForegroundWindow() != form.Handle || (IntPtr)Call("Focus") != field.Handle)
+                    throw new Exception("Native verification field does not own foreground focus");
+                Thread.Sleep(40);
+            }
+            if (isolated && !guarded) {
+                IntPtr owned = form.Handle, target = field.Handle;
+                Dispatcher.Invoke((Action)delegate {
+                    object chord = helper.GetField("chord", PrivateStatic).GetValue(null);
+                    var start = chord.GetType().GetField("Start", BindingFlags.NonPublic | BindingFlags.Instance);
+                    var original = (Action)start.GetValue(chord);
+                    start.SetValue(chord, (Action)delegate {
+                        if (GetForegroundWindow() == owned && (IntPtr)Call("Focus") == target) original();
+                    });
+                });
+                guarded = true;
+            }
+            // Hardware updates GetAsyncKeyState between key callbacks. These
+            // in-process stimuli must run in one dispatch so the idle timer
+            // cannot reconcile the first modifier against a real keyboard.
+            form.Invoke((Action)delegate { edits.Replacements = 0; });
+            Dispatcher.Invoke((Action)delegate { guardMs = timer.ElapsedMilliseconds; Key(0xA2, false); Key(0xA0, false); });
         }
         if (operation == "stop") { Key(0xA2, true); Key(0xA0, true); }
         if (operation == "escape") Key(0x1B, false);
         object snapshot = null;
-        form.Invoke((Action)delegate { snapshot = new { text = field.Text, other = other.Text, submits = submits,
+        form.Invoke((Action)delegate { snapshot = new { text = field.Text, other = other.Text, submits = submits, guardMs = guardMs, edits = edits.Replacements, undo = field.CanUndo,
             foreground = (IntPtr)Call("GetForegroundWindow") == form.Handle, focused = field.Focused }; });
         return snapshot;
     }
@@ -361,6 +405,13 @@ internal static class DictationNativeHost
             return;
         }
         helper = Assembly.LoadFrom(args[0]).GetType("BreadboardDictation");
+        if (isolated) {
+            // Only deterministic Key() calls above may start a hold. Never
+            // listen for the user's shortcut or type into another application.
+            var hook = helper.GetField("keyboardHook", PrivateStatic);
+            previewHook = Delegate.CreateDelegate(hook.FieldType, typeof(DictationNativeHost).GetMethod("PreviewKeyboard", PrivateStatic));
+            hook.SetValue(null, previewHook);
+        }
         var shown = new ManualResetEvent(false);
         var editor = new Thread(delegate() {
             // Show after the production console/hook initialization so a late
@@ -372,10 +423,12 @@ internal static class DictationNativeHost
             field = new TextBox { Multiline = true, Left = 16, Top = 64, Width = 590, Height = 80,
                 BackColor = System.Drawing.Color.White, ForeColor = System.Drawing.Color.Black, TabIndex = 0 };
             other = new TextBox { Text = "untouched", Left = 16, Top = 180, Width = 590, TabIndex = 1 };
-            field.Enter += delegate { status.Text = "Ready. Hold Ctrl + Shift until the voice dots appear, then speak.\nRelease both keys when finished."; };
+            field.Enter += delegate { status.Text = isolated
+                ? "Automated dictation check using a generated recording.\nYour microphone is off. This window closes automatically."
+                : "Ready. Hold Ctrl + Shift until the voice dots appear, then speak.\nRelease both keys when finished."; };
             field.KeyDown += delegate(object sender, KeyEventArgs key) { if (key.KeyCode == Keys.Enter) { submits++; key.SuppressKeyPress = true; } };
             form.Controls.Add(field); form.Controls.Add(other); form.Controls.Add(status);
-            form.Shown += delegate { form.Activate(); field.Focus(); shown.Set(); };
+            form.Shown += delegate { if (isolated) edits.AssignHandle(field.Handle); form.Activate(); field.Focus(); shown.Set(); };
             Application.Run(form);
         });
         editor.IsBackground = true; editor.SetApartmentState(ApartmentState.STA); editor.Start();

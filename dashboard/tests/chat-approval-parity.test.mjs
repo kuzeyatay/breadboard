@@ -3,9 +3,25 @@ import fs from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 import { prepareChatTurn } from "../src/lib/hermes/turn-preflight.ts";
+import { tierAllows } from "../src/lib/hermes/autonomy.ts";
 import { submitPermissionDecision } from "../src/app/components/hermes/permission-client.ts";
 
 for (const surface of ["garden_chat", "dashboard_terminal"]) {
+  test(surface + " grants YOLO Markdown edits at the reversible write tier, except in Plan mode", () => {
+    const input = {
+      request: "Rewrite the opening paragraph in the open Garden note.", userId: 7, surface,
+      workspaceRoot: process.cwd(), grants: [], yoloMode: true,
+    };
+    const semi = prepareChatTurn(input, "semi_autonomous");
+    assert.equal(semi.gardenEditApproval, true);
+    assert.equal(semi.commandBypass, false);
+    assert.equal(prepareChatTurn(input, "autonomous").gardenEditApproval, true);
+    assert.equal(prepareChatTurn(input, "supervised").gardenEditApproval, false);
+    assert.equal(prepareChatTurn({ ...input, yoloMode: false }, "autonomous").gardenEditApproval, false);
+    assert.equal(prepareChatTurn({ ...input, planMode: true }, "autonomous").gardenEditApproval, undefined);
+    assert.equal(prepareChatTurn({ ...input, isolated: true }, "autonomous").gardenEditApproval, undefined);
+  });
+
   test(surface + " resolves each confirmed step once and leaves the next manual turn independent", () => {
     const input = {
       request: "Email this report to Alex.", userId: 7, surface,
@@ -53,7 +69,11 @@ test("live switches and automatic card responses follow the active private run",
     authorizeRuntimeReference: () => ({ row, runtimeKind: "hermes" }),
     readJsonBody: request => request.json(), getActiveRuntimeRun: () => run,
     parseRuntimeRunDispatch: value => value, getHermesUserSettings: () => ({ autonomyTier: tier }),
-    setRunApprovalBypass: (_id, enabled) => { run.teamApproval = enabled; },
+    tierAllows,
+    setRunApprovalBypass: (_id, enabled, gardenEditApproval = enabled) => {
+      run.teamApproval = enabled;
+      run.gardenEditApproval = gardenEditApproval;
+    },
     recordAuditEvent() {}, resolveApprovalNotification: (_db, _id, key) => resolved.push(key),
     getAgentRuntimeByKind: () => ({
       setApprovalBypass: async ({ enabled }) => switches.push(enabled),
@@ -75,21 +95,28 @@ test("live switches and automatic card responses follow the active private run",
   assert.equal((await toggle(true, "previous")).status, 200);
   assert.deepEqual(switches, []);
   await toggle(true);
+  assert.equal(run.gardenEditApproval, true);
   assert.equal((await answer("a")).status, 200);
   assert.equal((await answer("b", true, "always")).status, 409);
   assert.equal((await answer("closed")).status, 410);
   await toggle(false);
+  assert.equal(run.gardenEditApproval, false);
   assert.equal((await answer("b")).status, 409);
   assert.equal((await answer("b", false)).status, 200);
+  tier = "semi_autonomous";
+  await toggle(true);
+  assert.equal(run.teamApproval, false);
+  assert.equal(run.gardenEditApproval, true);
   tier = "supervised";
   await toggle(true);
   assert.equal(run.teamApproval, false);
+  assert.equal(run.gardenEditApproval, false);
   run.approvalModeFixed = true;
   assert.equal((await toggle(true)).status, 403);
   delete run.approvalModeFixed;
   row.surface = "quartz_ai";
   assert.equal((await toggle(true)).status, 403);
-  assert.deepEqual(switches, [true, false, false]);
+  assert.deepEqual(switches, [true, false, false, false]);
   assert.deepEqual(answers, ["a", "closed", "b"]);
   assert.deepEqual(resolved, answers);
 });

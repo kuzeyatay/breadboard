@@ -4,6 +4,7 @@
 // execution is bounded by a timeout.
 
 import { spawn } from "child_process";
+import { StringDecoder } from "node:string_decoder";
 
 export class CommandNotFoundError extends Error {
   command: string;
@@ -23,6 +24,23 @@ export interface RunCommandResult {
 
 const DEFAULT_MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 
+// Drain the whole pipe, but retain only its byte-limited prefix. Decode
+// incrementally so a large metadata response is never recopied per chunk.
+function outputReader(limit: number) {
+  const decoder = new StringDecoder("utf8");
+  let bytes = 0;
+  let text = "";
+  return {
+    append(chunk: Buffer) {
+      if (bytes >= limit) return;
+      const part = chunk.length > limit - bytes ? chunk.subarray(0, limit - bytes) : chunk;
+      bytes += part.length;
+      text += decoder.write(part);
+    },
+    finish: () => text + decoder.end(),
+  };
+}
+
 export function runCommand(
   command: string,
   args: string[],
@@ -40,16 +58,10 @@ export function runCommand(
       stdio: ["ignore", "pipe", "pipe"],
     });
 
-    let stdout: Buffer = Buffer.alloc(0);
-    let stderr: Buffer = Buffer.alloc(0);
+    const stdout = outputReader(maxOutputBytes);
+    const stderr = outputReader(maxOutputBytes);
     let timedOut = false;
     let settled = false;
-
-    const append = (current: Buffer, chunk: Buffer): Buffer => {
-      if (current.length >= maxOutputBytes) return current;
-      const next: Buffer = Buffer.concat([current, chunk]);
-      return next.length > maxOutputBytes ? next.subarray(0, maxOutputBytes) : next;
-    };
 
     const timer = setTimeout(() => {
       timedOut = true;
@@ -60,12 +72,8 @@ export function runCommand(
       }, 5_000).unref();
     }, timeoutMs);
 
-    child.stdout?.on("data", (chunk: Buffer) => {
-      stdout = append(stdout, chunk);
-    });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      stderr = append(stderr, chunk);
-    });
+    child.stdout?.on("data", stdout.append);
+    child.stderr?.on("data", stderr.append);
 
     child.on("error", (error: NodeJS.ErrnoException) => {
       if (settled) return;
@@ -84,8 +92,8 @@ export function runCommand(
       clearTimeout(timer);
       resolve({
         code,
-        stdout: stdout.toString("utf8"),
-        stderr: stderr.toString("utf8"),
+        stdout: stdout.finish(),
+        stderr: stderr.finish(),
         timedOut,
       });
     });

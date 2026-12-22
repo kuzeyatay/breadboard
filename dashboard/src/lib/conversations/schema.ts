@@ -60,6 +60,16 @@ export function ensureConversationSchema(database: Database.Database): void {
       ON conversation_messages(conversation_id, order_index DESC);
     CREATE INDEX IF NOT EXISTS idx_conversation_messages_pending
       ON conversation_messages(conversation_id, status, role);
+    -- The inbox polls within one conversation at a time. Give those reads
+    -- a covering time range of their own before adding the global range
+    -- below. Otherwise SQLite can walk every recent answer once per chat.
+    CREATE INDEX IF NOT EXISTS idx_conversation_messages_inbox
+      ON conversation_messages(conversation_id, role, status, updated_at)
+      WHERE role = 'assistant' AND status IN ('complete', 'failed');
+    -- Both delegated hand-back queries check the last two days. Avoid
+    -- scanning old message bodies on every quiet scheduler tick.
+    CREATE INDEX IF NOT EXISTS idx_conversation_messages_assistant_updated
+      ON conversation_messages(role, updated_at) WHERE role = 'assistant';
     CREATE INDEX IF NOT EXISTS idx_pending_assistant_recovery
       ON conversation_messages(conversation_id) WHERE role = 'assistant' AND status = 'pending';
     CREATE INDEX IF NOT EXISTS idx_conversation_messages_profile_evidence
@@ -350,6 +360,7 @@ function opaqueConversationId(): string {
 
 function backfillLegacyConversations(database: Database.Database): void {
   const migrate = database.transaction(() => {
+    const copy = legacyMessageStatements(database);
     const legacySessions = database.prepare(`
       SELECT cs.id, cs.user_id, cs.cluster_id, cs.title, cs.created_at, cs.updated_at,
              cs.conversation_id
@@ -365,6 +376,9 @@ function backfillLegacyConversations(database: Database.Database): void {
       conversation_id: number | null;
     }>;
 
+    // Older databases with no chats may not have the optional message
+    // metadata columns yet. Prepare this projection only on first use.
+    let unlinked: Database.Statement | undefined;
     for (const session of legacySessions) {
       let conversationId = session.conversation_id;
       if (!conversationId) {
@@ -389,15 +403,9 @@ function backfillLegacyConversations(database: Database.Database): void {
           .run(conversationId, session.id);
       }
 
-      const messages = database.prepare(`
-        SELECT id, role, content, sources, token_usage, order_index, created_at,
-               tool_calls, permission_decisions, runtime_error, runtime_status, proposal,
-               canonical_message_id
-        FROM chat_messages
-        WHERE session_id = ?
-        ORDER BY order_index, id
-      `).all(session.id) as Array<Record<string, unknown>>;
-      copyLegacyMessages(database, conversationId, messages, "garden_chat", `chat-${session.id}`);
+      unlinked ??= unlinkedChatMessages(database);
+      const messages = unlinked.all(session.id, conversationId) as Array<Record<string, unknown>>;
+      copyLegacyMessages(copy, conversationId, messages, "garden_chat", `chat-${session.id}`);
     }
 
     const runtimes = database.prepare(`
@@ -471,7 +479,7 @@ function backfillLegacyConversations(database: Database.Database): void {
           WHERE runtime_session_id = ?
           ORDER BY order_index, id
         `).all(runtime.id) as Array<Record<string, unknown>>;
-        copyLegacyMessages(database, conversationId, messages, runtime.surface, `runtime-${runtime.id}`);
+        copyLegacyMessages(copy, conversationId, messages, runtime.surface, `runtime-${runtime.id}`);
       }
 
       // Old data can contain more than one runtime for a chat. The most recent
@@ -503,21 +511,63 @@ function backfillLegacyConversations(database: Database.Database): void {
   }
 }
 
+// Do the common check inside SQLite. Workers should never materialize the text,
+// tool calls or sources of already bound messages in JS. Keep checking on each
+// open because older writers can add or replace compatibility rows at any time.
+function unlinkedChatMessages(database: Database.Database) {
+  return database.prepare(`
+    SELECT id, role, content, sources, token_usage, order_index, created_at,
+           tool_calls, permission_decisions, runtime_error, runtime_status, proposal,
+           canonical_message_id
+    FROM chat_messages AS m
+    WHERE session_id = ? AND NOT EXISTS (
+      SELECT 1 FROM conversation_messages AS c
+      WHERE typeof(m.canonical_message_id) = 'integer'
+        AND m.canonical_message_id BETWEEN 1 AND 9007199254740991
+        AND c.id = m.canonical_message_id AND c.conversation_id = ? AND c.role = m.role
+    )
+    ORDER BY order_index, id
+  `);
+}
+
+function legacyMessageStatements(database: Database.Database) {
+  return {
+    state: database.prepare(`
+      SELECT c.next_order_index AS nextOrderIndex,
+             EXISTS (SELECT 1 FROM conversation_memory_state s WHERE s.conversation_id = c.id) AS hasMemoryState,
+             COALESCE((SELECT MAX(order_index) + 1 FROM conversation_messages WHERE conversation_id = c.id), 0) AS nextOrder
+      FROM conversations c WHERE c.id = ?
+    `),
+    bound: database.prepare("SELECT id FROM conversation_messages WHERE id = ? AND conversation_id = ? AND role = ?"),
+    insert: database.prepare(`
+      INSERT OR IGNORE INTO conversation_messages
+        (conversation_id, client_message_id, role, surface, content, status,
+         order_index, metadata, sources, token_usage, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `),
+    canonical: database.prepare(`
+      SELECT id FROM conversation_messages
+      WHERE conversation_id = ? AND client_message_id = ? AND role = ?
+    `),
+    bindChat: database.prepare("UPDATE chat_messages SET canonical_message_id = ? WHERE id = ?"),
+    bindRuntime: database.prepare("UPDATE hermes_messages SET canonical_message_id = ? WHERE id = ?"),
+    order: database.prepare("UPDATE conversations SET next_order_index = MAX(next_order_index, ?) WHERE id = ?"),
+    memory: database.prepare("INSERT OR IGNORE INTO conversation_memory_state(conversation_id) VALUES (?)"),
+  };
+}
+
 function copyLegacyMessages(
-  database: Database.Database,
+  copy: ReturnType<typeof legacyMessageStatements>,
   conversationId: number,
   messages: Array<Record<string, unknown>>,
   surface: "dashboard_terminal" | "garden_chat" | "quartz_ai",
   prefix: string,
 ): void {
-  const existing = database.prepare(
-    "SELECT COUNT(*) AS count FROM conversation_messages WHERE conversation_id = ?",
-  ).get(conversationId) as { count: number };
-  let nextOrder = existing.count === 0
-    ? 0
-    : (database.prepare(
-        "SELECT COALESCE(MAX(order_index) + 1, 0) AS value FROM conversation_messages WHERE conversation_id = ?",
-      ).get(conversationId) as { value: number }).value;
+  const current = copy.state.get(conversationId) as {
+    nextOrderIndex: number; hasMemoryState: number; nextOrder: number;
+  } | undefined;
+  let nextOrder = current?.nextOrder ?? 0;
+  const bind = prefix.startsWith("chat-") ? copy.bindChat : copy.bindRuntime;
 
   for (const message of messages) {
     // A compatibility writer can replace the legacy row while deliberately
@@ -527,10 +577,7 @@ function copyLegacyMessages(
     // would then remain visible in the archive but disappear below its answer.
     const boundId = Number(message.canonical_message_id);
     const bound = Number.isSafeInteger(boundId) && boundId > 0
-      ? database.prepare(`
-          SELECT id FROM conversation_messages
-          WHERE id = ? AND conversation_id = ? AND role = ?
-        `).get(boundId, conversationId, message.role) as { id: number } | undefined
+      ? copy.bound.get(boundId, conversationId, message.role)
       : undefined;
     if (bound) continue;
 
@@ -540,12 +587,7 @@ function copyLegacyMessages(
       /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/u.test(savedClientId)
       ? savedClientId
       : `legacy-${prefix}-${String(message.id)}`;
-    const result = database.prepare(`
-      INSERT OR IGNORE INTO conversation_messages
-        (conversation_id, client_message_id, role, surface, content, status,
-         order_index, metadata, sources, token_usage, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
+    const result = copy.insert.run(
       conversationId,
       clientMessageId,
       message.role,
@@ -559,43 +601,18 @@ function copyLegacyMessages(
       message.created_at,
       message.created_at,
     );
-    const canonical = database.prepare(`
-      SELECT id FROM conversation_messages
-      WHERE conversation_id = ? AND client_message_id = ? AND role = ?
-    `).get(
-      conversationId,
-      clientMessageId,
-      message.role,
-    ) as { id: number };
-    if (prefix.startsWith("chat-")) {
-      database.prepare("UPDATE chat_messages SET canonical_message_id = ? WHERE id = ?")
-        .run(canonical.id, message.id);
-    } else {
-      database.prepare("UPDATE hermes_messages SET canonical_message_id = ? WHERE id = ?")
-        .run(canonical.id, message.id);
-    }
+    const canonical = copy.canonical.get(conversationId, clientMessageId, message.role) as { id: number };
+    bind.run(canonical.id, message.id);
     if (result.changes > 0) nextOrder += 1;
   }
 
   // Read first: these run for every legacy chat on every worker start, and
   // even a statement that changes nothing takes the write lock.
-  const current = database.prepare(`
-    SELECT c.next_order_index AS nextOrderIndex,
-           EXISTS (SELECT 1 FROM conversation_memory_state s WHERE s.conversation_id = c.id) AS hasMemoryState
-    FROM conversations c WHERE c.id = ?
-  `).get(conversationId) as { nextOrderIndex: number; hasMemoryState: number } | undefined;
   if (!current || current.nextOrderIndex < nextOrder) {
-    database.prepare(`
-      UPDATE conversations
-      SET next_order_index = MAX(next_order_index, ?)
-      WHERE id = ?
-    `).run(nextOrder, conversationId);
+    copy.order.run(nextOrder, conversationId);
   }
   if (!current?.hasMemoryState) {
-    database.prepare(`
-      INSERT OR IGNORE INTO conversation_memory_state(conversation_id)
-      VALUES (?)
-    `).run(conversationId);
+    copy.memory.run(conversationId);
   }
 }
 

@@ -189,6 +189,14 @@ async function handleMessage(message: TelegramInboundMessage, box: ChatMailbox):
       store: messages,
       acknowledge: text => gateway.sendMessage(message.chatId, text),
       onTurnStarted: (conversation) => {
+        // A private morning message can arrive before any desktop heartbeat.
+        // Request the same evidence check without blocking the incoming turn
+        // or marking the desktop as attended.
+        if (conversation.origin_label === "Primary") {
+          void import("../initiative/morning.ts")
+            .then(({ checkBriefAfterAttendance }) => checkBriefAfterAttendance(conversation.user_id, new Date())?.())
+            .catch(() => { /* The regular background tick will retry. */ });
+        }
         // Hermes registers the run a moment after the turn starts, so a text
         // landing in that gap retries briefly instead of waiting for the end.
         const steer = async (next: TelegramInboundMessage): Promise<boolean> => {

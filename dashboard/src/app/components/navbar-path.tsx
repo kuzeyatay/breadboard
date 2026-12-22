@@ -7,7 +7,7 @@ import { desktopTabsBridge, navigateBrowserFromHome, sendDesktopTabsCommand } fr
 import { resolveNavbarAddress, tabPath, TERMINAL, type PathItem } from "@/lib/navbar-path";
 import { openLocalPathInput } from "@/lib/local-path-input";
 import { cancelNavigationProgress, startNavigationProgress } from "./navigation-progress-bar";
-import { useDesktopTabs } from "./use-desktop-tabs";
+import { useDesktopTabFlag, useDesktopTabsForAction } from "./use-desktop-tabs";
 import NavbarPathMenu from "./navbar-path-menu";
 import styles from "./navbar-path.module.css";
 
@@ -61,7 +61,7 @@ const noHistory = () => false;
  * out of usePathname/useSearchParams, so the trail follows the session entry.
  */
 export function useNavbarLocation() {
-  const pathname = usePathname() || "/new-tab";
+  const pathname = usePathname() || "/terminal";
   const query = useSearchParams()?.toString();
   const routed = pathname + (query ? "?" + query : "");
   const latestRouted = useRef(routed);
@@ -96,8 +96,8 @@ export default function NavbarPath({ children, trailingActions, items, backFallb
   const path = [TERMINAL, ...(items ?? tabPath(pathname, search))].map(item => ({ ...item, href: item.href || here }));
   const hasBack = useSyncExternalStore(subscribeHistory, canGoBack, unknownHistory);
   const hasForward = useSyncExternalStore(subscribeHistory, canGoForward, noHistory);
-  const tabs = useDesktopTabs();
-  const tab = tabs?.tabs.find(item => item.id === tabs.selfId);
+  const readTabs = useDesktopTabsForAction();
+  const terminalForward = useDesktopTabFlag((state, selfId) => state.tabs.find(tab => tab.id === selfId)?.terminalForward === true);
   const field = useRef<HTMLInputElement>(null);
   const trail = useRef<HTMLElement>(null);
   const busy = useRef(false);
@@ -150,6 +150,7 @@ export default function NavbarPath({ children, trailingActions, items, backFallb
   function submit(value: string) {
     const target = resolveNavbarAddress(value, path, window.location.href);
     if (!target) { setError("Enter a Breadboard path or a website address."); return; }
+    const tabs = readTabs();
     void leave(async () => {
       startNavigationProgress();
       if (target.kind === "local") {
@@ -181,6 +182,15 @@ export default function NavbarPath({ children, trailingActions, items, backFallb
     });
   }
 
+  function forward() {
+    const tabs = readTabs();
+    const tab = tabs?.tabs.find(item => item.id === tabs.selfId);
+    void leave(async () => {
+      if (tab?.terminalForward) await sendDesktopTabsCommand({ type: "forward", targetTabId: tab.id, generation: tab.generation, presentationRevision: tabs?.presentationRevision });
+      else window.history.forward();
+    });
+  }
+
   const parent = path.at(-2);
   const parentLink = parent && <a href={parent.href} className="browser-toolbar-button" onClick={followLink} data-navigation-progress={beforeLeave ? "ignore" : undefined}
     aria-label={`Back to ${parent.label}`} title={`Back to ${parent.label}`}><ChevronLeft /></a>;
@@ -194,10 +204,7 @@ export default function NavbarPath({ children, trailingActions, items, backFallb
         if (onBack) onBack(hasBack ?? canGoBack());
         else void leave(() => window.history.back());
       }}><ChevronLeft /></button>}
-      <button type="button" className="browser-toolbar-button" disabled={!hasForward && !tab?.terminalForward} aria-label="Forward" title="Forward" onClick={() => void leave(async () => {
-        if (tab?.terminalForward) await sendDesktopTabsCommand({ type: "forward", targetTabId: tab.id, generation: tab.generation, presentationRevision: tabs?.presentationRevision });
-        else window.history.forward();
-      })}><ChevronRight /></button>
+      <button type="button" className="browser-toolbar-button" disabled={!hasForward && !terminalForward} aria-label="Forward" title="Forward" onClick={forward}><ChevronRight /></button>
       </div>
       <button type="button" className="browser-toolbar-button" data-page-refresh="" aria-label="Refresh" title="Refresh" onClick={() => void leave(() => {
         if (window.dispatchEvent(new Event("breadboard:refresh-page", { cancelable: true }))) window.location.reload();

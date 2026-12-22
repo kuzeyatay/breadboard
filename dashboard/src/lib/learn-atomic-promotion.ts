@@ -15,7 +15,7 @@ import crypto from "node:crypto";
 import os from "node:os";
 import { externalRuntimeFilesystem as fs } from "./external-runtime-filesystem.ts";
 import { externalRuntimePath as path } from "./external-runtime-path.ts";
-import { areGardenUserWritePaths, mergeCurrentGardenUserContent } from "./garden-user-content.ts";
+import { areGardenUserWritePaths, isGardenDocumentWritePath, mergeCurrentGardenUserContent } from "./garden-user-content.ts";
 import { mergeConcurrentGardenChanges } from "./learn-concurrent-merge.ts";
 import { durableGardenFileDigests } from "./learn-build-workspace.ts";
 import { preserveLiveGardenPolicy } from "./learn-operator-policy.ts";
@@ -381,6 +381,8 @@ export interface GardenLearnLock {
   heartbeatAt: string;
   /** Fencing token for this particular ownership period. */
   leaseId?: string;
+  /** Normalized relative path for a single-page content writer. */
+  documentPath?: string;
   /** Absent on old workers: they retain exclusive access until they finish. */
   scope?: "learn-output";
   /** Optional process-bound extension used by a blocked finite mutation worker. */
@@ -461,6 +463,8 @@ export type GardenLearnLeaseOwnership = "owned" | "lost" | "uncertain";
 export interface GardenLearnLease {
   readonly lock: GardenLearnLock;
   readonly lost: boolean;
+  /** Parallel page saves reserve the shared navigation files through release. */
+  tryReserveIndex?(): boolean;
   /**
    * Confirm this exact fenced lease without collapsing a transient lock read or
    * mutation-guard collision into definitive ownership loss.
@@ -507,10 +511,42 @@ function contentLockPath(gardenDir: string): string {
   return `${lockPath(gardenDir)}.content`;
 }
 
-/** Short mutually exclusive save, shared by note writers and Learn commits.
- * Uses the same transition guard as run acquisition to close the admission race. */
+interface ContentWriter extends GardenLearnLock {
+  indexing?: boolean;
+}
+
+// Keep the single-owner file format for uploads, publication and legacy writers.
+// Only exact page replacements can share it. Every transition, including removal
+// of a crashed peer, happens under the same guard as whole-garden acquisition.
+function readContentWriters(gardenDir: string, now: number): ContentWriter[] | null {
+  const state = readLockFileState(contentLockPath(gardenDir));
+  if (state.status === "missing") return [];
+  if (state.status === "uncertain") return null;
+  const { otherWriters = [], ...first } = state.lock as ContentWriter & { otherWriters?: ContentWriter[] };
+  if (!Array.isArray(otherWriters) || !otherWriters.every(isGardenLearnLock)) return null;
+  const writers = [first, ...otherWriters];
+  if ((otherWriters.length || first.documentPath !== undefined) && !writers.every(writer =>
+    writer.buildId === "garden-save" && typeof writer.documentPath === "string" && writer.documentPath &&
+    writer.leaseId && !writer.ingestionRecovery && (writer.indexing === undefined || writer.indexing === true))) return null;
+  if (!fs.existsSync(gardenDir)) return writers;
+  // Only journal recovery can retire a dead upload.
+  return writers.filter(writer => writer.ingestionRecovery || lockIsFresh(writer, now));
+}
+
+function writeContentWriters(gardenDir: string, writers: ContentWriter[], token: string): void {
+  if (!writers.length) {
+    fs.unlinkSync(contentLockPath(gardenDir));
+    return;
+  }
+  const [first, ...otherWriters] = writers;
+  const record = otherWriters.length ? { ...first, otherWriters } : first;
+  writeGardenLearnLock(gardenDir, record, token, true);
+}
+
+/** Multi-file operations and Learn commits remain exclusive. */
 export function acquireGardenContentLease(gardenDir: string, input: {
   paths?: readonly string[];
+  singleDocument?: boolean;
   learnLease?: GardenLearnLease;
   /**
    * A document upload admitted beside a running Learn build. It may write any
@@ -530,23 +566,32 @@ export function acquireGardenContentLease(gardenDir: string, input: {
     jobId: input.ingestion?.jobId ?? `content:${crypto.randomUUID()}`,
     buildId: input.ingestion ? `mutation-${crypto.randomUUID()}` : "garden-save",
   };
-  const guard = acquireMutationGuard(gardenDir, owner);
+  const guard = acquireMutationGuard(gardenDir, owner, input.singleDocument ? 0 : undefined);
   if (!guard) return { acquired: false, conflict: transientConflict(gardenDir, owner, Date.now()) };
-  let lock: GardenLearnLock;
+  let lock: ContentWriter;
   try {
     const now = Date.now();
     const active = readGardenLearnLockState(gardenDir);
-    const writing = readLockFileState(contentLockPath(gardenDir));
-    if (writing.status === "uncertain" || active.status === "uncertain") {
+    const writers = readContentWriters(gardenDir, now);
+    if (!writers || active.status === "uncertain") {
       return { acquired: false, conflict: transientConflict(gardenDir, owner, now) };
     }
-    if (writing.status === "found" && (lockIsFresh(writing.lock, now) || !fs.existsSync(gardenDir))) {
-      return { acquired: false, conflict: writing.lock };
+    let documentPath: string | undefined;
+    if (input.singleDocument) {
+      if (input.ingestion || input.learnLease || input.paths?.length !== 1 ||
+          !isGardenDocumentWritePath(gardenDir, input.paths[0])) {
+        throw new Error("Invalid Garden document path.");
+      }
+      documentPath = input.paths[0].replace(/\\/g, "/").normalize("NFC").toLowerCase();
     }
-    // A dead upload's half-written files are undone only by its journal, so
-    // nothing but that recovery may replace its record.
-    if (writing.status === "found" && writing.lock.ingestionRecovery && !input.ingestion?.recoverStale) {
-      return { acquired: false, conflict: writing.lock };
+    const conflict = writers.find(writer =>
+      !documentPath || !writer.documentPath || writer.documentPath === documentPath);
+    if (conflict) {
+      if (!input.ingestion?.recoverStale || !conflict.ingestionRecovery ||
+          lockIsFresh(conflict, now) || !fs.existsSync(gardenDir)) {
+        return { acquired: false, conflict };
+      }
+      writers.length = 0;
     }
     if (input.ingestion) {
       if (active.status !== "found" || active.lock.scope !== "learn-output" || !lockIsFresh(active.lock, now)) {
@@ -557,34 +602,46 @@ export function acquireGardenContentLease(gardenDir: string, input: {
           active.lock.scope !== "learn-output" || active.lock.leaseId !== input.learnLease.lock.leaseId) {
         return { acquired: false, conflict: active.status === "found" ? active.lock : transientConflict(gardenDir, owner, now) };
       }
-    } else if (!fs.existsSync(gardenDir) || !areGardenUserWritePaths(gardenDir, input.paths ?? []) ||
-        (active.status === "found" && active.lock.scope !== "learn-output")) {
-      return { acquired: false, conflict: active.status === "found" ? active.lock : transientConflict(gardenDir, owner, now) };
+    } else {
+      const running = active.status === "found" &&
+        (active.lock.processId !== undefined || active.lock.ingestionRecovery || lockIsFresh(active.lock, now));
+      // Learn only merges independent user folders. Managed inputs and generated
+      // lessons must still wait for the run, even for single-file replacements.
+      if (!fs.existsSync(gardenDir) || (running && active.lock.scope !== "learn-output") ||
+          ((!documentPath || running) && !areGardenUserWritePaths(gardenDir, input.paths ?? []))) {
+        return { acquired: false, conflict: active.status === "found" ? active.lock : transientConflict(gardenDir, owner, now) };
+      }
     }
     lock = { ...owner, acquiredAt: new Date(now).toISOString(), heartbeatAt: new Date(now).toISOString(),
+      ...(documentPath ? { documentPath } : {}),
       leaseId: crypto.randomUUID(), processId: process.pid, hostname: os.hostname(),
       processBoundExpiresAt: new Date(now + (input.ingestion?.processBoundStaleMs ?? 30 * 60_000)).toISOString(),
       ...(input.ingestion?.ingestionRecovery ? { ingestionRecovery: input.ingestion.ingestionRecovery } : {}) };
-    writeGardenLearnLock(gardenDir, lock, guard.token, true);
+    writeContentWriters(gardenDir, [...writers, lock], guard.token);
   } finally {
     releaseMutationGuard(gardenDir, guard.token);
   }
   let released = false;
   let lost = false;
-  const transition = (release: boolean): GardenLearnLeaseOwnership => {
+  const transition = (release: boolean, reserveIndex = false): GardenLearnLeaseOwnership => {
     if (released || lost) return "lost";
     if (!release && Date.now() >= Date.parse(lock.processBoundExpiresAt!)) { lost = true; return "lost"; }
-    const guard = acquireMutationGuard(gardenDir, owner);
+    const guard = acquireMutationGuard(gardenDir, owner, lock.documentPath ? 0 : undefined);
     if (!guard) return "uncertain";
     try {
-      const current = readLockFileState(contentLockPath(gardenDir));
-      if (current.status === "uncertain") return "uncertain";
-      if (current.status !== "found" || current.lock.leaseId !== lock.leaseId) { lost = true; return "lost"; }
-      if (release) { fs.unlinkSync(contentLockPath(gardenDir)); released = true; }
-      else {
-        lock = { ...lock, heartbeatAt: new Date().toISOString() };
-        writeGardenLearnLock(gardenDir, lock, guard.token, true);
+      const writers = readContentWriters(gardenDir, Date.now());
+      if (!writers) return "uncertain";
+      const index = writers.findIndex(writer => writer.leaseId === lock.leaseId);
+      if (index < 0) { lost = true; return "lost"; }
+      if (reserveIndex && writers.some((writer, i) => i !== index && writer.indexing)) return "uncertain";
+      if (release) {
+        writers.splice(index, 1);
+      } else {
+        writers[index] = { ...lock, heartbeatAt: new Date().toISOString(), ...(reserveIndex ? { indexing: true } : {}) };
       }
+      writeContentWriters(gardenDir, writers, guard.token);
+      if (release) released = true;
+      else lock = writers[index];
       return "owned";
     } finally { releaseMutationGuard(gardenDir, guard.token); }
   };
@@ -598,6 +655,7 @@ export function acquireGardenContentLease(gardenDir: string, input: {
   };
   return { acquired: true, lease: {
     get lock() { return lock; }, get lost() { return lost; },
+    ...(lock.documentPath ? { tryReserveIndex: () => transition(false, true) === "owned" } : {}),
     confirmOwnership: () => transition(false), heartbeat: () => transition(false) === "owned",
     release, abandon: () => { released = true; },
   } };
@@ -801,10 +859,11 @@ function localProcessIsAlive(processId: number): boolean {
 function acquireMutationGuard(
   gardenDir: string,
   owner: LockOwner,
+  waitMs = MUTATION_GUARD_WAIT_MS,
 ): LockMutationGuard | null {
   const guardDir = mutationGuardPath(gardenDir);
   fs.mkdirSync(path.dirname(guardDir), { recursive: true });
-  const deadline = Date.now() + MUTATION_GUARD_WAIT_MS;
+  const deadline = Date.now() + waitMs;
   while (true) {
     const guard: LockMutationGuard = {
       token: crypto.randomUUID(),
@@ -1003,19 +1062,21 @@ function acquireGardenLearnLockInternal(
   try {
     // A note save may outlive the Learn run that admitted it. New exclusive
     // writers must still wait for that save, including during lease takeover.
-    const writing = readLockFileState(contentLockPath(gardenDir));
-    if (expectedLeaseId === undefined && writing.status !== "missing" &&
-        (writing.status === "uncertain" || lockIsFresh(writing.lock, now) || !fs.existsSync(gardenDir))) {
-      return { acquired: false, conflict: writing.status === "found" ? writing.lock : transientConflict(gardenDir, owner, now) };
+    const writers = readContentWriters(gardenDir, now);
+    const writing = writers?.[0];
+    // readContentWriters has already discarded stale page records. Do not
+    // recheck just the first PID here: it can exit while a peer is still live.
+    const staleIngestionContent = writing?.ingestionRecovery && !lockIsFresh(writing, now);
+    if (expectedLeaseId === undefined && (!writers || (writing &&
+        (!staleIngestionContent || !fs.existsSync(gardenDir))))) {
+      return { acquired: false, conflict: writing ?? transientConflict(gardenDir, owner, now) };
     }
     // An upload admitted beside Learn that died mid-write left files only its
     // journal can undo. Only journal recovery may take over from it. A Learn
     // run resuming its own lease may continue: its publication waits for and
     // recovers the dead upload before swapping anything.
-    const staleIngestionContent =
-      writing.status === "found" && Boolean(writing.lock.ingestionRecovery) && !lockIsFresh(writing.lock, now);
     if (staleIngestionContent && !recoverStaleIngestionContent && expectedLeaseId === undefined) {
-      return { acquired: false, conflict: (writing as { lock: GardenLearnLock }).lock };
+      return { acquired: false, conflict: writing };
     }
     let existing = readLockFile(lockPath(gardenDir));
     if (!existing) {

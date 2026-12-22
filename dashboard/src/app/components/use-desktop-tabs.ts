@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from "react";
 import {
   getDesktopTabsSnapshot,
   subscribeDesktopTabs,
@@ -21,6 +21,54 @@ export function useDesktopTabs(): DesktopTabsState | null {
   const identity = useContext(DesktopTabIdentityContext);
   const state = useSyncExternalStore(subscribeDesktopTabs, getDesktopTabsSnapshot, serverSnapshot);
   return state && identity !== undefined ? { ...state, selfId: identity } : state;
+}
+
+// Returning a primitive keeps a cloned IPC snapshot from repainting every
+// retained page. A null result still distinguishes a missing first snapshot.
+export function useDesktopTabFlag(select: (tabs: DesktopTabsState, selfId: DesktopTabsState["selfId"]) => boolean) {
+  const identity = useContext(DesktopTabIdentityContext);
+  return useSyncExternalStore(subscribeDesktopTabs, () => {
+    const state = getDesktopTabsSnapshot();
+    return state && select(state, identity ?? state.selfId);
+  }, () => null);
+}
+
+// Navigation needs the current generation and presentation revision only
+// when input arrives. Read once before any asynchronous save or confirmation.
+export function useDesktopTabsForAction() {
+  const identity = useContext(DesktopTabIdentityContext);
+  useDesktopTabsReady();
+  return useCallback(() => {
+    const state = getDesktopTabsSnapshot();
+    return state && identity !== undefined ? { ...state, selfId: identity } : state;
+  }, [identity]);
+}
+
+// Saved items only need to retry initialization when the bridge becomes
+// available. A new clone of the tab list is not a new connection.
+export function useDesktopTabsReady(): boolean {
+  return useSyncExternalStore(subscribeDesktopTabs, () => getDesktopTabsSnapshot() !== null, () => false);
+}
+
+// A closed overlay still clears the native clip on mount and when ownership
+// changes. Only an open one needs to remeasure on a presentation revision.
+export function useDesktopToolbarTarget(open: boolean) {
+  const identity = useContext(DesktopTabIdentityContext);
+  const read = useMemo(() => {
+    let target: { targetTabId?: number; generation?: number; presentationRevision?: number } | null = null;
+    return () => {
+      const state = getDesktopTabsSnapshot();
+      if (!state) return null;
+      const targetTabId = identity ?? state.selfId ?? state.activeId ?? undefined;
+      const generation = state.tabs.find(tab => tab.id === targetTabId)?.generation;
+      if (!target || target.targetTabId !== targetTabId || target.generation !== generation ||
+          (open && target.presentationRevision !== state.presentationRevision)) {
+        target = { targetTabId, generation, presentationRevision: state.presentationRevision };
+      }
+      return target;
+    };
+  }, [identity, open]);
+  return useSyncExternalStore(subscribeDesktopTabs, read, () => null);
 }
 
 // A persistent window draws its own caption. The inert spacer in each page

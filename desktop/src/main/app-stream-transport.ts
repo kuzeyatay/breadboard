@@ -1,4 +1,5 @@
 import type { Session } from "electron";
+import { type BoundedBody, readBoundedBody, uploadInit } from "./bounded-body";
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 
@@ -25,25 +26,15 @@ export async function forwardAppStream(url: URL, request: Request, target: Pick<
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
-  let body: ArrayBuffer | undefined;
+  let body: BoundedBody | undefined;
   if (request.body && request.method === "POST") {
-    const reader = request.body.getReader();
-    const parts: Uint8Array[] = []; let size = 0;
-    try {
-      for (;;) {
-        const part = await reader.read();
-        if (part.done) break;
-        size += part.value.byteLength;
-        if (size > MAX_UPLOAD_BYTES) {
-          await reader.cancel();
-          return new Response("Chat request is too large", {
-            status: 413, headers: { "Access-Control-Allow-Origin": url.origin },
-          });
-        }
-        parts.push(part.value);
-      }
-    } finally { reader.releaseLock(); }
-    body = Uint8Array.from(Buffer.concat(parts)).buffer;
+    const bytes = await readBoundedBody(request.body, MAX_UPLOAD_BYTES);
+    if (bytes === null) {
+      return new Response("Chat request is too large", {
+        status: 413, headers: { "Access-Control-Allow-Origin": url.origin },
+      });
+    }
+    body = bytes;
   }
   const cookies = await target.cookies.get({ url: url.href });
   headers.set("Cookie", cookies.map(cookie => `${cookie.name}=${cookie.value}`).join("; "));
@@ -53,7 +44,7 @@ export async function forwardAppStream(url: URL, request: Request, target: Pick<
   timer.unref?.();
   try {
     const response = await fetchStream(url.href, {
-      method: request.method, body, headers, redirect: "error", cache: "no-store",
+      method: request.method, ...uploadInit(body, headers), headers, redirect: "error", cache: "no-store",
       signal: AbortSignal.any([request.signal, opening.signal]),
     });
     return new Response(response.body, {

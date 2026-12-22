@@ -6,6 +6,7 @@ import GardenAssistantSwitch from '@/app/components/hermes/garden-assistant-swit
 import { Toaster, useToast } from '@/app/components/toast';
 import { quartzUrlFromBase, quartzUrlWithAppTheme } from '@/lib/quartz-url';
 import { normalizeDocumentPath } from '@/lib/garden-document-path';
+import { requestGardenDocumentWrite } from '@/lib/garden-document-request';
 import { exportFolderPdf, type FolderPdfExportMessage } from '@/lib/folder-pdf-export-client';
 import {
   quartzAssistantSelectionRequest,
@@ -207,6 +208,8 @@ export default function GardenClient({
   }, [clusterSlug, trackPublicView]);
 
   useEffect(() => {
+    const writes = new AbortController();
+    const revisions = new Map<string, string>();
     function handleMessage(event: MessageEvent) {
       const data = event.data as QuartzMessage;
       if (!data || !data.type) return;
@@ -426,8 +429,9 @@ export default function GardenClient({
 
       if (!data.slug) return;
 
-      const effectiveCluster = clusterFromQuartzSlug(data.slug, clusterSlug) || clusterSlug;
-      const slug = noteSlugFromQuartzSlug(data.slug, effectiveCluster);
+      const documentSlug = data.slug;
+      const effectiveCluster = clusterFromQuartzSlug(documentSlug, clusterSlug) || clusterSlug;
+      const slug = noteSlugFromQuartzSlug(documentSlug, effectiveCluster);
       const postToQuartz = (message: object) => {
         iframeRef.current?.contentWindow?.postMessage(message, quartzOrigin || '*');
       };
@@ -466,6 +470,7 @@ export default function GardenClient({
         fetch(`/api/documents/${encodeURIComponent(slug)}?clusterSlug=${encodeURIComponent(effectiveCluster)}`)
           .then(async (response) => {
             const body = await response.json().catch(() => ({}));
+            if (response.ok && typeof body.revision === 'string') revisions.set(documentSlug, body.revision);
             postToQuartz({
               type: 'second-brain:markdown-content-result',
               slug: data.slug,
@@ -504,14 +509,17 @@ export default function GardenClient({
               }
             : { content: typeof data.content === 'string' ? data.content : '' };
 
-        fetch(`/api/documents/${encodeURIComponent(slug)}?clusterSlug=${encodeURIComponent(effectiveCluster)}`, {
+        patch.baseRevision = revisions.get(documentSlug);
+        requestGardenDocumentWrite(`/api/documents/${encodeURIComponent(slug)}?clusterSlug=${encodeURIComponent(effectiveCluster)}`, {
           method: 'PATCH',
+          signal: writes.signal,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(patch),
         })
           .then(async (response) => {
             const body = await response.json().catch(() => ({}));
             const ok = response.ok && body.success;
+            if (ok && typeof body.revision === 'string') revisions.set(documentSlug, body.revision);
             postToQuartz({
               type: 'second-brain:markdown-save-result',
               slug: data.slug,
@@ -659,8 +667,9 @@ export default function GardenClient({
       }
 
       if (data.type === 'second-brain:delete-markdown') {
-        fetch(`/api/documents/${encodeURIComponent(slug)}?clusterSlug=${encodeURIComponent(effectiveCluster)}`, {
+        requestGardenDocumentWrite(`/api/documents/${encodeURIComponent(slug)}?clusterSlug=${encodeURIComponent(effectiveCluster)}`, {
           method: 'DELETE',
+          signal: writes.signal,
         })
           .then(async (response) => {
             const body = await response.json().catch(() => ({}));
@@ -690,6 +699,7 @@ export default function GardenClient({
 
     window.addEventListener('message', handleMessage);
     return () => {
+      writes.abort();
       window.removeEventListener('message', handleMessage);
       if (quartzRetryTimerRef.current !== null) {
         window.clearTimeout(quartzRetryTimerRef.current);

@@ -431,7 +431,7 @@ export async function reconcileScriberrRuntimeJobs(input: {
   const control = input.control ?? DEFAULT_CONTROL;
   const env = input.env ?? process.env;
   if (!control.configured(env)) return;
-  const jobs = input.store.listJobsForCluster(input.clusterId, { activeOnly: true, limit: 100 });
+  const jobs = input.store.listJobSummariesForCluster(input.clusterId, { activeOnly: true, limit: 100 });
   const unbound = jobs
     .filter((job) => !job.runtimeJobId)
     .sort((left, right) => left.createdAt.localeCompare(right.createdAt));

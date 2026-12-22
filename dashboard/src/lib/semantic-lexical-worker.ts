@@ -1,6 +1,8 @@
 import Database from "better-sqlite3";
 import { readLexicalCandidates, readLexicalWeights, type LexicalQuery } from "./semantic-lexical.ts";
 import { readVectorCandidates, type VectorQuery } from "./semantic-vectors.ts";
+import { snapshotHints } from "./semantic-vector-hints.ts";
+import { tryNativeHints } from "./semantic-native-hints.ts";
 import { readMissingVectors, type MissingVectorQuery } from "./semantic-fill-reads.ts";
 import { readNeighborPassages, type NeighborQuery } from "./semantic-graph-read.ts";
 
@@ -22,7 +24,14 @@ process.on("message", async (job: SemanticJob | VectorFillJob) => {
       database.exec("COMMIT");
       result = { rows: [], weights: new Map<string, number>(), neighbors };
     }
-    else if ("vector" in job) result = { rows: await readVectorCandidates(database, job.vector, true), weights: new Map<string, number>() };
+    else if ("vector" in job) {
+      database.exec("BEGIN");
+      const hints = snapshotHints(database, job.vector.model, job.vector.queryVector.length);
+      if (hints) await tryNativeHints(database,job.vector,hints);
+      const rows = await readVectorCandidates(database, job.vector, true, hints);
+      database.exec("COMMIT");
+      result = { rows, weights: new Map<string, number>() };
+    }
     else result = database.transaction(() => "weights" in job
       ? { rows: [], weights: readLexicalWeights(database!, job.weights.gardens, job.weights.terms) }
       : readLexicalCandidates(database!, job.query))();

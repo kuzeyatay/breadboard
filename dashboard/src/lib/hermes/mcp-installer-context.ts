@@ -30,6 +30,15 @@ export const MCP_AUTHORING_TURN = [
 ].join("\n");
 
 export const MCP_INSTALLER_CONTEXT = [
+  "# programs_and_mcp_connections",
+  `For program tasks use an existing connection first. Find saved servers by name via mcp_call connection=${c} tool="list_installed" args={}. Use the exact slug and __breadboard_list_tools, then run and verify the requested tool.`,
+  `The installer’s __breadboard_list_tools gives the full setup guide and schemas. For a new custom server use author with JavaScript and a deterministic test. For updates read_authored first, keep the name and use updateFrom. Use installed tools for live results.`,
+  `For missing connections check find_app, then install_app if needed and available. Use search, inspect, install for a working integration, trying alternatives. Save built-in servers via install launch="remote". Never use raw HTTP or scripts for them. Installer calls handle approvals. Report installations and remaining requirements. Only if no integration works or installation is declined, open the computer-use skill and finish in the app.`,
+].join("\n");
+
+// Keep details of package selection, state, testing and retries available
+// at discovery without repeating them on every unrelated model request.
+export const MCP_INSTALLER_GUIDE = [
   `# programs_and_mcp_connections`,
   `To update an authored server, use read_authored {connection} and author with updateFrom set to its revision. Keep the same name to keep its data. For a real JSON API, declare http on the tool (url, method, example response, optional query parameter names and body argument). The code receives the parsed response. Run the installed tool to obtain live data.`,
   `When asked to use a saved MCP by name, look it up with mcp_call connection=${c} tool="list_installed" args={}. Use the returned exact connection slug. Discover its tools with __breadboard_list_tools and call the requested tool. This works from a new chat.`,

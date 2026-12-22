@@ -175,7 +175,7 @@ test("both terminal headers accept the hydration bridge's standalone click", () 
 
 test("a pre-hydration anchor keeps its native first click", { skip }, () => {
   document.body.innerHTML =
-    '<a id="dashboard" href="/dashboard"><span id="dashboard-label">Dashboard</span></a>';
+    '<a id="dashboard" href="/terminal"><span id="dashboard-label">Dashboard</span></a>';
   delete window.__breadboardInteractionHydration;
   window.eval(interactionHydrationBootstrapScript);
   const defaultPreventedAtTarget = [];

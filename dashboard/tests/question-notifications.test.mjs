@@ -237,6 +237,17 @@ test('temporary chats, Voice, Buzz, and messaging turns keep their existing noti
   for (const id of ['msg_1','question_0','question_-1','question_1junk']) assert.equal(questionNotificationId(id),null);
 });
 
+test('Bread asks once for desktop input and never repeats a phone question as an app alert', t => {
+  const db=database(t);
+  db.exec("UPDATE conversations SET origin_label='Primary',title='Previous question' WHERE id=1");
+  for (const clientMessageId of ['telegram-phone','whatsapp-phone','desktop']) {
+    db.prepare("UPDATE hermes_runs SET dispatch_json=? WHERE id='run1'").run(JSON.stringify({clientMessageId}));
+    ask(db,1,clientMessageId);
+  }
+  assert.deepEqual(listPendingQuestionNotifications(db,1).map(n=>[n.chatTitle,n.clarification.requestId]),[['Bread','desktop']]);
+  assert.equal(db.prepare("SELECT count(*) FROM chat_question_notifications").pluck().get(),1);
+});
+
 test('answer notices are headed by the prompt, or by the channel for messaging chats', t => {
   const db = database(t);
   const add = db.prepare('INSERT INTO conversation_messages(conversation_id,role,content,updated_at) VALUES(1,?,?,?)');

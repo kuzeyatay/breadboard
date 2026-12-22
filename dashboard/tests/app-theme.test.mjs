@@ -338,7 +338,7 @@ test("the durable desktop launch theme overrides an empty or stale origin", () =
   // the loading screen's decision before the final new-tab document exists.
   assert.match(home, /searchParams:\s*Promise<\{ theme\?: string \| string\[\] \}>/);
   assert.match(home, /theme === "dark" \|\| theme === "light"/);
-  assert.match(home, /`\/new-tab\?theme=\$\{theme\}`/);
+  assert.match(home, /`\/terminal\?theme=\$\{theme\}`/);
   assert.deepEqual(runThemeInitialization({ search: "?theme=dark" }), {
     theme: "dark",
     stored: "dark",

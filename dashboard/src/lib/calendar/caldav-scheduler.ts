@@ -31,7 +31,7 @@ export const PENDING_INTERVAL_MS = 60_000;
 /** However many times a server has refused us, stop waiting longer than this. */
 export const MAX_BACKOFF_MS = 6 * 60 * 60_000;
 
-function configuredInterval(): number {
+export function configuredInterval(): number {
   const raw = Number(process.env.BREADBOARD_CALDAV_SYNC_INTERVAL_MS);
   // A floor rather than trust: a misconfigured interval of "1" would turn this
   // into a denial-of-service against the user's own calendar server.

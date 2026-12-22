@@ -5,6 +5,7 @@ import { usePermissionQueue } from "./use-permission-queue";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatTextSelectionReference } from "@/lib/chat-text-selection.ts";
 import type { ChatRuntimeControl } from "@/lib/hermes/chat-runtime-control.ts";
+import { handleGardenPageEditResult } from "@/lib/garden-document-events";
 import { clarificationExpired, readPendingClarification } from "@/lib/hermes/clarification";
 import { useClarificationDeadline } from "./use-clarification-deadline";
 import { isYoloModeEnabled, useYoloMode, useLiveYoloSwitch } from "@/app/components/use-yolo-mode";
@@ -161,6 +162,7 @@ export function useLegacyAgentActivity(restored?: {
           : event.status === "completed"
             ? "completed"
             : "running";
+      if (status === "completed") handleGardenPageEditResult(toolName, event.details);
       setActivities((current) => {
         const existing = current.find((item) => item.id === `tool-${id}`);
         const item: ActivityItem = {

@@ -10,7 +10,7 @@ import { handlePromptSuggestionKey } from "@/app/components/use-prompt-suggestio
 import { useRecommendations } from "@/app/components/use-recommendations";
 import { cancelNavigationProgress, startNavigationProgress } from "@/app/components/navigation-progress";
 import { desktopTabsBridge, navigateBrowserFromHome, sendDesktopTabsCommand } from "@/lib/desktop-browser-tabs";
-import { useDesktopTabs } from "@/app/components/use-desktop-tabs";
+import { useDesktopTabsForAction } from "@/app/components/use-desktop-tabs";
 import { useBrowserRecentSearches } from "@/app/browser/use-browser-recent-searches";
 import { useBrowserHistory } from "@/app/browser/use-browser-history";
 import { BrowserSketchOutline } from "@/app/browser/browser-home-widgets";
@@ -53,9 +53,8 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
 }) {
   const router = useRouter();
   const history = useNewTabSearchHistory(ownerKey, initialHistory, active);
-  const tabs = useDesktopTabs();
+  const readTabs = useDesktopTabsForAction();
   const browserSearches = useBrowserRecentSearches(browserOwnerKey);
-  const visits = useBrowserHistory();
   const recommendations = useRecommendations({ surface: "web-search", ownerKey, enabled: active });
   const recommendation = recommendations.find(item => item.prompt.trim() && item.prompt.trim().length <= 200);
   const firstPrompt = recommendation?.prompt.trim() ?? null;
@@ -67,6 +66,7 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
   const glass = useContext(TerminalGlassContext);
   const [submitted, setSubmitted] = useState(false);
   const [focused, setFocused] = useState(false);
+  const visits = useBrowserHistory("suggestions", active && focused);
   const [highlighted, setHighlighted] = useState(-1);
   const [filter, setFilter] = useState<SearchFilter>("all");
   const [visible, setVisible] = useState(12);
@@ -235,6 +235,7 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
     setAttachingToGoogle(true);
     setFocused(false);
     try {
+      const tabs = readTabs();
       const page = tabs?.tabs.find(tab => tab.id === tabs.selfId);
       const opened = await sendDesktopTabsCommand({ type: "browser-google-attachment", query: query.slice(0, 8192),
         ...(page ? { targetTabId: page.id, generation: page.generation, presentationRevision: tabs?.presentationRevision } : {}),
@@ -258,7 +259,7 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
       if (url && !desktopTabsBridge()) {
         window.location.assign(url);
         opened = true;
-      } else opened = await navigateBrowserFromHome(url, tabs);
+      } else opened = await navigateBrowserFromHome(url, readTabs());
     }
     catch { /* Keep search usable when the desktop handoff fails. */ }
     finally {
@@ -289,7 +290,7 @@ export default function NewTabSearch({ gardens, initialHistory, ownerKey, browse
       openingBrowser.current = true;
       startNavigationProgress();
       try {
-        const failure = await openLocalPathInput(needle, tabs);
+        const failure = await openLocalPathInput(needle, readTabs());
         if (input.current?.value.trim() !== needle) return;
         setPathError(failure);
         if (!failure) { setQuery(""); setFocused(false); input.current.blur(); }

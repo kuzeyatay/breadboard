@@ -179,7 +179,7 @@ test("real standalone page residency and return", async () => {
     : smallerArea === "1" ? ["--enable-features=SmallerInterestArea"]
     : optimizeSize === "1" ? ["--js-flags=--optimize-for-size"]
     : perSite === "1" ? ["--process-per-site"]
-    : lowEnd ? ["--enable-low-end-device-mode"] : [];
+    : lowEnd ? ["--enable-low-end-device-mode", "--disable-rgba-4444-textures"] : [];
   if (limit) extra.push("--renderer-process-limit=" + limit);
   if (smallHeap) extra.push("--js-flags=--optimize-for-size");
   if (shareSite) extra.push("--process-per-site");
@@ -267,11 +267,14 @@ test("real standalone page residency and return", async () => {
       assert(!relative(run.paths.userDataDir, profile), "Expected an isolated profile for the repo desktop");
       if (scenario === "smoke") {
         const defaults = await app.evaluate(({ app }) => ({
+          managed: process.argv.includes("--breadboard-memory-saver"),
           lowEnd: app.commandLine.hasSwitch("enable-low-end-device-mode"),
+          fullColor: app.commandLine.hasSwitch("disable-rgba-4444-textures"),
           limit: app.commandLine.getSwitchValue("renderer-process-limit"),
           flags: app.commandLine.getSwitchValue("js-flags"),
         }));
-        assert.deepEqual(defaults, { lowEnd: true, limit: "6", flags: "--optimize-for-size" },
+        assert.deepEqual(defaults, { managed: true, lowEnd: true, fullColor: true, limit: "6",
+          flags: "--optimize-for-size --max-old-space-size=768" },
           "Fresh profiles should launch with Memory Saver enabled");
       }
     }
@@ -289,6 +292,8 @@ test("real standalone page residency and return", async () => {
     if (report.pressure) {
       report.pressure.lowEnd = await app.evaluate(({ app }) => app.commandLine.hasSwitch("enable-low-end-device-mode"));
       assert.equal(report.pressure.lowEnd, lowEnd, "Unexpected low-end device switch");
+      assert.equal(await app.evaluate(({ app }) => app.commandLine.hasSwitch("disable-rgba-4444-textures")),
+        lowEnd, "Unexpected CSS texture policy");
       report.pressure.rendererLimit = await app.evaluate(({ app }) => app.commandLine.getSwitchValue("renderer-process-limit"));
       assert.equal(report.pressure.rendererLimit, limit, "Unexpected renderer limit");
       report.pressure.shareSite = await app.evaluate(({ app }) => app.commandLine.hasSwitch("process-per-site"));
@@ -374,7 +379,7 @@ test("real standalone page residency and return", async () => {
     for (let i = 0; i < 4 && destinations.length < count; i++) {
       destinations.push({ role: "pdf", url: await attachPdf(page, i, data) });
     }
-    for (const [role, route] of [["terminal", "/new-tab?fixture=1"], ["terminal", "/new-tab?fixture=2"],
+    for (const [role, route] of [["terminal", "/terminal?fixture=1"], ["terminal", "/terminal?fixture=2"],
       ["plan", "/plan"], ["settings", "/settings"]] as const) {
       if (destinations.length < count) destinations.push({ role, url: origin + route });
     }

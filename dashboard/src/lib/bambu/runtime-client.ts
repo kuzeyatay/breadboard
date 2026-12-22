@@ -1,6 +1,7 @@
 import "server-only";
 import { timingSafeEqual } from "node:crypto";
-import { acquireServiceLease, releaseSupervisorLease, isRuntimeV2ServiceControlConfigured } from "../supervisor-control.ts";
+import { acquireServiceLease, releaseSupervisorLeaseStrict, isRuntimeV2ServiceControlConfigured } from "../supervisor-control.ts";
+import { readRuntimeResponseJson } from "../runtime-response-json.ts";
 import { fail } from "./types.ts";
 import type { PrinterAdapter, PrinterAccess } from "./adapter.ts";
 import type { BambuStore } from "./store.ts";
@@ -19,8 +20,10 @@ export function authorizeBambuRuntime(request: Request) {
 async function request<T>(action: string, body: unknown, timeoutMs = 20000): Promise<T> {
   const { origin, token } = endpoint();
   const response = await fetch(`${origin}/v1/${action}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs), cache: "no-store", redirect: "error" });
-  const payload = await response.json();
-  if (!response.ok || !payload.ok) fail("Printer communication failed. Check its status before retrying.", "bambu_transport", 502);
+  const payload = await readRuntimeResponseJson(response, 256 * 1024, "Printer service") as {
+    ok?: unknown; result?: unknown;
+  };
+  if (!response.ok || payload?.ok !== true) fail("Printer communication failed. Check its status before retrying.", "bambu_transport", 502);
   return payload.result as T;
 }
 export class BambuRuntimeAdapter implements PrinterAdapter {
@@ -30,27 +33,71 @@ export class BambuRuntimeAdapter implements PrinterAdapter {
   start(access: PrinterAccess, input: Parameters<PrinterAdapter["start"]>[1]) { return request<void>("start", { access, input }); }
   control(access: PrinterAccess, input: Parameters<PrinterAdapter["control"]>[1]) { return request<void>("control", { access, input }); }
 }
-let ensuring: Promise<void> | null = null;
-export async function ensureBambuRuntime(store: BambuStore): Promise<void> {
-  if (ensuring) return ensuring;
-  ensuring = (async () => {
-    endpoint();
-    if (!isRuntimeV2ServiceControlConfigured()) fail("Printer work requires Breadboard's supervised desktop runtime.", "bambu_runtime_unavailable", 503);
-    const lease = await acquireServiceLease("bambu-printer", "Approved printer job or read-only connection test");
-    if (!lease) fail("Printer runtime could not be acquired.", "bambu_runtime_unavailable", 503);
-    try { await request("ready", {}); }
-    catch (error) { await releaseSupervisorLease({ id: lease.id, targetId: "bambu-printer" }); throw error; }
-    const previous = store.db.prepare("SELECT lease_id FROM bambu_runtime_leases").all() as { lease_id: string }[];
-    store.db.prepare("INSERT OR IGNORE INTO bambu_runtime_leases VALUES (?)").run(lease.id);
-    for (const old of previous) if (old.lease_id !== lease.id) { await releaseSupervisorLease({ id: old.lease_id, targetId: "bambu-printer" }); store.db.prepare("DELETE FROM bambu_runtime_leases WHERE lease_id = ?").run(old.lease_id); }
-  })().finally(() => { ensuring = null; });
-  return ensuring;
+
+const pending = new WeakMap<BambuStore["db"], Promise<void>>();
+
+function leaseIds(store: BambuStore): string[] {
+  const rows = store.db.prepare("SELECT lease_id FROM bambu_runtime_leases").all() as { lease_id: string }[];
+  return rows.map(row => row.lease_id);
 }
+
+function rememberLease(store: BambuStore, id: string) {
+  store.db.prepare("INSERT OR IGNORE INTO bambu_runtime_leases (lease_id) VALUES (?)").run(id);
+}
+
+// Only forget a lease after Runtime acknowledges release or confirms that
+// the exact lease is already gone. The next idle tick retries a lost reply.
+async function retireLease(store: BambuStore, id: string, recorded = true): Promise<boolean> {
+  try {
+    await releaseSupervisorLeaseStrict(id, process.env, { timeoutMs: 5_000 });
+  } catch {
+    if (!recorded) {
+      try { rememberLease(store, id); } catch { /* Runtime still enforces the lease expiry. */ }
+    }
+    return false;
+  }
+  if (recorded) {
+    try { store.db.prepare("DELETE FROM bambu_runtime_leases WHERE lease_id = ?").run(id); }
+    catch { return false; }
+  }
+  return true;
+}
+
+async function acquirePrinterRuntime(store: BambuStore): Promise<void> {
+  endpoint();
+  if (!isRuntimeV2ServiceControlConfigured()) fail("Printer work requires Breadboard's supervised desktop runtime.", "bambu_runtime_unavailable", 503);
+  const lease = await acquireServiceLease("bambu-printer", "Approved printer job or read-only connection test");
+  if (!lease) fail("Printer runtime could not be acquired.", "bambu_runtime_unavailable", 503);
+  let previous: string[];
+  try {
+    const status = await request<{ ready?: unknown }>("ready", {});
+    if (status?.ready !== true) fail("Printer recovery has not completed.", "bambu_runtime_unavailable", 503);
+    previous = leaseIds(store);
+    rememberLease(store, lease.id);
+  } catch (error) {
+    await retireLease(store, lease.id, false);
+    throw error;
+  }
+  for (const id of previous) {
+    if (id !== lease.id && !await retireLease(store, id)) break;
+  }
+}
+
+export function ensureBambuRuntime(store: BambuStore): Promise<void> {
+  const existing = pending.get(store.db);
+  if (existing) return existing;
+  const started = acquirePrinterRuntime(store).finally(() => pending.delete(store.db));
+  pending.set(store.db, started);
+  return started;
+}
+
 export async function releaseIdleBambuRuntime(store: BambuStore) {
-  if (store.active().length) return;
-  const leases = store.db.prepare("SELECT lease_id FROM bambu_runtime_leases").all() as { lease_id: string }[];
-  for (const lease of leases) { await releaseSupervisorLease({ id: lease.lease_id, targetId: "bambu-printer" }); store.db.prepare("DELETE FROM bambu_runtime_leases WHERE lease_id = ?").run(lease.lease_id); }
+  if (pending.has(store.db) || store.active().length) return;
+  for (const id of leaseIds(store)) {
+    if (pending.has(store.db) || store.active().length || !await retireLease(store, id)) break;
+  }
 }
+
 export async function restoreBambuRuntime(store: BambuStore) {
   if (store.active().length) await ensureBambuRuntime(store);
 }

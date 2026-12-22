@@ -236,7 +236,21 @@ test("a snapshot holding a finished answer back as blank cannot erase its text",
   assert.equal(rows()[1].content, "Here, the curse of dimensionality means…");
 });
 
-test("reopening a Garden chat shows a finished answer whose mirror was left blank", () => {
+test("a late browser save preserves the partial text of a stopped answer", async () => {
+  seed(10, "Describe a bridge");
+  seed(11, "", "assistant");
+  const partial = "The load on either end depends on";
+  db.prepare("UPDATE conversation_messages SET content = ?, status = 'aborted' WHERE id = 11").run(partial);
+  for (const content of ["", "(stopped)", "stale response"]) {
+    assert.equal((await save([
+      { id: "msg_10", role: "user", content: "Describe a bridge" },
+      { id: "msg_11", clientMessageId: "saved-turn-11", role: "assistant", content, interrupted: true },
+    ])).status, 200);
+    assert.equal(rows()[1].content, partial);
+  }
+});
+
+test("reopening Garden restores both finished and interrupted answers from the canonical transcript", () => {
   const list = fs.readFileSync(new URL("../src/app/api/chat-sessions/route.ts", import.meta.url), "utf8");
   const start = list.indexOf("`SELECT legacy.session_id, legacy.canonical_message_id");
   const sql = list.slice(start + 1, list.indexOf("`", start + 1)).replace("${placeholders}", "?");
@@ -251,6 +265,9 @@ test("reopening a Garden chat shows a finished answer whose mirror was left blan
   `);
   try {
     assert.equal(memory.prepare(sql).get(1).content, "The finished answer.");
+    memory.exec(`UPDATE conversation_messages SET status = 'aborted', content = 'The first unfinished line';
+      UPDATE chat_messages SET runtime_status = 'aborted', content = '(stopped)'`);
+    assert.equal(memory.prepare(sql).get(1).content, "The first unfinished line");
   } finally {
     memory.close();
   }

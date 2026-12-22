@@ -41,6 +41,7 @@ test('Quartz replies quote the full answer and panel, page and nested answers us
       ${declarations.get('gardenSelectionMessageId')}
       const selection={id:'nested',mode:'inline',sourceMessageId:'client:page-turn:assistant',start:0,end:4,quote:'Page'};
       const messages=[{id:'display-main',clientMessageId:'main-turn',role:'assistant',content:'Main Quartz answer '+('context '.repeat(700))+'last sentence'},
+        {id:'display-other',clientMessageId:'other-turn',role:'assistant',content:'Second Quartz answer'},
         {id:'display-page',clientMessageId:'page-turn',role:'assistant',content:'Page answer',inlineSelection:{requestId:'page-request'}},
         {id:'display-question',clientMessageId:'nested-turn',role:'user',content:'Explain more',textSelection:selection},
         {id:'display-nested',clientMessageId:'nested-turn',role:'assistant',content:'Nested Quartz answer',textSelection:selection}];
@@ -61,6 +62,9 @@ test('Quartz replies quote the full answer and panel, page and nested answers us
           <section aria-label='Main answer'><TranscriptRow message={{...messages[0],content:'Main Quartz answer'}} conversationId={starConversationId} canStar={canStar}
             onReply={textSelection.replyToMessage}
             sourceMessageId='client:main-turn:assistant' showActions annotations={[]} onTextSelection={()=>{}} onOpenAnnotation={()=>{}}/></section>
+          <section aria-label='Other answer'><TranscriptRow message={messages[1]} conversationId={starConversationId} canStar={canStar}
+            onReply={textSelection.replyToMessage}
+            sourceMessageId='client:other-turn:assistant' showActions annotations={[]} onTextSelection={()=>{}} onOpenAnnotation={()=>{}}/></section>
           <QuartzInlineAnswerPopover iframeRef={frame} quartzOrigin={location.origin} answerSelection={quartzAnswerSelection}/>
           <textarea aria-label='Composer' ref={composerRef} defaultValue='My unsent draft'/>
           {textSelection.composerSelection && <SelectionComposerContext selection={textSelection.composerSelection}
@@ -103,6 +107,11 @@ test('Quartz replies quote the full answer and panel, page and nested answers us
   assert.equal(reply.wholeMessage,true);
   assert.equal(reply.mode,'chat');
   assert.equal(reply.quote,'Main Quartz answer '+('context '.repeat(700))+'last sentence');
+  await page.getByRole('region',{name:'Other answer'}).getByRole('button',{name:'Reply to message',exact:true}).click();
+  await expect(page.locator('[data-composer-selection]')).toHaveCount(2);
+  await expect(composer).toHaveValue('My unsent draft');
+  await page.getByRole('button',{name:'Remove reply 1 of 2'}).click();
+  assert.equal(await page.evaluate(()=>window.control.selection.quote),'Second Quartz answer');
   await page.getByRole('button',{name:'Cancel selected-text question'}).click();
   await expect(page.locator('[data-composer-selection]')).toHaveCount(0);
   await expect(composer).toHaveValue('My unsent draft');

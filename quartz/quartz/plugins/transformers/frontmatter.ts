@@ -4,6 +4,7 @@ import { QuartzTransformerPlugin } from "../types"
 import yaml from "js-yaml"
 import toml from "toml"
 import { FilePath, FullSlug, getFileExtension, slugifyFilePath, slugTag } from "../../util/path"
+import { SlugIndex } from "../../util/ctx"
 import { QuartzPluginData } from "../vfile"
 import { i18n } from "../../i18n"
 
@@ -86,7 +87,7 @@ export const FrontMatter: QuartzTransformerPlugin<Partial<Options>> = (userOpts)
   return {
     name: "FrontMatter",
     markdownPlugins(ctx) {
-      const { cfg, allSlugs } = ctx
+      const { cfg } = ctx
       return [
         [remarkFrontmatter, ["yaml", "toml"]],
         () => {
@@ -109,11 +110,14 @@ export const FrontMatter: QuartzTransformerPlugin<Partial<Options>> = (userOpts)
             const tags = coerceToArray(coalesceAliases(data, ["tags", "tag"]))
             if (tags) data.tags = [...new Set(tags.map((tag: string) => slugTag(tag)))]
 
+            // Watch mode replaces allSlugs on a file-set change. Other
+            // additions in this parse are aliases registered below.
+            if (ctx.slugIndex?.slugs !== ctx.allSlugs) ctx.slugIndex = new SlugIndex(ctx.allSlugs)
             const aliases = coerceToArray(coalesceAliases(data, ["aliases", "alias"]))
             if (aliases) {
               data.aliases = aliases // frontmatter
               file.data.aliases = getAliasSlugs(aliases)
-              allSlugs.push(...file.data.aliases)
+              for (const slug of file.data.aliases) ctx.slugIndex.add(slug)
             }
 
             if (data.permalink != null && data.permalink.toString() !== "") {
@@ -121,7 +125,7 @@ export const FrontMatter: QuartzTransformerPlugin<Partial<Options>> = (userOpts)
               const aliases = file.data.aliases ?? []
               aliases.push(data.permalink)
               file.data.aliases = aliases
-              allSlugs.push(data.permalink)
+              ctx.slugIndex.add(data.permalink)
             }
 
             const cssclasses = coerceToArray(coalesceAliases(data, ["cssclasses", "cssclass"]))
@@ -147,10 +151,6 @@ export const FrontMatter: QuartzTransformerPlugin<Partial<Options>> = (userOpts)
             if (published) data.published = published
 
             if (socialImage) data.socialImage = socialImage
-
-            // Remove duplicate slugs
-            const uniqueSlugs = [...new Set(allSlugs)]
-            allSlugs.splice(0, allSlugs.length, ...uniqueSlugs)
 
             // fill in frontmatter
             file.data.frontmatter = data as QuartzPluginData["frontmatter"]

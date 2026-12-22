@@ -536,11 +536,12 @@ impl StartingServiceProcess {
     /// caller from retaining the live owner while replaying a stale success.
     pub fn probe_readiness(mut self) -> ServiceReadinessProbeOutcome {
         let Some(deadline) = self.live.readiness.deadline() else {
-            return ServiceReadinessProbeOutcome::TimedOut(self);
+            return self.readiness_timed_out();
         };
         if Instant::now() >= deadline {
-            return ServiceReadinessProbeOutcome::TimedOut(self);
+            return self.readiness_timed_out();
         }
+        self.live.owner.service_readiness.begin_probe();
         match self.live.owner.supervisor_has_exited() {
             Ok(true) => return ServiceReadinessProbeOutcome::ProcessExited(self),
             Err(_) => {
@@ -559,7 +560,7 @@ impl StartingServiceProcess {
             Duration::from_millis(self.live.readiness.readiness.request_timeout_ms)
                 .min(deadline.saturating_duration_since(Instant::now()));
         if ownership_timeout.is_zero() {
-            return ServiceReadinessProbeOutcome::TimedOut(self);
+            return self.readiness_timed_out();
         }
         let owner_pid = match self
             .live
@@ -615,7 +616,7 @@ impl StartingServiceProcess {
             Duration::from_millis(self.live.readiness.readiness.request_timeout_ms)
                 .min(deadline.saturating_duration_since(Instant::now()));
         if ownership_timeout.is_zero() {
-            return ServiceReadinessProbeOutcome::TimedOut(self);
+            return self.readiness_timed_out();
         }
         match self
             .live
@@ -664,6 +665,9 @@ impl StartingServiceProcess {
             }
         }
         match self.live.owner.supervisor_has_exited() {
+            // The final ownership exchange may itself consume the remaining
+            // startup budget. A late reply cannot mint a fresh ready proof.
+            Ok(false) if Instant::now() >= deadline => self.readiness_timed_out(),
             Ok(false) => {
                 ServiceReadinessProbeOutcome::Ready(ServiceReadyAuthority { process: self })
             }
@@ -674,6 +678,21 @@ impl StartingServiceProcess {
                 deadline,
             ),
         }
+    }
+
+    fn readiness_timed_out(mut self) -> ServiceReadinessProbeOutcome {
+        let timeout_ms = self.live.readiness.readiness.startup_timeout_ms;
+        if self.live.owner.service_readiness.mark_timeout(timeout_ms) {
+            runtime_log!(
+                "[runtime-service] readiness timeout: service={} generation={} budget_ms={} probes={} last_pending={:?}",
+                self.live.service_id(),
+                self.live.generation(),
+                timeout_ms,
+                self.live.owner.service_readiness.probes,
+                self.live.owner.service_readiness.last_pending
+            );
+        }
+        ServiceReadinessProbeOutcome::TimedOut(self)
     }
 
     pub fn confirm_exit(
@@ -716,7 +735,8 @@ impl StartingServiceProcess {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum ServiceReadinessPendingReason {
     ConnectionUnavailable,
     RequestFailed,
@@ -729,6 +749,34 @@ pub enum ServiceReadinessPendingReason {
     ListenerOwnerChanged,
     ListenerOwnershipUnavailable,
     SupervisorStateUnavailable,
+}
+
+// Keep diagnostics on the same owner through StopTree and exit confirmation.
+// Never persist headers, endpoint URLs, credentials or response bodies.
+#[derive(Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ServiceReadinessDiagnostics {
+    probes: u32,
+    last_pending: Option<ServiceReadinessPendingReason>,
+    timeout_ms: Option<u64>,
+}
+
+impl ServiceReadinessDiagnostics {
+    fn begin_probe(&mut self) {
+        self.probes = self.probes.saturating_add(1);
+    }
+
+    fn mark_timeout(&mut self, timeout_ms: u64) -> bool {
+        if self.timeout_ms.is_some() {
+            return false;
+        }
+        self.timeout_ms = Some(timeout_ms);
+        true
+    }
+
+    pub(crate) fn timeout_record(&self) -> Option<&Self> {
+        self.timeout_ms.map(|_| self)
+    }
 }
 
 /// One probe consumes the full starting-process authority and returns it in
@@ -787,6 +835,12 @@ impl fmt::Debug for ServiceReadyAuthority {
 }
 
 impl ServiceReadyAuthority {
+    /// Keep ownership of the same process, but discard a health result that
+    /// could not be published while another connection held the database.
+    pub(crate) fn require_fresh_probe(self) -> StartingServiceProcess {
+        self.process
+    }
+
     pub fn service_id(&self) -> &str {
         self.process.service_id()
     }
@@ -1353,13 +1407,14 @@ fn launch_prepared(
 }
 
 fn readiness_pending(
-    process: StartingServiceProcess,
+    mut process: StartingServiceProcess,
     reason: ServiceReadinessPendingReason,
     deadline: Instant,
 ) -> ServiceReadinessProbeOutcome {
+    process.live.owner.service_readiness.last_pending = Some(reason);
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
-        ServiceReadinessProbeOutcome::TimedOut(process)
+        process.readiness_timed_out()
     } else {
         let poll_interval =
             Duration::from_millis(process.live.readiness.readiness.poll_interval_ms);
@@ -1650,6 +1705,23 @@ mod tests {
             stream.flush().unwrap();
         });
         (port, server)
+    }
+
+    #[test]
+    fn timed_out_readiness_preserves_the_final_probe_reason_until_tree_exit() {
+        let mut diagnostics = ServiceReadinessDiagnostics::default();
+        assert!(diagnostics.timeout_record().is_none());
+        diagnostics.begin_probe();
+        diagnostics.last_pending = Some(ServiceReadinessPendingReason::ListenerAbsent);
+        diagnostics.begin_probe();
+        diagnostics.last_pending = Some(ServiceReadinessPendingReason::UnexpectedStatus);
+        assert!(diagnostics.timeout_record().is_none());
+        assert!(diagnostics.mark_timeout(90_000));
+        assert!(!diagnostics.mark_timeout(180_000));
+        assert_eq!(
+            serde_json::to_value(diagnostics.timeout_record()).unwrap(),
+            serde_json::json!({"probes": 2, "lastPending": "unexpected-status", "timeoutMs": 90000})
+        );
     }
 
     #[test]

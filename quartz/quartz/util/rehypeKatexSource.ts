@@ -1,5 +1,5 @@
 import rehypeKatex from "rehype-katex"
-import { visit } from "unist-util-visit"
+import { visitHtmlElements } from "./visitHtmlElements"
 import { toText } from "hast-util-to-text"
 import type { Root, Element } from "hast"
 import type { VFile } from "vfile"
@@ -12,7 +12,7 @@ export default function rehypeKatexSource(options: KatexOptions = {}) {
   return (tree: Root, file: VFile) => {
     const sources: string[] = []
     const existing = new Set<Element>()
-    visit(tree, "element", (node, _index, parent) => {
+    visitHtmlElements(tree, (node, _index, parent) => {
       const classes = Array.isArray(node.properties.className) ? node.properties.className : []
       if (classes.includes('katex') || classes.includes('katex-error')) existing.add(node)
       if (!classes.some(name => name === 'language-math' || name === 'math-inline' || name === 'math-display')) return
@@ -31,7 +31,7 @@ export default function rehypeKatexSource(options: KatexOptions = {}) {
     })
     render(tree, file)
     let index = 0
-    visit(tree, "element", node => {
+    visitHtmlElements(tree, node => {
       if (existing.has(node)) return
       const classes = Array.isArray(node.properties.className) ? node.properties.className : []
       if (classes?.some(name => name === 'katex' || name === 'katex-error')) {

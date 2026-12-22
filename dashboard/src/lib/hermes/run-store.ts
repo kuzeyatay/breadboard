@@ -22,6 +22,8 @@ export interface RuntimeRunRow {
   finished_at: string | null;
   /** Last time the pump driving this run proved it was still alive. */
   heartbeat_at: string | null;
+  /** The process that stamped heartbeat_at. */
+  heartbeat_pid?: number | null;
 }
 
 export interface RuntimeArtifactRequirement {
@@ -37,6 +39,8 @@ export interface RuntimeRunDispatch {
   personalize?: boolean;
   /** Server-resolved approval standing for durable assignments. */
   teamApproval?: boolean;
+  /** Reversible Markdown edits. Only eligible private chat turns can toggle this. */
+  gardenEditApproval?: boolean;
   /** The owner delegated a bounded task whose approval policy is fixed. */
   approvalModeFixed?: boolean;
   /** Someone can answer a card on this run (false for delivery-channel and scheduled turns). */
@@ -63,6 +67,9 @@ export interface RuntimeRunDispatch {
   modelIdentity?: { modelID: string };
   variant?: string;
   system?: string;
+  /** References for this run only. Never sent to a provider. */
+  inlineReplies?: import("../conversations/inline-replies.ts").InlineReplyReference[];
+  thread?: import("../conversations/inline-replies.ts").ThreadReferences;
   tools?: Record<string, boolean>;
   /**
    * A goal governs this run; read by the native Goal MCP bridge. The id is
@@ -86,6 +93,8 @@ export interface RuntimeRunDispatch {
   requiredArtifacts?: RuntimeArtifactRequirement[];
   /** Written only after the runtime acknowledges prompt submission. */
   submittedAt?: string;
+  /** Set when a pump adopted this run after its owner went away (run-recovery.ts). */
+  takenOverAt?: string;
   gardenGrounding?: {
     attempted: boolean;
     sources: Array<{
@@ -324,10 +333,10 @@ export function getLatestRuntimeRun(
 export function touchRuntimeRunHeartbeat(id: string, now = new Date()): boolean {
   const result = db
     .prepare(
-      `UPDATE hermes_runs SET heartbeat_at = ?
+      `UPDATE hermes_runs SET heartbeat_at = ?, heartbeat_pid = ?
        WHERE id = ? AND status = 'active'`,
     )
-    .run(now.toISOString(), id);
+    .run(now.toISOString(), process.pid, id);
   return result.changes > 0;
 }
 
@@ -415,12 +424,13 @@ export function currentRunApprovalBypass(id: string): boolean {
 }
 
 /** Update only the run the user was viewing, including its continuation snapshots. */
-export function setRunApprovalBypass(id: string, enabled: boolean): void {
+export function setRunApprovalBypass(id: string, enabled: boolean, gardenEditApproval = enabled): void {
   db.transaction(() => {
     const run = getRuntimeRun(id);
     if (run?.status !== "active") return;
     const dispatch = parseRuntimeRunDispatch(run);
     dispatch.teamApproval = enabled;
+    if (dispatch.gardenEditApproval !== undefined) dispatch.gardenEditApproval = gardenEditApproval;
     if (dispatch.goalMode) dispatch.goalMode.yoloMode = enabled;
     if (dispatch.taskRecovery) dispatch.taskRecovery.yoloMode = enabled;
     db.prepare("UPDATE hermes_runs SET dispatch_json = ? WHERE id = ?").run(JSON.stringify(dispatch), id);

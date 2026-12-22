@@ -1,6 +1,27 @@
 import type { Readable } from "node:stream";
 
 /**
+ * Give the response ownership of a buffer that will never be mutated again.
+ * Passing the buffer directly to Response copies its entire contents. Read
+ * bounded views of the original allocation as the HTTP consumer asks for them.
+ */
+export function streamOwnedBytes(bytes: Uint8Array | null): ReadableStream<Uint8Array> | null {
+  if (!bytes) return null;
+  const chunkSize = 256 * 1024;
+  let offset = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (offset < bytes.byteLength) {
+        const end = Math.min(offset + chunkSize, bytes.byteLength);
+        controller.enqueue(bytes.subarray(offset, end));
+        offset = end;
+      }
+      if (offset === bytes.byteLength) controller.close();
+    },
+  }, { highWaterMark: 0 });
+}
+
+/**
  * A pull-based replacement for `Readable.toWeb()` for response bodies.
  *
  * Node's adapter pushes every `data` event into the web stream's controller.

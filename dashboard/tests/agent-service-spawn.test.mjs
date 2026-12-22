@@ -40,7 +40,14 @@ for (const serviceId of ["openscience", "money-printer", "wardrobe", "classroom"
       "./config-file.ts": "export const ownedSettings = () => ({}); export const writeMoneyPrinterConfig = ownedSettings;",
       "./credentials.ts": 'export const credentialFingerprint = () => "fixture"; export const googleMapsKeyValue = () => null; export const GOOGLE_MAPS_ENV = "FAKE_MAP_KEY";',
       "../agent-browser/provider.ts": 'export const chatmockApiKeyValue = () => "fixture";',
-      "./bridge.ts": 'export const ensureImagesBridge = async () => ({apiKey:"fixture",baseUrl:"http://127.0.0.1:1"}); export const closeImagesBridge = () => {};',
+      "./bridge.ts": `
+        let bridge;
+        export const closeImagesBridge = () => { bridge = null; };
+        export const currentImagesBridge = () => bridge;
+        export const ensureImagesBridge = async () => bridge ??= {
+          apiKey:"fixture", baseUrl:"http://127.0.0.1:1", close:closeImagesBridge,
+        };
+      `,
     };
     const output = path.join(root, "service.mjs");
     await build({

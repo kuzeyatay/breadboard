@@ -55,7 +55,7 @@ test("the page is behind auth and comes back to itself after signing in", () => 
 });
 
 test("the page offers a back link, restarting, signing out, and inviting", () => {
-  assert.match(client, /<BackLink[\s\S]*?fallbackHref="\/new-tab"/);
+  assert.match(client, /<BackLink[\s\S]*?fallbackHref="\/terminal"/);
   assert.match(client, /function RestartBreadboardButton\(\)/);
   assert.match(client, /breadboardRestartControl\(\)/);
   assert.match(client, />\{busy \? "Restarting\." : "Restart Breadboard"\}<\/span>/);
@@ -294,7 +294,7 @@ test("the stats shown are ones no other surface already answers", () => {
   assert.match(client, /Busiest gardens/);
   assert.match(client, /garden\.conversations/, "garden rows show how many chats carry the work");
   assert.match(client, /garden\.thinkingMs/, "garden rows show measured AI time");
-  assert.match(client, /Active \{relativeTime\(garden\.lastPromptAt\)\}/, "garden rows show recency");
+  assert.match(client, /Active \{relativeTime\(garden\.lastPromptAt, renderedAtMs\)\}/, "garden rows show recency");
   assert.match(client, /Settings → Memory/, "durable memory is pointed at, not duplicated");
 });
 

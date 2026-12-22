@@ -108,8 +108,12 @@ test("thinking remains visible with response metadata and shimmers while active"
   assert.match(responseMeta, /const responseTokens =\s*sessionSnapshot \|\| noTokenReport \? undefined/);
   assert.doesNotMatch(responseMeta, /session total/);
   assert.doesNotMatch(responseMeta, /apiCalls/);
+  // The panel itself; its clarification countdown may render nothing until it has ticked.
+  const activityPanelBody = activity.slice(activity.indexOf("export default function ActivityPanel("),
+    activity.indexOf("\nfunction ", activity.indexOf("export default function ActivityPanel(")));
+  assert.ok(activityPanelBody.length > 200);
   assert.doesNotMatch(
-    activity,
+    activityPanelBody,
     /return null/,
     "every assistant response must retain its thinking and token metadata row",
   );
@@ -269,11 +273,15 @@ test("clarification replies remain runtime input instead of transcript messages"
   assert.match(sessionPresentation, /metadata\.clarificationAnswer === true/);
   assert.match(chatSessionsRoute, /parseClarificationAnswer\(/);
   assert.match(chatSessionRoute, /record\.clarificationAnswer === true/);
+  // The Terminal hides them through the shared correction index (run for real
+  // in clarification-transcript.test.mjs).
+  assert.match(runtime, /indexCourseCorrections\(messages\)/);
   assert.match(
-    runtime,
-    /isClarificationAnswerMessage\(message\)[\s\S]{0,160}hiddenMessageIndices\.add\(correctionIndex\)/,
+    source("../src/lib/steered-response.ts"),
+    /if \(isClarificationAnswerMessage\(message\)\) \{\s*hiddenMessageIndices\.add\(index\);/,
   );
-  assert.match(workspace, /isClarificationAnswerMessage\(storedMessage\)/);
+  assert.match(workspace, /corrections\.hiddenMessageIndices\.has\(index\)/);
+  assert.match(workspace, /indexCourseCorrections\(messages, pendingSteers\)/);
 });
 
 test("Quartz activity states use full sentences without status glyphs", () => {
@@ -496,7 +504,7 @@ test("restored Hermes usage is normalized before rendering", () => {
   assert.match(agentSession, /normalizeChatTokenUsage\(message\.usage\)/);
   assert.match(
     agentSession,
-    /setMessages\(normalizeRestoredMessages\(restored\.messages\)\)/,
+    /const nextMessages = normalizeRestoredMessages\(restored\.messages\);[\s\S]{0,200}setMessages\(nextMessages\)/,
   );
 });
 
@@ -509,7 +517,8 @@ test("regeneration resubmits the preceding user turn", () => {
   assert.match(gardenAssistant, /retryAssistantMessage/);
   assert.match(
     gardenAssistant,
-    /sendMessage\([\s\S]*previousUser\.content,[\s\S]*messages\.slice\(0, userIndex\),[\s\S]*reusableChatAttachments\(previousUser\.attachments\)/,
+    // The PDF-aware form also carries the page the question was asked on.
+    /sendMessage\([\s\S]*previousUser\.content,[\s\S]*messages\.slice\(0, userIndex\),[\s\S]*reusable(?:Chat|PdfTurn)Attachments\(previousUser\.attachments\)/,
   );
   assert.match(runtime, /onRetryMessage/);
 });
@@ -524,7 +533,8 @@ test("regenerating or editing a runtime turn carries its attachments along", () 
     );
     assert.match(
       surface,
-      /session\.send\(\s*text,[\s\S]*?attachments: reusableChatAttachments\(\s*session\.messages\[messageIndex\]\?\.attachments,\s*\)/,
+      // Attachments the person removed while editing stay out.
+      /session\.send\(\s*text,[\s\S]*?attachments: reusableChatAttachments\(\s*session\.messages\[messageIndex\]\?\.attachments\?\.filter\(\s*\(attachment\) => !detachedAttachmentNames\.includes\(attachment\.name\),?\s*\),?\s*\)/,
     );
   }
 });
@@ -537,7 +547,7 @@ test("user messages accent only the leading slash command", () => {
   // The rest of the message stays untinted (it only gains link rendering).
   assert.match(
     commandText,
-    /<span>\s*<LinkifiedText content=\{split\.rest\} \/>\s*<\/span>/,
+    /<span>\s*<LinkifiedText content=\{split\.rest\}(?: mentions)? \/>\s*<\/span>/,
   );
   assert.doesNotMatch(
     commandText,
@@ -597,7 +607,7 @@ test("external-agent branch navigation is supplied through the shared action slo
   assert.match(actions, /Next response branch/);
   assert.match(
     runtime,
-    /<MessageActionsSlot\s+branch=\{[\s\S]*?branchNavigationForAssistant\(message, index\)/,
+    /<MessageActionsSlot\s+(?:[\w]+=\{[^}]*\}\s+)?branch=\{[\s\S]*?branchNavigationForAssistant\(message, index\)/,
   );
   assert.doesNotMatch(runtime, /<AssistantResponseBranchNavigation/);
   assert.doesNotMatch(workspace, /<AssistantResponseBranchNavigation/);

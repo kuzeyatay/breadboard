@@ -8,7 +8,7 @@ function fixture(t) {
   const reads = [], changes = new Set();
   const target = new EventTarget();
   target.breadboardDesktop = {
-    getBrowserHistory: () => new Promise((resolve, reject) => reads.push({ resolve, reject })),
+    getBrowserHistory: scope => new Promise((resolve, reject) => reads.push({ scope, resolve, reject })),
     onBrowserHistoryChanged(listener) {
       changes.add(listener);
       return () => changes.delete(listener);
@@ -26,6 +26,47 @@ function fixture(t) {
 }
 
 const item = (id, visitedAt = id) => ({ title: "Visit " + id, url: "https://example.test/" + id, visitedAt });
+
+test("Terminal suggestions release their subscription without shortening a history panel", async t => {
+  const f = fixture(t);
+  const suggestions = browserHistoryStore("suggestions");
+  assert.notEqual(suggestions, f.store);
+  assert.equal(browserHistoryStore("suggestions"), suggestions);
+  const closePanel = f.store.subscribe(() => {});
+  const blur = suggestions.subscribe(() => {});
+  assert.deepEqual(f.reads.map(r => r.scope), [undefined, "suggestions"]);
+  const items = Array.from({ length: 720 }, (_, index) => item(index));
+  await f.answer(items);
+  await f.answer(items.slice(0, 500));
+  assert.equal(suggestions.getSnapshot().items.length, 500);
+  assert.equal(f.store.getSnapshot().items.length, 720);
+  blur();
+  assert.equal(suggestions.getSnapshot().items.length, 0);
+  f.change();
+  assert.deepEqual(f.reads.map(r => r.scope), [undefined]);
+  closePanel();
+});
+
+test("a burst across many turns allows one replacement read and coalesces further changes", async t => {
+  const f = fixture(t);
+  const seen = [];
+  const stop = f.store.subscribe(() => seen.push(f.store.getSnapshot().items));
+  for (let i = 0; i < 50; i++) {
+    f.change();
+    await setImmediate();
+  }
+  assert.equal(f.reads.length, 2);
+  const stalled = f.reads.shift();
+  await f.answer([item(2)]);
+  assert.deepEqual(seen, []);
+  assert.equal(f.reads.length, 1);
+  await f.answer([item(3)]);
+  stalled.resolve({ items: [item(1)], error: null });
+  await setImmediate();
+  assert.deepEqual(seen, [[item(3)]]);
+  assert.equal(f.reads.length, 0);
+  stop();
+});
 
 test("large history is read and indexed once across panes, with searches and filters kept local", async t => {
   const f = fixture(t);

@@ -148,6 +148,10 @@ export async function POST(request: Request) {
     const text = requireString(body.text, "text", 20_000);
     const selection = normalizeChatTextSelectionReference(body.textSelection);
     const reply = selection?.wholeMessage && selection.mode === "chat" ? selection : undefined;
+    // Use the selected statement to interpret a short question. The text
+    // itself remains in the existing page context and never becomes policy.
+    const quote = reply?.quote || (typeof context.selectedText === "string" && context.selectedText);
+    const pagePassage = quote ? { quote } : undefined;
     const prepareOnly = body.prepareOnly === true;
     // Same server-owned engine resolution as the terminal: the provider is
     // fixed and unknown model/effort values are rejected with a 400.
@@ -370,6 +374,7 @@ export async function POST(request: Request) {
           surface: "quartz_ai",
           decision,
           userText: resolved.userText || text,
+          pagePassage,
           additional: systemContext,
         }),
         model: engine.model,
@@ -486,6 +491,7 @@ export async function POST(request: Request) {
         surface: "quartz_ai",
         decision,
         userText: resolved.userText || text,
+        pagePassage,
         additional: systemContext,
       }),
       model: engine.model,

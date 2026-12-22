@@ -12,6 +12,9 @@ import { conversationIsTemporary, listRecentConversationMessages } from "./store
 import { conversationMessageText, isInlineConversationMessage } from "./message-context.ts";
 import { composeRecentConversationContext } from "./recent-context.ts";
 import { explanationIntent } from "./explanation-intent.ts";
+import { skipAutomaticLookup } from "./study-focus.ts";
+import { SECRET_PATTERN, isSensitiveMemoryText } from "./memory-privacy.ts";
+export { isSensitiveMemoryText } from "./memory-privacy.ts";
 import {
   appendHistoricalInstruction,
   hasInstructionToPreserve,
@@ -150,7 +153,6 @@ const EMPTY_WORKING_STATE: ConversationWorkingState = {
   historicalInstructions: [],
 };
 
-const SECRET_PATTERN = /(?:api[_ -]?key|secret|password|passwd|private[_ -]?key|bearer\s+[a-z0-9._-]+|sk-[a-z0-9_-]{12,})/i;
 const MEMORY_OPT_OUT_PATTERN =
   /(?:\b(?:do\s*not|don['’]?t|never)\s+(?:save|st[oi]re|record|retain|remember|memor(?:i[sz]e)|add)\b.{0,80}\b(?:this|that|it|memory|memories)\b|\b(?:this|that|it)\s+(?:should|must)\s+not\s+be\s+(?:saved|st[oi]red|recorded|retained|remembered)\b|\bkeep\s+(?:this|that|it)\s+(?:out\s+of|off)\s+(?:memory|the\s+record)\b|\boff\s+the\s+record\b|\bnot\s+for\s+(?:memory|memories)\b)/i;
 const TEMPORARY_DELIBERATION_PATTERN =
@@ -342,8 +344,11 @@ export function loadConversationMemoryBundle(input: {
   // What the question matched, plus the standing preferences that no
   // question needs to match. Both gated above: a temporary or depersonalized
   // turn carries neither.
+  // An explicit source limit still permits standing preferences such as
+  // language and accessibility. Avoid searching for outside facts.
+  const scoped = skipAutomaticLookup(input.query);
   const durableMemories = mergeStandingMemories(
-    retrieveDurableMemories(retrievalInput, database),
+    scoped ? [] : retrieveDurableMemories(retrievalInput, database),
     standingDurableMemories(retrievalInput, database),
     retrievalInput.limit,
   );
@@ -358,8 +363,8 @@ export function loadConversationMemoryBundle(input: {
     workingState: state.workingState,
     recentMessages,
     durableMemories,
-    profileSummary: loadMemoryProfileForPrompt(input.conversation.user_id, database),
-    crossConversation: retrieveExplicitCrossConversationContext({
+    profileSummary: scoped ? "" : loadMemoryProfileForPrompt(input.conversation.user_id, database),
+    crossConversation: scoped ? null : retrieveExplicitCrossConversationContext({
       userId: input.conversation.user_id,
       currentConversationId: input.conversation.id,
       query: input.query,
@@ -1246,16 +1251,6 @@ function loadMemoryProfileForPrompt(
     WHERE user_id = ? AND use_in_chats = 1 AND TRIM(summary) <> ''
   `).get(userId) as { summary: string } | undefined;
   return row?.summary ?? "";
-}
-
-/**
- * Text that must not leave Breadboard's own process. Renderers that stay
- * in-process replace it with a placeholder; anything handing memory to a
- * wrapped third-party runtime drops the row outright, because the placeholder
- * still discloses that such a memory exists.
- */
-export function isSensitiveMemoryText(value: string): boolean {
-  return SECRET_PATTERN.test(value);
 }
 
 function redactSecrets(value: string): string {

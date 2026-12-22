@@ -29,13 +29,12 @@ _DRAIN_READ_SIZE = 64 * 1024
 _DEFAULT_MAX_REQUEST_WORKERS = 32
 
 
-class _HeaderReader(io.RawIOBase):
-    """Wake idle header reads on shutdown, while leaving WSGI body reads alone."""
+class _ManagedRequestReader(io.RawIOBase):
+    """Wake blocked socket reads without applying a timeout to the response."""
 
     def __init__(self, stream: BinaryIO, server: BoundedThreadPoolWSGIServer) -> None:
         self.stream = stream
         self.server = server
-        self.reading_headers = True
         self.received_bytes = False
         self.selector = selectors.DefaultSelector()
         self.selector.register(stream, selectors.EVENT_READ)
@@ -49,18 +48,20 @@ class _HeaderReader(io.RawIOBase):
     def readinto(self, buffer: Any) -> int | None:
         if not len(buffer):
             return 0
-        if self.reading_headers:
-            started = time.monotonic()
-            while not self.server.closing.is_set():
-                if self.selector.select(0.25):
-                    break
-                if self.server.requests_waiting.is_set() and (
-                    not self.received_bytes or time.monotonic() - started >= 5
-                ):
-                    raise ConnectionAbortedError("Releasing a stalled connection for a waiting request")
-            else:
-                # HTTP parsers can interpret EOF as the end of partial headers.
-                raise ConnectionAbortedError("ChatMock is shutting down")
+        # A partial upload can exhaust the same pool as idle browser sockets.
+        # Measure silence between reads only. An active upload can keep making
+        # progress, and model inference and streaming never use this deadline.
+        started = time.monotonic()
+        while not self.server.closing.is_set():
+            if self.selector.select(0.25):
+                break
+            if self.server.requests_waiting.is_set() and (
+                not self.received_bytes or time.monotonic() - started >= 1.0
+            ):
+                raise ConnectionAbortedError("Releasing a stalled connection for a waiting request")
+        else:
+            # HTTP parsers can interpret EOF as the end of partial headers.
+            raise ConnectionAbortedError("ChatMock is shutting down")
         count = self.stream.readinto(buffer)
         if count:
             self.received_bytes = True
@@ -109,18 +110,15 @@ class MemoryEfficientWSGIRequestHandler(WSGIRequestHandler):
             return
         self.rbufsize = 0
         super().setup()
-        self._header_reader = _HeaderReader(self.rfile, self.server)
-        self.rfile = io.BufferedReader(self._header_reader)
+        self._request_reader = _ManagedRequestReader(self.rfile, self.server)
+        self.rfile = io.BufferedReader(self._request_reader)
 
     def handle_one_request(self) -> None:
-        if hasattr(self, "_header_reader"):
-            self._header_reader.reading_headers = True
-            self._header_reader.received_bytes = False
+        if hasattr(self, "_request_reader"):
+            self._request_reader.received_bytes = False
         super().handle_one_request()
 
     def make_environ(self) -> WSGIEnvironment:
-        if hasattr(self, "_header_reader"):
-            self._header_reader.reading_headers = False
         environ = super().make_environ()
         self.rfile = _BoundedDrainReader(self.rfile, self.drain_read_size)  # type: ignore[assignment]
         return environ
@@ -163,6 +161,7 @@ class BoundedThreadPoolWSGIServer(ThreadedWSGIServer):
         self.closing = threading.Event()
         self.requests_waiting = threading.Event()
         self._admission_lock = threading.Lock()
+        self._submission_lock = threading.Lock()
         self._outstanding = 0
         self._request_executor = ThreadPoolExecutor(
             max_workers=max_workers,
@@ -195,13 +194,22 @@ class BoundedThreadPoolWSGIServer(ThreadedWSGIServer):
             if not admitted:
                 self.shutdown_request(request)
                 return
+        # ThreadPoolExecutor can enqueue a request and then raise while
+        # starting a new thread. A later successful submission must never
+        # dispatch that rejected request against an already closed socket.
+        submitted = False
+
+        def serve_if_submitted() -> None:
+            with self._submission_lock:
+                if not submitted:
+                    return
+            self.process_request_thread(request, client_address)
+
         try:
-            future = self._request_executor.submit(
-                self.process_request_thread,
-                request,
-                client_address,
-            )
-        except RuntimeError:
+            with self._submission_lock:
+                future = self._request_executor.submit(serve_if_submitted)
+                submitted = True
+        except (RuntimeError, OSError, MemoryError):
             # The executor is shutting down or the OS refused another worker.
             # Close this connection without killing the accept loop; existing
             # durable callers can recover by receipt on their next attempt.

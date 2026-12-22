@@ -48,7 +48,14 @@ test('green dots synchronize across chat surfaces, reloads, hidden tabs, and sta
       }
       if (failPolls) { res.statusCode=500; res.end('{}'); return; }
       const snapshot=JSON.stringify({unread:records.filter(record=>!dismissed.has(record.id))});
-      if(hold) waiting.push(()=>res.end(snapshot)); else res.end(snapshot);
+      const tag='"'+Buffer.from(snapshot).toString('base64url')+'"';
+      res.setHeader('ETag', tag);
+      res.setHeader('Cache-Control', 'private, no-store');
+      const send=()=>{
+        if(req.headers['if-none-match']===tag){res.statusCode=304;res.end();}
+        else res.end(snapshot);
+      };
+      if(hold) waiting.push(send); else send();
       return;
     }
     res.setHeader('Content-Type','text/html'); res.end('<!doctype html><div id="root"></div><script src="/app.js"></script>');
@@ -88,6 +95,10 @@ test('green dots synchronize across chat surfaces, reloads, hidden tabs, and sta
   await clear(); // Ignore stale per-surface localStorage dots.
   records.push({id:'msg_1',target:garden});
   await bothUnread();
+  const same = hub.waitForResponse(response=>response.url().includes('unread=1')&&response.status()===304);
+  await refresh();
+  await same;
+  assert.deepEqual(await hub.evaluate(()=>window.dots),['conv_garden']);
   // The actual rail handles persistent read receipts and its React snapshot
   // in the same pass, even when another window posts a presence heartbeat.
   assert.equal(await hub.evaluate(() => {
@@ -155,6 +166,7 @@ test('every notification host suppresses the viewed target and preserves backgro
       import {notifyChatResponseReady} from './src/lib/task-completion-notification';
       import {isNotificationPageActive,registerInlineSelectionNotificationView} from './src/lib/notification-view-presence';
       window.openInline=registerInlineSelectionNotificationView;
+      if ('breadboardDesktop' in window) document.documentElement.dataset.breadboardDesktop='true';
       window.complete=notifyChatResponseReady; window.setLearn=setActiveLearnNotificationGarden;
       window.isViewed=isChatNotificationTargetViewed; window.isActive=isNotificationPageActive;
       // Legacy target registrations still serve Learn and compatibility callers.
@@ -302,6 +314,9 @@ test('every notification host suppresses the viewed target and preserves backgro
   add('msg_closed_editor', garden);
   await pollAll();
   await overlay.waitForFunction(() => window.shown.includes('msg_closed_editor'));
+  await active.waitForFunction(() => window.shown.includes('msg_closed_editor'));
+  assert.equal(await active.locator('.bb-page-toast-host').count(), 0, 'desktop tabs keep inbox state without mounting hidden copies');
+  assert.equal(await overlay.locator('.bb-desktop-toast-host textarea').count(), 1, 'the native overlay owns the reply editor');
   assert.equal(await overlay.evaluate(target => window.isViewed(target), terminal), true);
 
   await active.evaluate(() => window.setChat({surface:'dashboard_terminal',chatId:'conv_garden'}));
@@ -428,6 +443,7 @@ test('every notification host suppresses the viewed target and preserves backgro
   add('msg_browser_background', terminal);
   await pollAll();
   await overlay.waitForFunction(() => window.shown.includes('msg_browser_background'));
+  await browserTab.locator('.bb-page-toast-host textarea').first().waitFor({ state: 'attached' });
   await browserTab.evaluate(() => {
     window.browserFocused = true;
     window.browserVisible = false;

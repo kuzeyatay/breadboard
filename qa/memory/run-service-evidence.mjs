@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { isolatedServiceEvidenceEnvironment } from "./service-evidence-environment.mjs";
 import { peakServiceMeasurement, runtimeFromReceipt, serviceMeasurement, treeMeasurement } from "./service-evidence-process.mjs";
 import { readServiceStatusUntil } from "./service-evidence-status.mjs";
-import { freshServiceSetupSession, installEvidenceService, serviceNeedsSetup } from "./service-evidence-setup.mjs";
+import { createServiceSetupProfile, installEvidenceService, serviceNeedsSetup } from "./service-evidence-setup.mjs";
 import { ExactProcessTracker, processIdentity, WindowsCommandObserverSampler } from "./run-command-observer.mjs";
 import { validateMandatoryRuntimeServices } from "../runtime-v2/mandatory-runtime-services.mjs";
 
@@ -739,7 +739,7 @@ const startedAt = new Date().toISOString();
 const results = [];
 let outcome = "FAIL";
 let appCleanupFailure = null;
-let setupSession;
+let setupProfile;
 
 try {
   const initial = await sampler.sample();
@@ -762,8 +762,8 @@ try {
     if (installComponents && serviceNeedsSetup(service.id)) {
       try {
         console.log(`[service-evidence] Installing ${service.id} in the private QA profile.`);
-        setupSession ??= freshServiceSetupSession(dashboardBaseUrl, abortController.signal);
-        const { send } = await setupSession;
+        setupProfile ??= createServiceSetupProfile(dashboardBaseUrl, abortController.signal);
+        const { send } = await setupProfile.open();
         await installEvidenceService(service.id, send, abortController.signal);
       } catch (error) {
         const gates = new Map();
@@ -799,7 +799,7 @@ try {
     });
   }
 } finally {
-  if (setupSession) await setupSession.then(session => session.close(), () => undefined).catch(() => undefined);
+  if (setupProfile) await setupProfile.close().catch(() => undefined);
   await closeOwnedApp().catch((error) => {
     appCleanupFailure = failureReason(error);
   });

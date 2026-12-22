@@ -1,10 +1,10 @@
 "use client";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Settings } from "lucide-react";
+import { ChevronLeft, ChevronRight, Settings } from "lucide-react";
 import NavbarFlowerWind from "@/app/components/navbar-flower-wind";
 import { useDesktopTabs } from "@/app/components/use-desktop-tabs";
-import { browserBookmarksControl, sendDesktopTabsCommand as sendTabsCommand, type DesktopTabsCommand, type DesktopTabsState, type DesktopTabView } from "@/lib/desktop-browser-tabs";
-import { isLocalPathInput, openLocalPathInput } from "@/lib/local-path-input";
+import { browserBookmarksControl, sendDesktopTabsCommand as sendTabsCommand, type DesktopTabsCommand, type DesktopTabView } from "@/lib/desktop-browser-tabs";
+import { isLocalPathInput, openLocalPathInput, type PathInputTabs } from "@/lib/local-path-input";
 import { BrowserSiteIcon, GoogleGlyph } from "./browser-site-icon";
 import { looksLikeBrowserAddress, searchSuggestions, type SearchSuggestion } from "./browser-recent-searches";
 import { browserAddressDisplayValue } from "./browser-address-display";
@@ -97,7 +97,7 @@ function useGoogleSuggestions(query: string): string[] {
 
 /** Only explicit field submissions may open a local file. Keep the draft
  * editable while waiting and ignore replies after an edit or dismissal. */
-export function useBrowserPathInput(tabs: DesktopTabsState | null) {
+export function useBrowserPathInput(tabs: PathInputTabs | null) {
   const [error, setError] = useState<string | null>(null);
   const pending = useRef<symbol | null>(null);
   function reset() {
@@ -147,7 +147,9 @@ export default function BrowserNavigation({ tab, showFlowers, restoreOwnerKey, o
   const [highlightedAddressSuggestion, setHighlightedAddressSuggestion] = useState(-1);
   const submissionRef = useRef({ sequence: 0, active: true });
   const recentSearchStore = useBrowserRecentSearches(restoreOwnerKey, browser?.address, privateBrowsing);
-  const bookmarkStore = useBrowserSavedItems(restoreOwnerKey, bookmarksKey(restoreOwnerKey), browserBookmarksControl, normalizeBookmarks);
+  const bookmarkStore = useBrowserSavedItems(
+    restoreOwnerKey, bookmarksKey(restoreOwnerKey), browserBookmarksControl, normalizeBookmarks, true, privateBrowsing,
+  );
   const bookmarks = bookmarkStore.items;
   useBrowserContextBookmark(bookmarkStore, bookmarkFromUnknown, MAX_BOOKMARKS);
   const address = draftAddress ?? submittedAddress ?? browser?.address ?? "";
@@ -274,14 +276,10 @@ export default function BrowserNavigation({ tab, showFlowers, restoreOwnerKey, o
           {/* Back and forward share one pill, as in Safari. */}
           <div className="browser-toolbar-pill">
           <button type="button" className="browser-toolbar-button" aria-label={browser?.backToTerminal ? "Back to Terminal" : "Back"} title={browser?.backToTerminal ? "Back to Terminal (Alt+Left)" : "Back (Alt+Left)"} disabled={!browser?.canGoBack} onClick={() => void sendDesktopTabsCommand({ type: "back" })}>
-            <svg viewBox="0 0 20 20" aria-hidden="true">{browser?.backToTerminal ? <>
-              <path d="m5 7-3 3 3 3m-3-3h6" {...STROKE} />
-              <rect x="8" y="4" width="10" height="12" rx="2" {...STROKE} />
-              <path d="m10.5 8 2 2-2 2m3 0h2" {...STROKE} />
-            </> : <path d="m12 5-5 5 5 5" {...STROKE} />}</svg>
+            <ChevronLeft aria-hidden="true" />
           </button>
           <button type="button" className="browser-toolbar-button" aria-label="Forward" title="Forward (Alt+Right)" disabled={!browser?.canGoForward} onClick={() => void sendDesktopTabsCommand({ type: "forward" })}>
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5" {...STROKE} /></svg>
+            <ChevronRight aria-hidden="true" />
           </button>
           </div>
           <button

@@ -4,13 +4,18 @@ const EM_DASH = "—";
 /** Openers after which a dash is dropped rather than turned into a comma. */
 const OPENERS = new Set(["(", "[", "{", '"', "'", "“", "‘"]);
 
-function replacementFor(previous: string, next: string): string {
+function replacementFor(left: string, next: string): string {
+  const strong = left.endsWith("**") || left.endsWith("__");
+  const previous = left.at(strong ? -3 : -1);
   // Line-leading and line-trailing dashes carry no clause to join.
   if (!previous || previous === "\n" || previous === "\r") return "";
   if (!next || next === "\n" || next === "\r") return "";
   if (OPENERS.has(previous)) return "";
   // "…, — like this" would otherwise double the punctuation.
   if (/[,;:.!?]/.test(previous)) return " ";
+  // A bold list label followed by a new sentence should not read
+  // "**Limits**, Use them ...". Preserve a number range inside emphasis.
+  if (strong && /\p{Lu}/u.test(next)) return ". ";
   // A numeric range keeps its meaning; a comma would destroy it.
   if (/\d/.test(previous) && /\d/.test(next)) return " to ";
   return ", ";
@@ -84,7 +89,11 @@ export function createEmDashFilter(): EmDashFilter {
   }
 
   function settle(next: string): string {
-    const result = pending.includes(EM_DASH) ? replacementFor(left, next) : pending;
+    // A standalone table cell can denote a missing value. Replacing it
+    // with a comma corrupts the data, including at an unpiped row edge.
+    const cell = (left.endsWith("|") && (!next || /[|\r\n]/.test(next))) ||
+      (next === "|" && (!left || /[\r\n]$/.test(left)));
+    const result = !cell && pending.includes(EM_DASH) ? replacementFor(left, next) : pending;
     pending = "";
     return result;
   }
@@ -97,7 +106,7 @@ export function createEmDashFilter(): EmDashFilter {
       for (let i = tail.length; i < text.length; i++) {
         const char = text[i];
         if (!inLiteral(text, i) && (char === EM_DASH || char === " " || char === "\t")) {
-          if (!pending) left = text[i - 1] ?? "";
+          if (!pending) left = text.slice(Math.max(0, i - 3), i);
           pending += char;
           continue;
         }

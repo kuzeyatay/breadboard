@@ -76,7 +76,7 @@ test("Garden history restores live thinking without touching other turns or sett
   const historyRows = current => db.prepare("SELECT * FROM chat_messages WHERE session_id = ? ORDER BY order_index").all(current.conversation.legacy_chat_session_id);
   const before = historyRows(turn);
   const otherBefore = historyRows(other);
-  persistAssistantProgress({ ...turn, reasoning: "Comparing the source notes." });
+  persistAssistantProgress({ ...turn, activityLabel: "Reading", reasoning: "Comparing the source notes." });
   persistAssistantProgress({ ...turn, progressNotes: ["Read the first source."] });
   const message = await restoreGarden(turn);
   assert.equal(message.pending, true);
@@ -86,6 +86,8 @@ test("Garden history restores live thinking without touching other turns or sett
   const after = historyRows(turn);
   assert.deepEqual(after[0], before[0], "the user message must not change");
   assert.equal(JSON.parse(after[1].tool_calls).retained, true);
+  assert.equal(JSON.parse(after[1].tool_calls).activityLabel, undefined);
+  assert.equal(restore(turn).activityLabel, "Reading");
   assert.deepEqual(historyRows(other), otherBefore, "a reused client id cannot update another conversation");
 
   for (const status of ["complete", "aborted", "failed"]) {
@@ -198,9 +200,17 @@ test("direct provider deltas and completed reasoning items checkpoint before the
   assert.equal(emitted.length, 2, "finished items do not duplicate streamed summaries");
 });
 
-test("the session event pump saves progress and emits positions for replay over that checkpoint", async () => {
+test("the session event pump saves progress and emits positions for replay over that checkpoint", async t => {
   const turn = newTurn();
   const emitted = [];
+  db.exec(`
+    CREATE TEMP TABLE checkpoints (metadata TEXT);
+    CREATE TEMP TRIGGER observe_progress AFTER UPDATE OF metadata ON conversation_messages
+    WHEN NEW.conversation_id = ${turn.conversationId} AND NEW.role='assistant' BEGIN
+      INSERT INTO checkpoints VALUES(NEW.metadata);
+    END;
+  `);
+  t.after(() => db.exec("DROP TRIGGER observe_progress; DROP TABLE checkpoints;"));
   const events = [
     { type: "reasoning.status", payload: { label: "Thinking", detail: "Read sources." } },
     { type: "reasoning.status", payload: { label: "Thinking", detail: " Check examples." } },
@@ -216,11 +226,23 @@ test("the session event pump saves progress and emits positions for replay over 
     parseRuntimeRunDispatch: () => ({ clientMessageId: turn.clientMessageId }),
     hydrateGardenGrounding: () => {}, hydrateProductSearch: () => {}, clearDispatchDeadline: () => {},
     adoptSavedProgress: () => {},
-    emit: event => emitted.push(structuredClone(event)),
+    emit: event => {
+      emitted.push(structuredClone(event));
+      if (event.type === "reasoning.status") {
+        const saved = restore(turn);
+        assert.equal(saved.activityLabel, event.payload.label);
+        assert.equal(saved.reasoning, emitted.map(item => item.payload.detail).join(""));
+      }
+    },
     emitArtifactEvents: () => {}, emitAgentLaunchRequests: () => {},
   }, `let supervisionFailure, sawRuntimeEvent, lastRuntimeEventAt, awaitingPermission, sawTurnOutput, teachingDeadlineStop, openClarifyRequestId;
       let streamRun = {id: 'run'}, assistantMessageId = 'current', assistantText = '', reasoning = '';
       const narrationSegments = [];`)();
+  const checkpoints = db.prepare("SELECT metadata FROM checkpoints ORDER BY rowid").pluck().all().map(row => JSON.parse(row));
+  assert.equal(checkpoints.length, 4, "one canonical update per accepted event");
+  assert.deepEqual(checkpoints.slice(0, 2).map(row => [row.activityLabel, row.reasoning]), [
+    ["Thinking", "Read sources."], ["Thinking", "Read sources. Check examples."],
+  ]);
   const restored = restore(turn);
   assert.equal(restored.pending, true);
   assert.equal(restored.reasoning, "Read sources. Check examples.");
@@ -281,6 +303,68 @@ test("a blocked Garden turn can be reviewed after refresh and a missing path ask
       for (const restored of [garden, terminal]) assert.match(restored.content, /Which file or folder/);
     }
   }
+});
+
+test("stopping Garden mid-sentence keeps its unpublished answer through reload and a late browser save", { timeout: 12_000 }, async () => {
+  const turn = newTurn("garden_chat");
+  const other = newTurn("garden_chat", turn.clientMessageId);
+  const runId = crypto.randomUUID();
+  const part = "A".repeat(26_000) + "\n\nA bridge can carry more weight when each";
+  const { promise: writing, resolve: ready } = Promise.withResolvers();
+  const { promise: stopped, resolve: release } = Promise.withResolvers();
+  let submissions = 0;
+  const runtime = {
+    async *streamSession(_context, _signal, connected) {
+      connected();
+      yield { type: "reasoning.status", payload: { detail: "Looking at the diagram" } };
+      yield { type: "assistant.delta", payload: { text:"I'll check the measurement." } };
+      yield { type: "assistant.segment", payload: { text:"I'll check the measurement.", streamed:true } };
+      yield { type: "assistant.delta", payload: { text:part.slice(0, 8000) } };
+      yield { type: "assistant.delta", payload: { text:part.slice(8000) } };
+      ready();
+      await stopped;
+      yield { type: "session.status", payload: { status:"aborted" } };
+    },
+    stopRun: async () => {},
+  };
+  const drive = gardenDriver({
+    getAgentRuntimeByKind: () => runtime, acquireDetachedEventPump, persistAssistantProgress,
+    listAgentLaunchRequestsAfter: () => [], listArtifactEventsAfter: () => [],
+    queueRuntimeRunHeartbeat: async () => true, markRuntimeRunSubmitted: () => {},
+    RUN_HEARTBEAT_INTERVAL_MS: 60_000, getRuntimeRun: id => id === runId ? { id, status: "active" } : null,
+    markStatus() {}, finishRuntimeRun() {}, revokeCapabilityDecision() {}, recordAuditEvent() {},
+    conversationTurnWasCancelled: store.conversationTurnWasCancelled, failAssistantMessage: store.failAssistantMessage,
+  });
+  const viewer = new AbortController();
+  const response = drive(
+    { runtimeKind: "hermes", row: { id: turn.conversationId, conversation_id: turn.conversationId } },
+    viewer.signal, { plan: { steps: [] }, grant: { grantedCapabilities: [] }, pendingPermissions: [] },
+    runId, turn.clientMessageId, {}, false, async () => { submissions++; }, async () => assert.fail(),
+  );
+  try {
+    await writing;
+    assert.equal(restore(turn).pending, true);
+    assert.equal(restore(turn).content, "", "the draft is hidden while waiting for a possible tool call");
+    viewer.abort();
+    assert.equal(store.cancelConversationTurn(other).content, "", "same client id in another chat");
+    const sealed = store.cancelConversationTurn(turn);
+    assert.equal(sealed.status, "aborted");
+    assert.ok(sealed.content === part, "Stop should save only the unfinished answer before the runtime unwinds");
+    store.completeAssistantMessage({ ...turn, content:"(stopped)" });
+    store.completeAssistantMessage({ ...turn, content:"stale final answer" });
+    for (const restored of [restore(turn), await restoreGarden(turn)]) {
+      assert.equal(restored.interrupted, true);
+      assert.ok(restored.content === part, "the interruption marker must not replace the draft");
+      assert.deepEqual(restored.progressNotes, ["I'll check the measurement."]);
+    }
+  } finally {
+    release();
+    await response.text();
+    await waitForDetachedEventPumps();
+  }
+  assert.equal(submissions, 1);
+  assert.ok(restore(turn).content === part);
+  assert.equal(store.conversationTurnWasCancelled(turn.conversationId, turn.clientMessageId), true);
 });
 
 test("refreshing during a real Garden stream keeps the Thinking dropdown available", { timeout: 60_000 }, async () => {

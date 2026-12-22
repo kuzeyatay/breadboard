@@ -22,6 +22,7 @@ function panel(session, captureWorkspaceView = async () => null) {
     react: React, "react/jsx-runtime": jsx, "lucide-react": { X: () => null },
     "./agent-runtime-panel": { default: value => { props = value; return null; } },
     "./use-agent-session": { useAgentSession: () => ({ messages: [], ensureConversation: async () => "one", ...session }) },
+    "../use-attachment-preparation": { useAttachmentPreparation: () => ({ busy: false }) },
     "../use-assistant-intelligence": { useAssistantIntelligence: () => ({}) },
     "../use-assistant-models": { useAssistantModels: () => ({}) },
     "../use-starred-messages": { useStarredMessages: () => ({ messages: [] }) },
@@ -39,6 +40,10 @@ function panel(session, captureWorkspaceView = async () => null) {
 
 const pdf = { type: "file", name: "notes.pdf" };
 const view = { type: "image", name: "Workspace screenshot", context: "workspace" };
+const replies = selection.appendMessageReply(
+  selection.wholeMessageReply("msg_1", "First answer"),
+  selection.wholeMessageReply("msg_2", "Second answer"),
+);
 
 test("side-chat PDF steer reaches the active turn before its frozen screenshot resolves", async () => {
   const held = Promise.withResolvers();
@@ -46,9 +51,8 @@ test("side-chat PDF steer reaches the active turn before its frozen screenshot r
   const props = panel({ steer: (...args) => { steer = args; return Promise.resolve(true); } },
     () => { captures++; return held.promise; });
   const files = [...props.captureQueuedAttachments(), pdf];
-  const quote = { text: "original quote" };
-  const pending = props.onSteer("", files, quote, "steer-1");
-  assert.deepEqual(steer.slice(0, 4), ["", [pdf], quote, "steer-1"]);
+  const pending = props.onSteer("", files, replies, "steer-1");
+  assert.deepEqual(steer.slice(0, 4), ["", [pdf], replies, "steer-1"]);
   const prepared = steer[4](new AbortController().signal);
   held.resolve(view);
   assert.deepEqual(await prepared, [pdf, view]);
@@ -68,9 +72,8 @@ test("queued side-chat files use their own selection and leave the new draft alo
   assert.equal(options.onTurnStarted, undefined);
   assert.deepEqual(options.attachments, [pdf]);
   assert.deepEqual(await options.prepareAttachments(), [pdf, view]);
-  const quote = { text: "original quote" };
-  await props.onSendQueued("follow up", [marker], quote);
-  assert.deepEqual(sent[1].options.textSelection, quote);
+  await props.onSendQueued("follow up", [marker], replies);
+  assert.deepEqual(sent[1].options.textSelection, replies);
   await assert.rejects(props.onSendQueued("", [{ ...marker }]));
   assert.equal(sent.length, 2);
 });

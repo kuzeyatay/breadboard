@@ -52,6 +52,7 @@ class SubscriptionVoiceTests(unittest.TestCase):
 
     def tearDown(self):
         voice._sessions.clear()
+        voice.close_all()
         self.selection.stop()
         self.env.stop()
         self.temp.cleanup()
@@ -125,6 +126,81 @@ class SubscriptionVoiceTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json, {"id": "fixture", "voice": "cove"})
         session.start.assert_called_once_with("private-token", "account", "v=0", "cove", "conversation", None, auth_path=self.auth[1])
+
+    def test_expired_login_after_refresh_fails_before_voice_allocation(self):
+        with patch.object(voice, "binary", return_value="codex"), patch.object(
+            voice, "parse_jwt_claims", return_value={"exp": 1}
+        ), patch.object(voice, "VoiceSession") as spawn:
+            response = self.client.post("/breadboard/voice/sessions", headers=self.headers,
+                json={"sdp": "v=0", "voice": "cove", "mode": "conversation", "dictation": True})
+            self.assertEqual(response.status_code, 401)
+            self.assertIn("Reconnect your OpenAI account", response.json["error"])
+            self.assertNotIn("private-token", response.text)
+            spawn.assert_not_called()
+            self.assertFalse(voice._sessions)
+            self.assertFalse(self.client.get("/breadboard/voice/status", headers=self.headers).json["configured"])
+
+    def test_idle_dictation_only_initializes_local_ipc_and_one_real_hold_claims_it(self):
+        process = Mock(pid=os.getpid())
+        process.poll.return_value = None
+        with patch.object(voice, "binary", return_value="codex"), patch.object(
+            voice.subprocess, "Popen", return_value=process
+        ) as spawn, patch.object(voice.threading, "Thread"), patch.object(voice.threading, "Timer"), patch.object(
+            voice.VoiceSession, "rpc", side_effect=[{}, {"type": "chatgptAuthTokens"}, {"thread": {"id": "test"}}, {}]
+        ) as rpc, patch.object(voice, "get_effective_chatgpt_auth", return_value=("private-token", "account")) as auth, patch.object(
+            voice.usage_ledger, "record_usage"
+        ) as ledger:
+            for _ in range(3):
+                result = self.client.post("/breadboard/voice/prepare", headers=self.headers)
+                self.assertEqual(result.json, {"ready": True})
+            self.assertEqual(len(voice._sessions), 0)
+            self.assertEqual([call.args[0] for call in rpc.call_args_list], ["initialize"])
+            self.assertIsNone(voice._prepared.access_token)
+            self.assertIsNone(voice._prepared.thread_id)
+            self.assertEqual(spawn.call_count, 1)
+            auth.assert_not_called()
+            ledger.assert_not_called()
+            prepared = voice._prepared
+            response = self.client.post("/breadboard/voice/sessions", headers=self.headers, json={
+                "sdp": "v=0", "voice": "cove", "mode": "conversation", "dictation": True,
+            })
+            self.assertEqual(response.status_code, 200)
+            self.assertIsNone(voice._prepared)
+            self.assertIs(voice._sessions[response.json["id"]], prepared)
+            self.assertEqual(spawn.call_count, 1)
+            self.assertEqual([call.args[0] for call in rpc.call_args_list], [
+                "initialize", "account/login/start", "thread/start", "thread/realtime/start",
+            ])
+            self.client.delete("/breadboard/voice/sessions/" + response.json["id"], headers=self.headers)
+            ledger.assert_called_once()
+
+    def test_local_worker_expires_without_usage_or_leaking_into_unrelated_sessions(self):
+        process = Mock(pid=os.getpid())
+        process.poll.return_value = None
+        with patch.object(voice, "binary", return_value="codex"), patch.object(
+            voice.subprocess, "Popen", return_value=process
+        ), patch.object(voice.threading, "Thread"), patch.object(voice.threading, "Timer"), patch.object(
+            voice.VoiceSession, "rpc", return_value={}
+        ), patch.object(voice.usage_ledger, "record_usage") as ledger:
+            self.assertEqual(self.client.post("/breadboard/voice/prepare").status_code, 403)
+            self.assertEqual(self.client.post("/breadboard/voice/prepare", headers={**self.headers, "Origin": "https://example.com"}).status_code, 403)
+            self.client.post("/breadboard/voice/prepare", headers=self.headers)
+            worker = voice._prepared
+            for owner, mode, dictation in [("2", "conversation", True), ("1", "speak", True), ("1", "conversation", False)]:
+                session = Mock(id="other")
+                with patch.object(voice, "VoiceSession", return_value=session):
+                    response = self.client.post("/breadboard/voice/sessions",
+                        headers={**self.headers, "X-Breadboard-Voice-Owner": owner},
+                        json={"sdp": "v=0", "voice": "cove", "mode": mode, "dictation": dictation})
+                self.assertEqual(response.status_code, 200)
+                self.assertIs(voice._prepared, worker)
+                voice._sessions.clear()
+            worker.last_seen -= voice._prepared_ttl + 1
+            worker.expire()
+            self.assertIsNone(voice._prepared)
+            self.assertTrue(worker.closed)
+            self.assertFalse(os.path.exists(worker.home))
+            ledger.assert_not_called()
 
     def refresh_session(self):
         session = object.__new__(voice.VoiceSession)
@@ -228,6 +304,17 @@ class SubscriptionVoiceTests(unittest.TestCase):
             self.assertEqual(method, "thread/realtime/appendSpeech")
             self.assertEqual(params["threadId"], "thread")
             self.assertEqual(params["text"], text)
+
+    def test_native_start_rejects_an_unexpected_login_method_before_opening_a_thread(self):
+        for reply in ({"type": "apiKey"}, {"type": "chatgpt", "authUrl": "unused"}, {}):
+            with self.subTest(reply=reply):
+                session = object.__new__(voice.VoiceSession)
+                session.send = Mock()
+                session.rpc = Mock(side_effect=[{}, reply, {"account": {"type": "apiKey"}}])
+                with self.assertRaises(voice.VoiceError) as error:
+                    session.start("private-token", "account", "v=0", "cove", "conversation", None)
+                self.assertEqual(error.exception.status, 401)
+                self.assertNotIn("thread/start", [call.args[0] for call in session.rpc.call_args_list])
 
     def test_native_start_is_ephemeral_and_client_managed(self):
         session = object.__new__(voice.VoiceSession)

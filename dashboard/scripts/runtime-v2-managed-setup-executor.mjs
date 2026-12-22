@@ -35,6 +35,7 @@ export const MANAGED_SETUP_OPERATIONS = Object.freeze({
   openscience: Object.freeze(["install", "remove"]),
   openwork: Object.freeze(["prepare-server", "remove"]),
   resource2skill: Object.freeze(["install-runtime", "install-web", "install-blender", "remove"]),
+  swarmholler: Object.freeze(["install", "remove"]),
   "resource2skill-frames": Object.freeze(["install", "remove"]),
   shorts: Object.freeze(["install", "reinstall", "remove"]),
   "stock-analyst": Object.freeze(["install", "reinstall", "remove"]),
@@ -48,7 +49,7 @@ export const MANAGED_SETUP_OPERATIONS = Object.freeze({
 
 export const MANAGED_SETUP_EXCLUSIVE_OPERATIONS = Object.freeze([
   "deep-tutor", "deer-flow", "legal", "money-printer", "openexecutive", "shorts", "stock-analyst", "tradingagents", "vibe-trading",
-  "bolt-slides", "career-ops", "hyperframes", "matraix", "acestep", "openmontage", "openscience", "openwork", "resource2skill", "wardrobe",
+  "bolt-slides", "career-ops", "hyperframes", "matraix", "acestep", "openmontage", "openscience", "openwork", "resource2skill", "swarmholler", "wardrobe",
 ]);
 
 export const AUDIO_ANALYZER_VERSION = "v1.0.0";
@@ -4244,6 +4245,7 @@ export function managedSetupPayloads(operation, action) {
   if (operation === "career-ops") return action === "browsers" ? ["runtime-v2/toolchains/career-ops-browsers"] : [];
   if (operation === "acestep") return [".venv", "source", "uv-cache", "cache"].map(name => `runtime-v2/services/acestep/${name}`);
   return ({
+    swarmholler: [SWARMHOLLER_PAYLOAD],
     comfyui: ["runtime-v2/toolchains/comfyui", "runtime-v2/services/comfyui/.venv"],
     "bolt-slides": ["runtime-v2/toolchains/bolt-slides"],
     wardrobe: ["runtime-v2/toolchains/wardrobe"],
@@ -4258,6 +4260,7 @@ export function managedRemovalTargets(serviceId) {
   // Only dependency/model leaves are removable. Runtime sources may contain
   // generated work, so retain them along with all state and shared caches.
   return ({
+    swarmholler: [[SWARMHOLLER_PAYLOAD]],
     "bolt-slides": [["runtime-v2/toolchains/bolt-slides", "node_modules"]],
     "career-ops": [["runtime-v2/toolchains/career-ops", "node_modules"], ["runtime-v2/toolchains/career-ops-browsers"]],
     hyperframes: [["hyperframes-cli", "node_modules"]],
@@ -4341,7 +4344,7 @@ export async function executeManagedSetup(request, options) {
     return removeManagedEnvironments(context, canonical.operation);
   }
   const payloads = managedSetupPayloads(canonical.operation, canonical.action);
-  const optionalDownload = isOptionalDownloadRequest(canonical);
+  const optionalDownload = isOptionalDownloadRequest(canonical) || canonical.operation === "swarmholler";
   if (!optionalDownload) for (const relative of payloads) {
     restoreInterruptedInstall(managedPayloadTarget(dataRoot, relative, context.env));
     clearManagedPayloadReady(dataRoot, relative, context.env);
@@ -4361,7 +4364,44 @@ export async function executeManagedSetup(request, options) {
   return result;
 }
 
+const SWARMHOLLER_PAYLOAD = "runtime-v2/toolchains/swarmholler";
+
+async function installSwarmholler(context) {
+  const target = managedPayloadTarget(context.dataRoot, SWARMHOLLER_PAYLOAD, context.env);
+  restoreInterruptedInstall(target);
+  if (managedPayloadReady(target, SWARMHOLLER_PAYLOAD)) {
+    return { ok: true, message: "The offline book catalog is already installed.", detail: "" };
+  }
+  const uv = resolveOnPath("uv", context.env);
+  if (!uv) fail("Install the Runtime uv toolchain before preparing book search.", 503, "setup_uv_missing");
+  const script = directPath(path.join(context.appRoot, "dashboard", "scripts", "swarmholler-setup.py"), "isFile", "Book catalog importer");
+  const parent = path.dirname(target);
+  fs.mkdirSync(parent, { recursive: true });
+  const disk = fs.statfsSync(parent);
+  if (disk.bavail * disk.bsize < 6 * 1024 ** 3) {
+    fail("Free at least 6 GiB on the large-file drive to build the book catalog.", 409, "setup_disk_space");
+  }
+  const staging = fs.mkdtempSync(path.join(parent, ".swarmholler-stage-"));
+  try {
+    const result = await runManagedSetupCommand(uv,
+      ["run", "--no-project", "--python", "3.12", "--with", "duckdb==2.0.1", script, staging], {
+        cwd: staging, env: inheritedToolEnvironment(context.env), signal: context.signal,
+        timeoutMs: 50 * 60_000, spawnImpl: context.spawnImpl,
+      });
+    if (result.code !== 0) {
+      return { ok: false, message: "Book catalog setup failed. Check your connection and free space, then retry.", detail: commandTail(result) };
+    }
+    context.signal.throwIfAborted();
+    markStagedManagedPayloadReady(staging, SWARMHOLLER_PAYLOAD);
+    replaceDirectDirectory(staging, target, "The offline book catalog");
+    return { ok: true, message: "Downloaded and indexed the offline book catalog.", detail: "" };
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
+}
+
 async function dispatchManagedSetup(canonical, context) {
+  if (canonical.operation === "swarmholler") return installSwarmholler(context);
   if (canonical.operation === "audio-analyzer") return audioSetup(canonical.action, context);
   // First-use downloads; "claude-code" also carries the account operations.
   if (isOptionalDownloadRequest(canonical)) return optionalDownloadSetup(canonical.operation, canonical.action, context);

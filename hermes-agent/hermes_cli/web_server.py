@@ -20008,6 +20008,10 @@ def start_server(
                 _hb_interval, _loop_heartbeat, _hb_loop.time() + _hb_interval
             )
 
+            if headless and os.environ.get("BREADBOARD_RUNTIME_V2_ACTIVE") == "true":
+                from hermes_cli.runtime_stop import watch_runtime_stop
+
+                watch_runtime_stop(server)
             await server.main_loop()
             if server.started:
                 await server.shutdown()

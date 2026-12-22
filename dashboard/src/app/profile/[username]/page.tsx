@@ -13,5 +13,5 @@ export default async function PersonProfileRedirect({
   params: Promise<{ username: string }>;
 }) {
   const { username } = await params;
-  redirect(`/dashboard?person=${encodeURIComponent(decodeURIComponent(username))}`);
+  redirect(`/terminal?person=${encodeURIComponent(decodeURIComponent(username))}`);
 }

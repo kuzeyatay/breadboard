@@ -31,8 +31,9 @@ test("the profile intelligence preference remains a durable user default", () =>
     lastActiveDirectory: null,
     defaultModel: "gpt-5.6-sol",
     fallbackModel: "gpt-5.6-sol",
-    reasoningEffort: "high",
+    reasoningEffort: "medium",
     reasoningEffortByModel: {},
+    reasoningEffortChosen: false,
     intelligencePreferenceSet: false,
     autonomyTier: "autonomous",
     // "Rewrite naturally" as a standing preference. Off until asked for: it
@@ -52,6 +53,7 @@ test("the profile intelligence preference remains a durable user default", () =>
     fallbackModel: "gpt-5.6-sol",
     reasoningEffort: "xhigh",
     reasoningEffortByModel: { "gpt-5.6-terra": "xhigh" },
+    reasoningEffortChosen: true,
     intelligencePreferenceSet: true,
     autonomyTier: "autonomous",
     // Choosing a model or an effort must not disturb the rewriting preference.
@@ -87,6 +89,54 @@ test("the effort is remembered per model, so a shallower model cannot erase it",
   // A model never chosen before keeps whatever is active rather than resetting.
   const fresh = setHermesUserSettings(1, { defaultModel: "gpt-5.6-luna" });
   assert.equal(fresh.reasoningEffort, "max");
+});
+
+test("an effort nobody chose follows the built-in default, whatever the row holds", () => {
+  db.prepare(
+    "INSERT INTO users(id, username, email, password_hash) VALUES (2, 'bob', 'bob@example.test', 'x')",
+  ).run();
+  // Every save writes reasoning_effort, so an account that only ever toggled a
+  // switch or picked a default model holds the old built-in 'high'.
+  setHermesUserSettings(2, { humanizerAuto: true });
+  setHermesUserSettings(2, { defaultModel: "gpt-5.6-terra" });
+  db.prepare(
+    `UPDATE hermes_user_settings
+     SET reasoning_effort = 'high', reasoning_effort_by_model = '{"gpt-5.6-sol":"high"}'
+     WHERE user_id = 2`,
+  ).run();
+
+  const implicit = getHermesUserSettings(2);
+  assert.equal(implicit.reasoningEffort, "medium");
+  assert.deepEqual(implicit.reasoningEffortByModel, {});
+  assert.equal(implicit.reasoningEffortChosen, false);
+  // Switching the default model must not revive the stale per-model 'high'.
+  assert.equal(setHermesUserSettings(2, { defaultModel: "gpt-5.6-sol" }).reasoningEffort, "medium");
+  assert.equal(getHermesUserSettings(2).reasoningEffortChosen, false);
+
+  // Picking one in Profile is durable, including across unrelated saves.
+  setHermesUserSettings(2, { reasoningEffort: "low" });
+  setHermesUserSettings(2, { filesystemMode: "full" });
+  const chosen = getHermesUserSettings(2);
+  assert.equal(chosen.reasoningEffort, "low");
+  assert.equal(chosen.reasoningEffortChosen, true);
+  assert.deepEqual(chosen.reasoningEffortByModel, { "gpt-5.6-sol": "low" });
+});
+
+test("Profile offers the default effort and saves it on the account", () => {
+  const panel = source("../src/app/profile/default-model-panel.tsx");
+  const profile = source("../src/app/profile/profile-client.tsx");
+  assert.match(panel, /export function DefaultEffortPanel/);
+  assert.match(panel, /patchAssistantPreferences\(\{ reasoningEffort: value \}\)/);
+  assert.match(panel, /PROFILE_REASONING_EFFORTS/);
+  assert.match(profile, /<DefaultEffortPanel \/>/);
+});
+
+test("a new launch drops the previous launch's chat pick so chats open on the profile defaults", () => {
+  const hook = source("../src/app/components/use-assistant-intelligence.ts");
+  const route = source("../src/app/api/assistant-preferences/route.ts");
+  assert.match(route, /const LAUNCH_ID = randomUUID\(\)/);
+  assert.match(route, /launch: LAUNCH_ID/);
+  assert.match(hook, /previousLaunch !== chatStartup\.launch\)[\s\S]{0,80}writeStorage\(ASSISTANT_CURRENT_SELECTION_STORAGE_KEY, null\)/);
 });
 
 test("the picker is handed the whole per-model record, not just the active pair", () => {

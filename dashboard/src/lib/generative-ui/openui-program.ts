@@ -3,6 +3,8 @@
 // Kept free of the database so it can be tested and reused on its own.
 
 import { createParser } from "@openuidev/lang-core";
+import { companionExclusion, wantsFunctionGraph } from "../hermes/answer-scope.ts";
+import { hasChatPlot } from "../chat-plot.ts";
 import { OPENUI_LIBRARY_SCHEMA, OPENUI_ROOT } from "../openui/generated/library-schema.ts";
 import { withPlotSchema } from "../openui/plot-schema.ts";
 import { withMathSchema } from "../openui/math-functions.ts";
@@ -13,24 +15,25 @@ import { extractPlacement, paragraphAnchor, withoutPlacementLine } from "./openu
 
 export { liftComputedState, extractPlacement, paragraphAnchor };
 
-// The user said, in words, that they want text: "no widgets", "dont build anything", "text only".
-const NO_VISUALS = /\b(?:no|without|skip|omit|don['’]?t|do not)\s+(?:(?:include|use|show|add|generate|create)\s+)?(?:(?:any|a|an|the|extra)\s+)?(?:widgets?|cards?|visuals?|ui|interactive|charts?|images?|pictures?|photos?|diagrams?|figures?|drawings?|companions?)\b|\b(?:don['’]?t|do not)\s+(?:build|make|draw|create|show|add)\s+(?:me\s+)?(?:anything|any|a\b)|\b(?:text|words)\s+only\b|\bjust\s+(?:text|words|explain)\b/i;
-
 const SMALL_TALK = /^(?:hi|hey|hello|thanks?|thank you|ok(?:ay)?|cool|nice|great|yes|no|sure|bye|good (?:morning|night|evening))\b[\s!.?]*$/i;
 
 /** Before the answer exists: skip turns no companion could help from the question alone. */
 export function questionGate(question: string): { ok: boolean; reason?: string } {
+  const reason = companionExclusion(question);
+  if (reason) return { ok: false, reason };
   const text = question.trim();
-  if (text.length < 8) return { ok: false, reason: "short_question" };
+  if (text.length < 8 && !wantsFunctionGraph(text)) return { ok: false, reason: "short_question" };
   if (SMALL_TALK.test(text)) return { ok: false, reason: "small_talk" };
-  if (NO_VISUALS.test(text)) return { ok: false, reason: "user_declined" };
   return { ok: true };
 }
 
 export function interactiveGate(question: string, answer: string): { ok: boolean; reason?: string } {
   const text = answer.trim();
+  const reason = companionExclusion(question);
+  if (reason) return { ok: false, reason };
+  if (hasChatPlot(text)) return { ok: false, reason: "inline_plot" };
+  if (text && wantsFunctionGraph(question)) return { ok: true };
   if (text.length < 160) return { ok: false, reason: "short_answer" };
-  if (NO_VISUALS.test(question)) return { ok: false, reason: "user_declined" };
   const code = (text.match(/```[\s\S]*?```/g) ?? []).join("").length;
   if (code > text.length * 0.35) return { ok: false, reason: "code_answer" };
   return { ok: true };

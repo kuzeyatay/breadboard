@@ -307,3 +307,22 @@ test("a run whose prompt hand-off never returns is stopped instead of thinking f
   // A run that has no age yet (no durable row) keeps the old behaviour.
   assert.equal(streamSupervisorDecision({ ...base }), null);
 });
+
+// 2026-12-16: after a restart the adopting pump waited the full first-output
+// window for a turn the restarted runtime no longer had. A turn the runtime
+// still runs re-reports "busy" every ten seconds, so a taken-over pump stops sooner.
+test("a pump that adopted an orphaned run gives up on a lost turn sooner", async () => {
+  const { TAKEN_OVER_SILENT_TIMEOUT_MS } = await import("../src/lib/hermes/stream-supervisor.ts");
+  assert.ok(TAKEN_OVER_SILENT_TIMEOUT_MS < SILENT_STREAM_TIMEOUT_MS);
+  assert.ok(TAKEN_OVER_SILENT_TIMEOUT_MS >= 30_000, "three missed busy reports at least");
+  assert.equal(streamSupervisorDecision({ ...base, takenOver: true, elapsedMs: TAKEN_OVER_SILENT_TIMEOUT_MS - 1 }), null);
+  assert.deepEqual(streamSupervisorDecision({ ...base, takenOver: true, elapsedMs: TAKEN_OVER_SILENT_TIMEOUT_MS }), { kind: "silent_timeout" });
+  // A fresh dispatch keeps the full window.
+  assert.equal(streamSupervisorDecision({ ...base, elapsedMs: TAKEN_OVER_SILENT_TIMEOUT_MS }), null);
+  // Once the runtime speaks, the ordinary inactivity bound applies.
+  assert.equal(streamSupervisorDecision({ ...base, takenOver: true, sawRuntimeEvent: true, elapsedMs: 600_000, msSinceLastEvent: 5_000 }), null);
+  // The pump reads the mark the recovery sweep writes.
+  assert.match(eventStream, /takenOver: active\.takenOver === true/);
+  const recovery = fs.readFileSync(new URL("../src/lib/hermes/run-recovery.ts", import.meta.url), "utf8");
+  assert.ok(recovery.indexOf("$.takenOverAt") < recovery.indexOf("startSessionEventPump(session);"));
+});

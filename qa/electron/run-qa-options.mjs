@@ -64,6 +64,24 @@ export function parseQaRunnerOptions({ argv, baseEnv = process.env, repoRoot }) 
   }
 
   const projects = selectedProjects(forwarded);
+  if (projects.includes("repo-session") && !forwarded.includes("--list")) {
+    if (projects.length !== 1 || !skipDesktopBuild || dashboardMode !== "standalone" ||
+        environmentValue(baseEnv, "BREADBOARD_QA_PACKAGED_EXE") ||
+        environmentValue(baseEnv, "BREADBOARD_QA_RESIDENCY_ROOT") ||
+        environmentValue(baseEnv, "ELECTRON_OVERRIDE_DIST_PATH") || env.BREADBOARD_QA_TRACE === "1") {
+      throw new Error("Run repo-session separately with --skip-desktop-build and the local standalone desktop only");
+    }
+    env.BREADBOARD_QA_REPO_SESSION = "1";
+    env.BREADBOARD_QA_NO_TRACE = "1";
+  }
+  if (projects.includes("packaged-session") && !forwarded.includes("--list")) {
+    if (projects.length !== 1 || !skipDesktopBuild || dashboardMode !== "standalone") {
+      throw new Error("Run packaged-session separately with --skip-desktop-build and no hot dashboard");
+    }
+    if (!environmentValue(baseEnv, "BREADBOARD_QA_PACKAGED_EXE")?.trim()) {
+      throw new Error("Set BREADBOARD_QA_PACKAGED_EXE to the exact Windows package to measure");
+    }
+  }
   if (projects.includes(HOT_GBRAIN_PROJECT) && !hotDashboardSelected) {
     throw new Error(
       `The ${HOT_GBRAIN_PROJECT} project requires an explicit --hot-dashboard before any build or launch`,

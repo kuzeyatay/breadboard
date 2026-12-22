@@ -2,10 +2,10 @@
 // Measures the dashboard and tool payload before runtime-specific wrappers:
 // runtime-base, the composed dashboard system prompt (stable part vs. per-turn
 // part), visible tool schemas, ChatMock's unslop addition and the Claude Code
-// route's system-prompt file. No model is called; nothing is written except
-// `--write-baseline`.
+// route's system-prompt file. No model is called. Only --write-baseline
+// and --dump-payload persist a result.
 //
-//   node --experimental-strip-types scripts/request-size/measure-request-size.mjs [--json] [--write-baseline] [--check]
+//   node --experimental-strip-types scripts/request-size/measure-request-size.mjs [--desktop] [--json] [--write-baseline] [--check]
 //
 // --check fails when a component grows more than 5% over the committed
 // baseline (scripts/request-size/baseline.json), so bloat cannot creep back.
@@ -15,6 +15,8 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { getEncoding } from 'js-tiktoken';
+import { componentPath } from '../runtime-v2-paths.mjs';
+import { visibleTools } from './tool-profiles.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..', '..', '..');
@@ -27,14 +29,8 @@ const { systemPromptText } = await import('../../src/lib/system-prompts/service.
 const { prepareTurn } = await import('../../src/lib/hermes/dispatch-core.ts');
 const { default: db } = await import('../../src/lib/db.ts');
 
-// Mirrors scripts/start-hermes.mjs (tools.tool_search) and the session
-// toolsets in src/lib/agent-runtime/adapters/hermes.ts.
+// Mirrors the session toolsets in src/lib/agent-runtime/adapters/hermes.ts.
 const TOOLSETS = ['breadboard', 'web', 'tokenjuice', 'delegation', 'clarify', 'computer_use'];
-const ALWAYS_VISIBLE = [
-  'garden_list', 'garden_search', 'garden_get_page', 'garden_get_source_excerpt', 'document_skill_read',
-  'chat_search', 'chat_list', 'chat_send_message', 'bread_dm_send', 'chat_wait', 'garden_get_source_figure', 'skill_open',
-  'terminal_execute_command', 'artifact_import',
-];
 
 const SCENARIOS = [
   { id: 'plain-chat', request: 'What is the difference between a stepper motor and a servo?' },
@@ -53,22 +49,28 @@ const encoder = getEncoding('o200k_base');
 const tokens = text => encoder.encode(text, [], []).length;
 
 function venvPython(dir) {
-  const win = path.join(repo, dir, '.venv', 'Scripts', 'python.exe');
-  return fs.existsSync(win) ? win : path.join(repo, dir, '.venv', 'bin', 'python');
+  const win = path.join(dir, '.venv', 'Scripts', 'python.exe');
+  return fs.existsSync(win) ? win : path.join(dir, '.venv', 'bin', 'python');
 }
 
-function runPython(dir, script, input) {
+function runPython(component, script, input) {
+  const dir = componentPath(repo, component);
   const out = execFileSync(venvPython(dir), [path.join(here, script)], {
-    cwd: path.join(repo, dir), input: JSON.stringify(input), encoding: 'utf8', windowsHide: true,
+    cwd: dir, input: JSON.stringify(input), encoding: 'utf8', windowsHide: true,
     timeout: 180_000, maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'ignore'],
-    env: { ...process.env, PYTHONUTF8: '1', PYTHONPATH: path.join(repo, dir) },
+    env: { ...process.env, PYTHONUTF8: '1', PYTHONPATH: dir },
   });
   return JSON.parse(out.slice(out.indexOf('{')));
 }
 
 function measure() {
   const runtimeBase = systemPromptText('runtime-base', null);
-  const tools = runPython('hermes-agent', 'hermes_tools.py', { toolsets: TOOLSETS, alwaysVisible: ALWAYS_VISIBLE });
+  const desktop = args.has('--desktop');
+  const alwaysVisible = visibleTools(desktop);
+  const tools = runPython('hermes-agent', 'hermes_tools.py', { toolsets: TOOLSETS, alwaysVisible });
+  const names = new Set(tools.visibleTools.map(tool => tool.function.name));
+  const missing = [...alwaysVisible, 'tool_search', 'tool_describe', 'tool_call'].filter(name => !names.has(name));
+  if (missing.length) throw new Error('Missing required tool schemas: ' + missing.join(', '));
   const toolTokens = tokens(JSON.stringify(tools.visibleTools));
   const scenarios = [];
   const stablePrefixes = new Set();
@@ -117,6 +119,7 @@ function measure() {
   }
   return {
     encoding: 'o200k_base',
+    toolProfile: desktop ? 'desktop' : 'development',
     tools: {
       visibleTokens: toolTokens,
       allCount: tools.allCount, allChars: tools.allChars, visibleCount: tools.visibleCount,
@@ -130,14 +133,14 @@ function measure() {
 }
 
 const args = new Set(process.argv.slice(2));
-const baselinePath = path.join(here, 'baseline.json');
+const baselinePath = path.join(here, args.has('--desktop') ? 'baseline-desktop.json' : 'baseline.json');
 let failed = false;
 try {
   const result = measure();
   if (args.has('--json')) {
     console.log(JSON.stringify(result, null, 2));
   } else {
-    console.log(`Tools: ${result.tools.visibleCount}/${result.tools.allCount} visible, ${result.tools.visibleChars} chars (${result.tools.visibleTokens} tokens, ${result.encoding}); ${result.tools.deferredCount} deferred`);
+    console.log(`Tools (${result.toolProfile}): ${result.tools.allCount} registered, ${result.tools.deferredCount} deferred, ${result.tools.visibleCount} schemas including discovery, ${result.tools.visibleChars} chars (${result.tools.visibleTokens} tokens, ${result.encoding})`);
     console.log('Largest visible:', result.tools.largestVisible.slice(0, 8).map(t => `${t.name} ${t.chars}`).join(', '));
     console.log(`Distinct stable system prefixes across scenarios: ${result.distinctStablePrefixes}`);
     console.table(Object.fromEntries(result.scenarios.map(s => [s.id, { ...s.chars, total: s.totalChars, tokens: s.totalTokens, ccSystemFile: s.claudeCodeSystemFileChars }])));
@@ -150,6 +153,9 @@ try {
   }
   if (args.has('--check')) {
     const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
+    if ((baseline.toolProfile ?? 'development') !== result.toolProfile || baseline.encoding !== result.encoding) {
+      throw new Error('The baseline must use the same tool profile and encoding');
+    }
     if (result.distinctStablePrefixes > baseline.distinctStablePrefixes) {
       failed = true;
       console.error('Stable prompt now changes between ordinary requests.');

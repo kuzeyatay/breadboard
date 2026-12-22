@@ -17,13 +17,15 @@ export async function POST(request: Request) {
     const username = cleanName.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'me';
     const passwordHash = await bcrypt.hash(password, 12);
 
+    // Reserve the write only after hashing. A worker committing between the
+    // owner check and the insert would invalidate a deferred WAL snapshot.
     const created = db.transaction(() => {
       if (countUsers() > 0) return false;
       db.prepare(
         'INSERT INTO users (username, email, password_hash, first_name, created_at) VALUES (?, ?, ?, ?, ?)',
       ).run(username, `${username}@breadboard.local`, passwordHash, cleanName, new Date().toISOString());
       return true;
-    })();
+    }).immediate();
     if (!created) return NextResponse.json({ error: 'This computer already has an account.' }, { status: 409 });
     return NextResponse.json({ success: true }, { status: 201 });
   } catch (error) {

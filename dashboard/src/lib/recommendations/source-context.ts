@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { typedByOwnerSql } from '../initiative/gate.ts';
+import { ownerChatSql, typedByOwnerSql } from '../initiative/gate.ts';
 import { initiativeTaskEvidence } from '../initiative/opportunities.ts';
 import { recallTopicQuery } from './recall-context.ts';
 import { cleanRecommendationText as text, type RecommendationEvidence } from './types.ts';
@@ -44,7 +44,11 @@ export function chatEvidence(database: Database.Database, userId: number, garden
   const sealed = hasColumn(database, 'clusters', 'memory_scope');
   const rooms = hasColumn(database, 'conversations', 'buzz_room_id');
   const files = includeFiles && hasColumn(database, 'hermes_artifacts', 'cluster_id');
-  const rows = database.prepare(`SELECT c.id, c.public_id, c.title, c.updated_at, g.slug,
+  // A phone mirror or background notification can update a conversation
+  // months after the owner last asked about the subject.
+  const askedAt = hasColumn(database, 'conversation_messages', 'created_at') ? 'u.created_at' : 'c.updated_at';
+  const personal = hasColumn(database, 'conversations', 'origin_label') ? ownerChatSql() : typedByOwnerSql();
+  const rows = database.prepare(`SELECT c.id, c.public_id, c.title, ${askedAt} AS asked_at, g.slug,
       CASE WHEN length(u.content)>340 THEN substr(u.content,1,190)||' … '||substr(u.content,-145) ELSE u.content END AS asked,
       CASE WHEN length(a.content)>390 THEN substr(a.content,1,200)||' … '||substr(a.content,-185) ELSE a.content END AS reply,
       ${files ? `(SELECT substr(f.title,1,120) FROM hermes_artifacts f
@@ -54,18 +58,19 @@ export function chatEvidence(database: Database.Database, userId: number, garden
     FROM conversations c LEFT JOIN clusters g ON g.id=c.default_garden_id
     JOIN conversation_messages u ON u.rowid=(SELECT m.rowid FROM conversation_messages m
       WHERE m.conversation_id=c.id AND m.role='user' AND m.status='complete' AND trim(substr(m.content, 1, 300))<>''
-      AND ${typedByOwnerSql('m')}
+      AND ${personal}
       AND json_extract(CASE WHEN json_valid(m.metadata) THEN m.metadata END,'$.scheduledChatReceipt') IS NULL
       ORDER BY m.order_index DESC LIMIT 1)
     LEFT JOIN conversation_messages a ON a.conversation_id=c.id AND a.client_message_id=u.client_message_id
       AND a.role='assistant' AND a.status='complete'
     WHERE c.user_id=@userId AND c.temporary=0 AND c.title<>'New chat' AND c.updated_at>=datetime('now','-21 days')
+      AND ${askedAt}>=datetime('now','-21 days')
       AND (c.default_garden_id IS NULL OR g.user_id=c.user_id)
       AND (@slug IS NULL OR g.slug=@slug)
       ${sealed ? "AND (@slug IS NOT NULL OR COALESCE(g.memory_scope,'')<>'garden_only')" : ''}
       ${rooms ? 'AND c.buzz_room_id IS NULL' : ''}
-    ORDER BY c.updated_at DESC, c.id DESC LIMIT 8`).all({ userId, slug: gardenSlug ?? null }) as Array<{
-      id: number; public_id: string; title: string; updated_at: string; slug: string | null;
+    ORDER BY asked_at DESC, c.id DESC LIMIT 8`).all({ userId, slug: gardenSlug ?? null }) as Array<{
+      id: number; public_id: string; title: string; asked_at: string; slug: string | null;
       asked: string; reply: string | null; file: string | null;
     }>;
   return rows.flatMap((row): RecommendationEvidence[] => {
@@ -75,7 +80,7 @@ export function chatEvidence(database: Database.Database, userId: number, garden
     const reply = row.reply && !sensitive.test(row.reply) ? `Last reply: ${excerpt(row.reply, 420 - file.length)}` : '';
     return [{ id: `chat:${row.id}`, source: 'chat', conversationId: row.public_id, title,
       summary: [`Last asked: ${row.asked}`, reply, file].filter(Boolean).join(' '),
-      timestamp: row.updated_at, gardenSlug: row.slug ?? undefined }];
+      timestamp: row.asked_at, gardenSlug: row.slug ?? undefined }];
   });
 }
 

@@ -117,7 +117,7 @@ export default async function GardenHomePage({
       <header className="breadboard-flower-navbar relative flex items-center justify-between gap-4 px-6 py-3.5 border-b border-gray-800 shrink-0">
         <NavbarFlowerWind showFlowers={getNavbarFlowers(userId)} />
         <NavbarPath heading items={[GARDENS, { label: viewTitle, href: "" }]}
-          backFallback={<BackLink iconOnly fallbackHref="/new-tab" fallbackLabel="Back to home" />} />
+          backFallback={<BackLink iconOnly fallbackHref="/terminal" fallbackLabel="Back to home" />} />
         <div className="relative z-10 flex items-center gap-2">
           {view === "private" && <NewNoteButton />}
           <GardenSettingsButton quartzOrigin={new URL(quartzUrl()).origin} />

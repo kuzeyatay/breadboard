@@ -10,7 +10,7 @@ import { BrowserQuickLinks } from "@/app/browser/browser-home-widgets";
 import NavigationLink from "@/app/components/navigation-link";
 import VoiceShortcut from "@/app/components/voice-shortcut";
 import OfficeShortcut, { KnowledgeShortcut } from "@/app/components/office-shortcut";
-import { useDesktopTabs } from "@/app/components/use-desktop-tabs";
+import { useDesktopTabFlag, useDesktopTabsForAction } from "@/app/components/use-desktop-tabs";
 import { useStartupLoading } from "@/app/components/startup-readiness";
 import { cancelNavigationProgress, startNavigationProgress } from "@/app/components/navigation-progress";
 import { desktopTabsBridge, navigateBrowserFromHome } from "@/lib/desktop-browser-tabs";
@@ -40,10 +40,13 @@ const PLACES = [
 
 /** Compose the live controls. Their data stores and UI remain the originals. */
 export default function CombinedHomeLauncher({ data, navigation }: { data: CombinedHomeData; navigation: ReactNode }) {
-  const tabs = useDesktopTabs();
-  const active = tabs ? tabs.selfId === tabs.activeId : !desktopTabsBridge();
-  useStartupLoading(!tabs && Boolean(desktopTabsBridge()));
-  const nativeToolbar = Boolean(tabs?.persistentShell && tabs.tabs.find(tab => tab.id === tabs.selfId)?.browser);
+  const readTabs = useDesktopTabsForAction();
+  const selected = useDesktopTabFlag((tabs, selfId) => selfId === tabs.activeId);
+  const active = selected ?? !desktopTabsBridge();
+  useStartupLoading(selected === null && Boolean(desktopTabsBridge()));
+  const nativeToolbar = useDesktopTabFlag((tabs, selfId) =>
+    Boolean(tabs.persistentShell && tabs.tabs.find(tab => tab.id === selfId)?.browser));
+  const preparing = useDesktopTabFlag(tabs => Boolean(tabs.preparingNewTab));
   const [gardens, setGardens] = useState(data.gardens);
   const [navigationError, setNavigationError] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
@@ -97,7 +100,7 @@ export default function CombinedHomeLauncher({ data, navigation }: { data: Combi
       window.location.assign(url);
       return;
     }
-    const opened = await navigateBrowserFromHome(url, tabs).catch(() => false);
+    const opened = await navigateBrowserFromHome(url, readTabs()).catch(() => false);
     cancelNavigationProgress();
     if (!opened) {
       setNavigationError(url);
@@ -110,7 +113,7 @@ export default function CombinedHomeLauncher({ data, navigation }: { data: Combi
         {!nativeToolbar && navigation}
         {!nativeToolbar && <SavedBrowserBookmarksBar ownerKey={data.widgetOwnerKey} navigate={url => void navigate(url)} />}
         <section className={styles.accessories} aria-label="Quick tools and widgets">
-          <BrowserHomeAccessories ownerKey={data.widgetOwnerKey} active={active} preparing={tabs?.preparingNewTab} />
+          <BrowserHomeAccessories ownerKey={data.widgetOwnerKey} active={active} preparing={preparing ?? undefined} />
         </section>
       </div>
       <NewTabNotepad key={data.widgetOwnerKey} ownerKey={data.widgetOwnerKey} topAnchorRef={chrome} />

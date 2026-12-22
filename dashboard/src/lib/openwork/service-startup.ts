@@ -62,8 +62,9 @@ export function waitForOpenworkListener(
     child.on("error", fail);
     signal?.addEventListener("abort", onAbort, { once: true });
     if (signal?.aborted) onAbort();
-    child.once("exit", (code, signal) =>
-      fail(new Error(`${label} exited before readiness (${code ?? signal}). ${output.trim().slice(-300)}`)),
-    );
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) =>
+      fail(new Error(`${label} exited before readiness (${code ?? signal}). ${output.trim().slice(-300)}`));
+    if (child.exitCode !== null || child.signalCode !== null) onExit(child.exitCode, child.signalCode);
+    else child.once("exit", onExit);
   });
 }

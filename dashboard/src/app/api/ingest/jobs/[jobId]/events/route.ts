@@ -60,6 +60,7 @@ export async function GET(
       throw new RouteError(404, "Ingestion job not found");
     }
     return createRuntimeIngestSseResponse({
+      signal: request.signal,
       authority,
       job,
       model: optionalModel(request),

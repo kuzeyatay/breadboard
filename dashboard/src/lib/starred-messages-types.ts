@@ -23,7 +23,7 @@ export function starredMessageHref(message: StarredMessage): string {
     [message.sideChat ? "sideChat" : gardenSlug ? "chat" : "terminalChat"]: message.sideChat ? message.conversationId : message.chatId,
     message: message.messageId,
   });
-  return `${gardenSlug ? `/gardens/${encodeURIComponent(gardenSlug)}` : "/dashboard"}?${query}`;
+  return `${gardenSlug ? `/gardens/${encodeURIComponent(gardenSlug)}` : "/terminal"}?${query}`;
 }
 
 /** Reader chats appear in their Garden's stars, and open through the message hub. */

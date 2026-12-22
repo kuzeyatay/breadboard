@@ -12,11 +12,11 @@ import path from "path"
 import fs from "fs"
 import { aliasSlugsFromSource } from "../plugins/transformers/frontmatter"
 import { rehypeNeutralizeInvalidTagNames } from "./sanitizeTagNames"
-import { createTreeSpill, TreeSpill } from "./treeSpill"
+import { createTreeSpill, openTree, type SpilledTree } from "./treeSpill"
 import workerpool, { Promise as WorkerPromise } from "workerpool"
 import { QuartzLogger } from "../util/log"
 import { trace } from "../util/trace"
-import { BuildCtx, WorkerSerializableBuildCtx } from "../util/ctx"
+import { BuildCtx, SlugIndex, WorkerSerializableBuildCtx } from "../util/ctx"
 import { styleText } from "util"
 
 export type QuartzMdProcessor = Processor<MDRoot, MDRoot, MDRoot>
@@ -244,12 +244,25 @@ export function createMarkdownParser(ctx: BuildCtx, mdContent: MarkdownContent[]
   }
 }
 
-/**
- * Single-thread pipeline that takes each file all the way to HTML before
- * reading the next one. Running the two stages over the whole garden in turn
- * would keep every Markdown tree alive until the last HTML tree exists, which
- * is what pushed large gardens past the V8 heap limit.
- */
+async function readAliasSlugs(fp: FilePath) {
+  // Only the opening front matter contributes aliases. A scoped build
+  // can include thousands of out-of-scope documents, some many MiB long.
+  const file = await fs.promises.open(fp, "r")
+  try {
+    const bytes = Buffer.allocUnsafe(4096)
+    const { bytesRead } = await file.read(bytes, 0, bytes.length, 0)
+    const prefix = bytes.subarray(0, bytesRead)
+    if (bytesRead >= 6 && !/^\uFEFF?---/.test(prefix.toString("utf8", 0, 6))) return []
+    // gray-matter's default closing delimiter is a newline followed by
+    // three dashes. For long, unterminated or short-read headers use the
+    // original parser on the entire file. Positional reads kept offset 0.
+    const close = prefix.indexOf("\n---")
+    return aliasSlugsFromSource(close < 0 ? await file.readFile() : prefix.subarray(0, close + 4))
+  } finally {
+    await file.close()
+  }
+}
+
 /**
  * Add the alias and permalink slugs declared by these files to `ctx.allSlugs`
  * without parsing them. The FrontMatter transformer does the same as each
@@ -257,24 +270,25 @@ export function createMarkdownParser(ctx: BuildCtx, mdContent: MarkdownContent[]
  * parsed at all in a scoped build.
  */
 export async function registerAliasSlugs(ctx: BuildCtx, fps: FilePath[]) {
-  for (const fp of fps) {
-    try {
-      ctx.allSlugs.push(...aliasSlugsFromSource(await fs.promises.readFile(fp)))
-    } catch {
-      // Unreadable files are reported when (and if) they are parsed.
-    }
+  const index = ctx.slugIndex = new SlugIndex(ctx.allSlugs)
+  // Bound outstanding reads and retain deterministic input order even if
+  // files complete out of order. Unreadable files are reported at parse time.
+  for (const batch of chunks(fps, 8)) {
+    const aliases = await Promise.all(batch.map(fp => readAliasSlugs(fp).catch(() => [])))
+    for (const group of aliases) for (const slug of group) index.add(slug)
   }
-  ctx.allSlugs.splice(0, ctx.allSlugs.length, ...new Set(ctx.allSlugs))
 }
 
-export function createFusedParser(ctx: BuildCtx, fps: FilePath[], spill: TreeSpill | null) {
+/** Take one file all the way to HTML before reading the next. Save its
+ * metadata immediately so a worker need not retain a chunk of trees. */
+export function createFusedParser<T>(ctx: BuildCtx, fps: FilePath[], save: (page: ProcessedContent) => T) {
   return async (mdProcessor: QuartzMdProcessor, htmlProcessor: QuartzHtmlProcessor) => {
-    const res: ProcessedContent[] = []
+    const res: T[] = []
     for (const fp of fps) {
       const parsed = await parseMarkdownFile(ctx, mdProcessor, fp)
       if (!parsed) continue
       const rendered = await renderMarkdownFile(ctx, htmlProcessor, parsed)
-      if (rendered) res.push(spill ? spill.stash(rendered) : rendered)
+      if (rendered) res.push(save(rendered))
     }
 
     return res
@@ -284,21 +298,28 @@ export function createFusedParser(ctx: BuildCtx, fps: FilePath[], spill: TreeSpi
 const clamp = (num: number, min: number, max: number) =>
   Math.min(Math.max(Math.round(num), min), max)
 
-// A worker holds one chunk of Markdown and HTML trees at a time; math-heavy
-// chunks still run to a few hundred megabytes.
+// Math-heavy pages can still run to a few hundred megabytes.
 const WORKER_MAX_OLD_SPACE_MB = 2048
+
+// Starting a parser also compiles a worker and loads the transformer set.
+// For up to three chunks the existing fused parser is cheaper. Scale up
+// gradually on larger publications, respecting the configured upper bound.
+const CHUNK_SIZE = 32
+const FILES_PER_PARSER = 3 * CHUNK_SIZE
+
+export function parserConcurrency(files: number, requested?: number): number {
+  const limit = requested ?? clamp(files / 128, 1, 4)
+  return Math.max(1, Math.min(limit, Math.ceil(files / FILES_PER_PARSER)))
+}
 
 export async function parseMarkdown(ctx: BuildCtx, fps: FilePath[]): Promise<ProcessedContent[]> {
   const { argv } = ctx
   const perf = new PerfTimer()
   const log = new QuartzLogger(argv.verbose)
 
-  // Pool workers stay warm across chunks, so a chunk only needs to be large
-  // enough to amortise the transfer. A worker holds a whole chunk's Markdown
-  // and HTML trees at once, and math-heavy pages run to megabytes each; small
-  // chunks keep every worker's peak well inside its heap budget.
-  const CHUNK_SIZE = 32
-  const concurrency = ctx.argv.concurrency ?? clamp(fps.length / 128, 1, 4)
+  // Pool workers stay warm across chunks. Each chunk must be large
+  // enough to amortise transferring the common build context.
+  const concurrency = parserConcurrency(fps.length, ctx.argv.concurrency)
 
   const spill = createTreeSpill(ctx)
   ctx.treeSpill = spill ?? undefined
@@ -310,7 +331,7 @@ export async function parseMarkdown(ctx: BuildCtx, fps: FilePath[]): Promise<Pro
       res = await createFusedParser(
         ctx,
         fps,
-        spill,
+        (page) => spill ? spill.stash(page) : page,
       )(createMdProcessor(ctx), createHtmlProcessor(ctx))
     } catch (error) {
       log.end()
@@ -339,13 +360,14 @@ export async function parseMarkdown(ctx: BuildCtx, fps: FilePath[]): Promise<Pro
       incremental: ctx.incremental,
     }
 
-    // Each worker takes its chunk all the way to HTML, so the main thread
-    // never holds every Markdown tree at once; each chunk's HTML trees are
-    // spilled the moment they arrive.
-    const chunkPromises: WorkerPromise<ProcessedContent[]>[] = []
+    // The worker writes each page as soon as it is rendered. Assign
+    // disjoint ranges up front, preserving the original input order even
+    // when workers finish out of order or a file fails to parse.
+    const chunkPromises: WorkerPromise<Array<ProcessedContent | SpilledTree>>[] = []
     let processedFiles = 0
     for (const chunk of chunks(fps, CHUNK_SIZE)) {
-      chunkPromises.push(pool.exec("processChunk", [serializableCtx, chunk]))
+      const target = spill ? { directory: spill.directory, offset: chunkPromises.length * CHUNK_SIZE } : null
+      chunkPromises.push(pool.exec("processChunk", [serializableCtx, chunk, target]))
     }
 
     const results: ProcessedContent[][] = await Promise.all(
@@ -353,7 +375,11 @@ export async function parseMarkdown(ctx: BuildCtx, fps: FilePath[]): Promise<Pro
         const result = await promise
         processedFiles += result.length
         log.updateText(`text->html ${styleText("gray", `${processedFiles}/${fps.length}`)}`)
-        return spill ? result.map((content) => spill.stash(content)) : result
+        return result.map((page) => {
+          if (Array.isArray(page)) return page
+          if (!spill) throw new Error("Unexpected spilled page during watch mode")
+          return openTree(spill.directory, page)
+        })
       }),
     ).catch(errorHandler)
 

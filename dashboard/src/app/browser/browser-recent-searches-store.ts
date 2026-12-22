@@ -1,4 +1,4 @@
-import { loadSavedBrowserItems, saveBrowserItems, type SavedItemsOptions } from "./browser-saved-items.ts";
+import { loadSavedBrowserItems, restoreBrowserItems, saveBrowserItems, type SavedItemsOptions } from "./browser-saved-items.ts";
 import { recentSearchFromInput } from "./browser-recent-searches.ts";
 
 interface RecentSearchesSnapshot {
@@ -10,7 +10,7 @@ interface RecentSearchesSnapshot {
 /** Serialize restores and edits so searches entered during startup are retained. */
 export function createBrowserRecentSearchesStore(
   options: () => SavedItemsOptions<string>,
-  withLock: (operation: () => Promise<boolean>) => Promise<boolean> = async (operation) => {
+  withLock: (operation: () => Promise<string[]>) => Promise<string[]> = async (operation) => {
     // Each tab has a separate renderer/store. Lock the complete read/edit/write
     // across tabs so a stale collection cannot overwrite another tab's visits.
     if (typeof navigator !== "undefined" && navigator.locks) {
@@ -25,20 +25,27 @@ export function createBrowserRecentSearchesStore(
   let queue = Promise.resolve(true);
 
   function publish(next: RecentSearchesSnapshot) {
+    // A focus or storage event can reach every retained browser pane. Keep
+    // the external-store snapshot when the ordered list is still current.
+    if (state.ready === next.ready && state.error === next.error &&
+        state.items.length === next.items.length &&
+        state.items.every((item, index) => item === next.items[index])) return;
     state = next;
     for (const listener of listeners) listener();
   }
 
-  function run(update?: (items: string[]) => string[]): Promise<boolean> {
-    queue = queue.then(() => withLock(async () => {
+  function run(update?: (items: string[]) => string[], share = false, event?: Event): Promise<boolean> {
+    queue = queue.then(async () => {
       const config = options();
-      // Read the authoritative collection before every edit, including edits
-      // made before the initial restore or after another tab changed history.
-      const current = await loadSavedBrowserItems(config);
-      const items = update ? await saveBrowserItems(config, update(current)) : current;
+      const read = (stillCurrent?: () => boolean) => withLock(async () => {
+        // Keep the entire read/edit/write under the cross-renderer lock.
+        const current = await loadSavedBrowserItems(config, stillCurrent);
+        return update ? saveBrowserItems(config, update(current)) : current;
+      });
+      const items = share && !update ? await restoreBrowserItems(config, event, read) : await read();
       publish({ items, ready: true, error: null });
       return true;
-    })).catch((error) => {
+    }).catch((error) => {
       publish({ ...state, error: error instanceof Error ? error.message : "Couldn’t save your recent searches. Try again." });
       return false;
     });
@@ -53,6 +60,7 @@ export function createBrowserRecentSearchesStore(
       return () => { listeners.delete(listener); };
     },
     refresh: () => run(),
+    refreshPanes: (event?: Event) => run(undefined, true, event),
     remember(input: string) {
       const search = recentSearchFromInput(input);
       return search ? run((items) => [search, ...items.filter((entry) => entry !== search)]) : Promise.resolve(true);

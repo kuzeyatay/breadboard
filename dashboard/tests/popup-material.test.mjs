@@ -34,7 +34,7 @@ test("custom dialogs share a crisp, unblurred Breadboard scrim", () => {
   assert.match(globals, /\.bb-modal-panel\s*\{/);
   for (const source of modalSources) {
     assert.match(source, /bb-modal-backdrop/);
-    assert.doesNotMatch(source, /backdrop-blur/);
+    assert.doesNotMatch(source, /bb-modal-backdrop[^"`]*backdrop-blur/);
   }
   assert.doesNotMatch(backdrop, /backdrop-filter:\s*blur\(/);
 });
@@ -48,16 +48,18 @@ test("popup actions keep the original soft Breadboard button treatment", () => {
 
 test("the invite panel uses the shared surface and action variants", () => {
   assert.match(profileClient, /neu-surface-raised rounded-2xl border/);
-  assert.match(profileClient, /neu-button-primary/);
   assert.match(profileClient, /neu-button shrink-0/);
 });
 
 test("fixed terminals stay beneath modal backdrops", () => {
+  const [dashboardTerminal, knowledgeTerminal] = terminalSources;
+  assert.match(knowledgeTerminal, /fixed inset-x-0 bottom-0 z-40 flex flex-col/);
+  // The Terminal's bottom dock sits in a full-window frame (DockFrame), and
+  // the frame is what stacks against the page.
+  assert.match(dashboardTerminal, /<DockFrame enabled=\{!drawerPresentation\}/);
+  assert.match(globals, /\.bb-terminal-dock-frame \{[^}]*position: fixed;[^}]*z-index: 40;/);
+  assert.match(dashboardTerminal, /bb-terminal-dock bb-neu-tray neu-surface-raised z-40 flex flex-col/);
   for (const source of terminalSources) {
-    assert.match(
-      source,
-      /fixed inset-x-0 bottom-0 z-40 flex flex-col/,
-    );
     assert.doesNotMatch(
       source,
       /fixed inset-x-0 bottom-0 z-50 flex flex-col/,

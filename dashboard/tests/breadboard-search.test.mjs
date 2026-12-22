@@ -37,7 +37,7 @@ test("search ranking prefers exact titles and requires every query term", () => 
   assert.equal(searchScore("Anything", "", ""), 0);
   assert.equal(searchScore("Anything", "", "%"), 0);
   assert.equal(searchPlaces("settings")[0].title, "Settings");
-  assert.equal(searchPlaces("terminal")[0].href, "/new-tab");
+  assert.equal(searchPlaces("terminal")[0].href, "/terminal");
   assert.deepEqual(searchPlaces("dashboard"), []);
   assert.deepEqual(searchPlaces("browser"), []);
   assert.match(searchSnippet(`${"introduction ".repeat(100)}Fourier transforms are useful`, "fourier"), /Fourier/);

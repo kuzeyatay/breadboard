@@ -201,7 +201,7 @@ test("an unavailable recovery directory prevents the overwrite", async () => {
   });
 });
 
-test("figure requests use the Garden agent instead of the single-note rewrite", () => {
+test("figure requests and explicit previews stay out of the automatic single-note rewrite", () => {
   const source = fs.readFileSync(new URL("../src/app/garden/garden-assistant.tsx", import.meta.url), "utf8");
   const start = source.indexOf("function wantsOpenMarkdownEdit(");
   const end = source.indexOf("\nfunction formatChatTime(", start);
@@ -213,6 +213,11 @@ test("figure requests use the Garden agent instead of the single-note rewrite", 
     "Add useful images from other markdowns",
     "Use a relevant chart in this note",
     "Append figures",
+    "Show me a preview of the changes to this Markdown before you save",
+    "Suggest how to rewrite the first paragraph of this note",
+    "Create a fresh revision proposal for this Markdown with reviewOnly set to true",
+    "Don't edit this file yet",
+    "/plan Rewrite the open Markdown note",
   ]) assert.equal(wantsEdit(request), false, request);
   assert.equal(wantsEdit("Fix the LaTeX in this markdown"), true);
   assert.equal(wantsEdit("Update tags in the open note"), true);
@@ -250,14 +255,14 @@ test("an edit cannot overwrite another save made during model generation", async
 
 test("the Garden edit branch keeps its reserved answer identity and cancels its HTTP request", async () => {
   const source = fs.readFileSync(new URL("../src/app/garden/garden-assistant.tsx", import.meta.url), "utf8");
-  const start = source.indexOf("      if (!knowledge && activeMarkdown && !selectedText && wantsOpenMarkdownEdit(text)");
+  const start = source.indexOf("      if (!deciding && !knowledge && activeMarkdown && !selectedText && wantsOpenMarkdownEdit(text)");
   const end = source.indexOf("\n      const signal = viewerSignal;", start);
   assert.ok(start > 0 && end > start);
   const js = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const signal = new AbortController().signal;
   let saved, updated;
   const dependencies = {
-    knowledge: false, activeMarkdown: { cluster: "physics", slug: "fields", content: "Old" }, selectedText: "", wantsOpenMarkdownEdit: () => true,
+    deciding: false, knowledge: false, activeMarkdown: { cluster: "physics", slug: "fields", content: "Old" }, selectedText: "", wantsOpenMarkdownEdit: () => true,
     text: "fix Markdown", pendingAttachments: [], nextMessages: [], model: "my-model", reasoningEffort: "ultra", turnSignal: signal,
     fetch: async (_url, init) => {
       assert.equal(init.signal, signal);

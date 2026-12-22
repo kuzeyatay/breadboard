@@ -6,6 +6,7 @@
 // Beyond the original rig, the face is expressive: lids that tilt like brows,
 // a happy lower lid, uneven eyes, and head squash-and-stretch. Feelings are clips built from those.
 import { STAGE_GESTURES, type BroskiGesture, type BroskiStage } from "./broski-stage.ts";
+import { pagePresented } from "../../../../lib/presented-work.ts";
 
 type Vec2 = [number, number];
 const deg = Math.PI / 180;
@@ -627,11 +628,15 @@ export function broskiSupported(): boolean { return sharedRenderer() !== null; }
 function tick(now: number) {
   const dt = last ? (now - last) / 1000 : 0;
   last = now;
-  const r = sharedRenderer();
+  // An Electron window can remain visible to Chromium underneath a tab.
+  // Keep the pose and theme in sync, but skip layout, WebGL and the canvas
+  // copy until the pane is incoming or visible (including either split pane).
+  const r = pagePresented() ? sharedRenderer() : null;
   for (const it of instances) {
     it.engine.step(dt);
-    if (!it.visible || !r) continue;
+    if (!it.visible) continue;
     const darkness = it.darkSpring.step(it.dark, Math.min(dt, 0.05), 9);
+    if (!r) continue;
     const dpr = window.devicePixelRatio || 1;
     const W = Math.max(1, Math.round(it.canvas.clientWidth * dpr)), H = Math.max(1, Math.round(it.canvas.clientHeight * dpr));
     if (it.canvas.width !== W || it.canvas.height !== H) { it.canvas.width = W; it.canvas.height = H; }
@@ -643,9 +648,13 @@ function tick(now: number) {
 }
 
 export function registerBroski(it: BroskiInstance): () => void {
+  // This observer tracks one canvas. A fast scroll can deliver both transitions at once.
+  const io = new IntersectionObserver(entries => { it.visible = entries.at(-1)?.isIntersecting === true; });
+  io.observe(it.canvas);
   instances.add(it);
   if (!frame) frame = requestAnimationFrame(tick);
   return () => {
+    io.disconnect();
     instances.delete(it);
     if (!instances.size && frame) { cancelAnimationFrame(frame); frame = 0; last = 0; }
   };

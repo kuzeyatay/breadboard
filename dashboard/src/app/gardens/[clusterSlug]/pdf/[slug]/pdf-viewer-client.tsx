@@ -465,7 +465,7 @@ export default function PdfViewerClient({
 
   const identity = documentIdentity || pdfUrl;
   usePublishGardenPdfView(framed && documentReady && pageReady, documentTitle || browserTitle || title,
-    pageNumber, pageCount, containerRef, pdfDocumentRef);
+    pageNumber, pageCount, containerRef, pdfDocumentRef, !sourceUrl ? documentSlug : undefined);
 
   const saveQueue = useMemo(() => pdfSaveQueue(pdfUrl, title, fileRevision), [pdfUrl, title, fileRevision]);
   useTabLifecycle(viewerUserId && Number.isSafeInteger(viewerUserId) && viewerUserId > 0 &&
@@ -1732,7 +1732,7 @@ export default function PdfViewerClient({
               if (!readOnly) void saveEditedPdfToServer();
               startNavigationProgress();
               if (hasHistory) router.back();
-              else router.push(clusterSlug ? `/gardens/${encodeURIComponent(clusterSlug)}` : "/new-tab");
+              else router.push(clusterSlug ? `/gardens/${encodeURIComponent(clusterSlug)}` : "/terminal");
             }}
             items={[
               ...(clusterSlug ? [GARDENS, { label: clusterName || clusterSlug, href: `/gardens/${encodeURIComponent(clusterSlug)}` }] : []),

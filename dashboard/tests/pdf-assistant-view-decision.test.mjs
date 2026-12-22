@@ -18,6 +18,17 @@ const source = readFileSync(
 const compiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS },
 }).outputText;
+
+test("the view planner sees one bounded reading including a footnote, even on a long thread", () => {
+  const text = "Definition. " + "Long paragraph ".repeat(1_500) + "Diagram in the margin.";
+  const messages = decision.pdfViewDecisionMessages({ question: "Can you explain the margin note?",
+    title: "lesson", pageNumber: 97, pageText: text.replace(/ /g, "\n"), sourcePageText: text,
+    history: Array.from({length: 6}, () => ({role: "assistant", content: text})) });
+  const data = JSON.parse(messages[1].content);
+  assert.equal(data.currentPageText, "");
+  assert.match(data.originalGardenPageText, /^Definition\.[\s\S]*Diagram in the margin\.$/);
+  assert.ok(messages[1].content.length < 6_000);
+});
 function route({ raw = '{"captureView":false}', authError, modelError, gardenError, savedPages } = {}) {
   const calls = [];
   const modules = {

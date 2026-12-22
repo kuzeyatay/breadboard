@@ -24,11 +24,48 @@ export type BuildTimeTrieData = QuartzPluginData & {
   filePath: string
 }
 
+// Build once for the current parse context. The first occurrence of a
+// slug determines order. Distinct paths ending in the same name make
+// unqualified links ambiguous, even if they belong to the same Garden.
+export class SlugIndex {
+  private readonly paths = new Set<FullSlug>()
+  private readonly names = new Map<string, FullSlug | null>()
+
+  constructor(readonly slugs: FullSlug[]) {
+    let write = 0
+    for (const slug of slugs) {
+      if (this.insert(slug)) slugs[write++] = slug
+    }
+    slugs.length = write
+  }
+
+  private insert(slug: FullSlug) {
+    if (this.paths.has(slug)) return false
+    this.paths.add(slug)
+    const name = slug.slice(slug.lastIndexOf("/") + 1)
+    this.names.set(name, this.names.has(name) ? null : slug)
+    return true
+  }
+
+  add(slug: FullSlug) {
+    if (this.insert(slug)) this.slugs.push(slug)
+  }
+
+  has(slug: FullSlug) {
+    return this.paths.has(slug)
+  }
+
+  unique(name: string) {
+    return this.names.get(name)
+  }
+}
+
 export interface BuildCtx {
   buildId: string
   argv: Argv
   cfg: QuartzConfig
   allSlugs: FullSlug[]
+  slugIndex?: SlugIndex
   allFiles: FilePath[]
   trie?: FileTrieNode<BuildTimeTrieData>
   incremental: boolean
@@ -57,4 +94,4 @@ export function trieFromAllFiles(allFiles: QuartzPluginData[]): FileTrieNode<Bui
   return trie
 }
 
-export type WorkerSerializableBuildCtx = Omit<BuildCtx, "cfg" | "trie" | "treeSpill">
+export type WorkerSerializableBuildCtx = Omit<BuildCtx, "cfg" | "trie" | "treeSpill" | "slugIndex">

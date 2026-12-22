@@ -1,8 +1,8 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { Readable } from "node:stream";
 import { net, type Session } from "electron";
 
-export const BROWSER_SOURCE_MAX_BYTES = 64 * 1024 * 1024;
 export const BROWSER_SOURCE_TIMEOUT_MS = 90_000;
 
 function webUrl(value: unknown): URL {
@@ -89,7 +89,9 @@ function requestBrowserSource(session: Session, url: string, credentials: "inclu
         request.abort();
         return;
       }
-      let size = 0;
+      // Electron types expose only the events. Pause the underlying Node
+      // readable while the bridge is waiting for the Garden to consume bytes.
+      const readable = response instanceof Readable ? response : undefined;
       const stream = new ReadableStream<Uint8Array>({
         start(sink) {
           controller = sink;
@@ -98,11 +100,11 @@ function requestBrowserSource(session: Session, url: string, credentials: "inclu
           response.on("end", () => { if (!finished) { finished = true; signal.removeEventListener("abort", abort); sink.close(); } });
           response.on("data", chunk => {
             if (finished) return;
-            size += chunk.length;
-            if (size > BROWSER_SOURCE_MAX_BYTES) { fail(new Error("The browser file exceeds the 64 MiB download limit.")); return; }
-            sink.enqueue(new Uint8Array(chunk));
+            sink.enqueue(chunk);
+            if (sink.desiredSize === 0) readable?.pause();
           });
         },
+        pull() { readable?.resume(); },
         cancel() { finished = true; signal.removeEventListener("abort", abort); request.abort(); },
       });
       resolve(new Response(stream, { status: response.statusCode, headers }));
@@ -144,7 +146,7 @@ export async function fetchBrowserSource(
       // preview only after the signed-in request has identified the file;
       // module item ids are not file ids. Keep this in the original session
       // and origin, preserve access query parameters, and let /download go
-      // through the same redirect, byte-limit and tab-lifetime checks.
+      // through the same redirect and tab-lifetime checks.
       if (mime !== "application/json" && current.origin === new URL(pageUrl).origin &&
           /^\/(?:courses\/[0-9]+\/)?files\/[0-9]+(?:\/preview)?\/?$/.test(current.pathname)) {
         current = new URL(current);
@@ -154,10 +156,6 @@ export async function fetchBrowserSource(
         continue;
       }
       throw new Error("The link returned a page instead of a file. Use the page's download link and check that you are signed in.");
-    }
-    if (Number(response.headers.get("content-length")) > BROWSER_SOURCE_MAX_BYTES) {
-      await response.body?.cancel();
-      throw new Error("The browser file exceeds the 64 MiB download limit.");
     }
     return { response, filename: browserSourceFilename(response.headers.get("content-disposition"), current) };
   }

@@ -53,6 +53,23 @@
 .icon { position: relative; display: grid; width: 32px; height: 32px; flex: none; place-items: center; color: #94a7b6; }
 .icon img { position: absolute; inset: 0; width: 32px; height: 32px; object-fit: contain; }
 .icon:has(img:not([hidden])) > svg { visibility: hidden; }
+.badge {
+  position: absolute;
+  right: -5px;
+  bottom: -3px;
+  max-width: 42px;
+  min-width: 14px;
+  padding: 0 3px;
+  overflow: hidden;
+  border: 1px solid #13181e;
+  border-radius: 5px;
+  background: #a8c7fa;
+  color: #10233c;
+  font: 600 10px/13px "Segoe UI", Arial, sans-serif;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .pipIcon { color: #87b9ef; }
 .shieldIcon { color: #86d6a4; }
 .toggle { position: relative; width: 26px; height: 16px; flex: none; border-radius: 10px; background: #64676d; }

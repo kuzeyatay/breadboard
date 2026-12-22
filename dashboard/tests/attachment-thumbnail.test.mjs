@@ -3,6 +3,63 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { build } from "esbuild";
+import { createThumbnailCache } from "../src/app/components/attachment-thumbnail-cache.ts";
+
+test("idle thumbnail budget protects pending work, mounted cards and recently reused previews", async () => {
+  const acquire = createThumbnailCache(1024, 2);
+  const image = async () => ({ kind: "image", src: "A".repeat(150) });
+  const waiting = Promise.withResolvers();
+  const first = acquire("upload", () => waiting.promise);
+  first.release();
+  const idle = async key => {
+    const item = acquire(key, image);
+    await item.promise;
+    item.release();
+    return item;
+  };
+  const mounted = acquire("mounted", image);
+  const a = await idle("A");
+  const b = await idle("B");
+  assert.equal((await idle("A")).promise, a.promise);
+  await idle("C");
+  assert.notEqual((await idle("B")).promise, b.promise);
+  assert.equal((await idle("mounted")).promise, mounted.promise);
+  const second = acquire("upload", image);
+  assert.equal(second.promise, first.promise);
+  waiting.resolve({ kind: "image", src: "A".repeat(1024) });
+  await second.promise;
+  assert.equal((await idle("upload")).promise, second.promise);
+  second.release();
+  assert.notEqual((await idle("upload")).promise, second.promise);
+  mounted.release();
+  mounted.release();
+});
+
+test("count, text and sheet estimates bound inactive previews and failed previews retry", async () => {
+  const acquire = createThumbnailCache(1024, 1);
+  const small = async () => ({ kind: "none" });
+  const first = acquire("one", small);
+  const second = acquire("two", small);
+  await Promise.all([first.promise, second.promise]);
+  first.release();
+  second.release();
+  assert.notEqual(acquire("one", small).promise, first.promise);
+  for (const value of [
+    { kind: "lines", lines: [{ text: "Ω".repeat(500) }] },
+    { kind: "sheet", rows: [["Ω".repeat(500)]] },
+  ]) {
+    const item = acquire(value.kind, async () => value);
+    item.release();
+    await item.promise;
+    assert.notEqual(acquire(value.kind, small).promise, item.promise);
+  }
+  const failed = acquire("retry", async () => { throw Error("offline"); });
+  assert.deepEqual(await failed.promise, { kind: "none" });
+  const retry = acquire("retry", small);
+  failed.release();
+  assert.notEqual(retry.promise, failed.promise);
+  assert.equal(acquire("retry", small).promise, retry.promise);
+});
 
 // Use the private thumbnail builders directly, leaving their React surface and
 // the full PDF viewer out of this fixture.

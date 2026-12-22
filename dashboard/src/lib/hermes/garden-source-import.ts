@@ -107,11 +107,17 @@ export async function importGardenDocument(context: GardenSourceImportContext, f
   const digest = hash.digest("hex");
   const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
   const stem = file.name.slice(0, -(extension.length + 1));
-  const defaultVlm = /^(png|jpe?g|webp)$/.test(extension);
+  const legacyVlm = /^(png|jpe?g|webp)$/.test(extension);
+  // PDFs and ZIPs are read with local OCR by default as well, but only where the
+  // upload panel would offer it: without the model every page would come back empty.
+  const defaultVlm = legacyVlm || (options.parseWithVlm === undefined && /^(pdf|zip)$/.test(extension) &&
+    await import("../vlm-ocr/availability.ts").then(m => m.vlmOcrAvailability()).then(a => a.available, () => false));
   const defaultAnydoc = extension !== "pdf" && Boolean(anydocFormatForExtension(extension));
   const parsing = { parseWithVlm: options.parseWithVlm ?? defaultVlm, parseWithAnydoc: options.parseWithAnydoc ?? defaultAnydoc };
   // Preserve existing default imports, but never reuse a different parser run.
-  const parserKey = parsing.parseWithVlm === defaultVlm && parsing.parseWithAnydoc === defaultAnydoc
+  // Keys stay relative to the pre-OCR defaults, so a text-only run made before
+  // PDFs defaulted to OCR is never returned for an OCR import.
+  const parserKey = parsing.parseWithVlm === legacyVlm && parsing.parseWithAnydoc === defaultAnydoc
     ? "" : `-parse-${Number(parsing.parseWithVlm)}${Number(parsing.parseWithAnydoc)}`;
   // An old successful ZIP job may have indexed only text files. Let the
   // document worker upgrade that source once, even for an identical upload.
@@ -179,8 +185,7 @@ export async function importGardenMediaFile(context: GardenSourceImportContext, 
   if (file.size > deps.config.maxUploadBytes) throw new Error("Media file exceeds the Garden upload limit.");
   const form = new FormData();
   form.set("media", file);
-  const request = new Request("http://breadboard.internal/media", { method: "POST", body: form });
-  return { ...mediaImportResult(await handleCreateVideoTranscription(deps, context.clusterSlug, request)), filename: file.name };
+  return { ...mediaImportResult(await handleCreateVideoTranscription(deps, context.clusterSlug, form)), filename: file.name };
 }
 
 async function importMedia(context: GardenSourceImportContext, url: string, kind: "audio" | "video", title: string) {
@@ -206,7 +211,7 @@ export interface GardenSourceImportDependencies {
   pdf(context: GardenSourceImportContext, url: string, title: string, options?: GardenDocumentParseOptions): Promise<unknown>;
   media(context: GardenSourceImportContext, url: string, kind: "audio" | "video", title: string): Promise<unknown>;
   attachment?(context: GardenSourceImportContext, args: Record<string, unknown>): Promise<GardenAttachmentSource>;
-  browser?(context: GardenSourceImportContext, url: string): Promise<GardenAttachmentSource>;
+  browser?: typeof import("./garden-browser-source.ts").withGardenBrowserSource;
   document?(context: GardenSourceImportContext, file: File, sourceLabel?: string, options?: GardenDocumentParseOptions): Promise<unknown>;
   mediaFile?(context: GardenSourceImportContext, file: File): Promise<unknown>;
 }
@@ -234,10 +239,7 @@ export async function importGardenSource(context: GardenSourceImportContext, arg
   if (browser && (typeof args.url !== "string" || !args.url || args.url.length > 4096 || hasSelector)) {
     throw new Error("Browser imports require an exact file URL from the linked page, without an attachment selector.");
   }
-  if (browser || args.url === undefined) {
-    const { file, kind } = browser
-      ? await (deps.browser ?? (await import("./garden-browser-source.ts")).resolveGardenBrowserSource)(context, args.url as string)
-      : await (deps.attachment ?? (await import("./garden-attachment-source.ts")).resolveGardenAttachment)(context, args);
+  const importFile = async ({ file, kind }: GardenAttachmentSource) => {
     if (args.kind !== undefined && args.kind !== kind && !(args.kind === "document" && kind === "pdf")) {
       throw new Error(`This file is ${kind}; omit kind to infer it from the original file.`);
     }
@@ -246,6 +248,14 @@ export async function importGardenSource(context: GardenSourceImportContext, arg
       ? await (deps.mediaFile ?? importGardenMediaFile)(context, file)
       : await (deps.document ?? importGardenDocument)(context, file, file.name, options);
     return { ...(data as Record<string, unknown>), kind, title, filename: file.name };
+  };
+  if (browser) {
+    const withSource = deps.browser ?? (await import("./garden-browser-source.ts")).withGardenBrowserSource;
+    return withSource(context, args.url as string, importFile);
+  }
+  if (args.url === undefined) {
+    const resolve = deps.attachment ?? (await import("./garden-attachment-source.ts")).resolveGardenAttachment;
+    return importFile(await resolve(context, args));
   }
   const kind: GardenSourceKind = sourceKind(args.kind);
   const url = publicSourceUrl(args.url);

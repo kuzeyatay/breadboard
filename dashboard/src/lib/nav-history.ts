@@ -177,8 +177,8 @@ export function consumeBackTo(href: string): void {
 }
 
 const LABELS: Array<{ match: RegExp; label: string }> = [
-  { match: /^\/new-tab(?:\/|$)/, label: 'Back to Terminal' },
-  { match: /^\/dashboard(?:\/|$)/, label: 'Back to dashboard' },
+  // /new-tab and /dashboard are the Terminal's old addresses, still in older trails.
+  { match: /^\/(?:terminal|new-tab|dashboard)(?:\/|$)/, label: 'Back to Terminal' },
   { match: /^\/plan(?:\/|$)/, label: 'Back to Plan' },
   { match: /^\/buzz(?:\/|$)/, label: 'Back to Organization' },
   { match: /^\/browser(?:\/|$)/, label: 'Back to Browser' },

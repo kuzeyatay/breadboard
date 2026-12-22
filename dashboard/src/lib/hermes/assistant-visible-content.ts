@@ -36,5 +36,6 @@ export function assistantVisibleContent(
   message?: AssistantHandoffMessage,
 ): string {
   if (message && assistantHandoffContent({ ...message, content })) return "";
+  if (message?.interrupted && content.trim() === "(stopped)") return "";
   return content.trim() ? content : "";
 }

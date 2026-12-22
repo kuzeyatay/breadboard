@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronLeft } from "lucide-react";
 import SkillAccessReview from "./skill-access-review";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -167,7 +168,7 @@ export default function SkillCreatorPanel({ runtimeSessionId, onBack, onInstalle
   if (installedToken) {
     return (
       <section className="p-3" aria-label="Skill created">
-        <button type="button" onClick={onBack} className="text-xs font-medium text-[var(--botanical)]">← Back to skills</button>
+        <button type="button" onClick={onBack} className="text-xs font-medium text-[var(--botanical)]"><ChevronLeft className="inline" size="1em" aria-hidden="true" /> Back to skills</button>
         <h3 className="mt-3 text-sm font-semibold text-[var(--ink-heading)]">Skill installed</h3>
         <p className="mt-2 text-xs text-[var(--ink)]">Select it from My skills or type <span className="font-mono font-medium text-[var(--chat-link)]">/{installedToken}</span> in your next message.</p>
         <button
@@ -184,7 +185,7 @@ export default function SkillCreatorPanel({ runtimeSessionId, onBack, onInstalle
   return (
     <section className="p-3" aria-label="Create a skill">
       <div className="flex items-center justify-between gap-3">
-        <button type="button" disabled={busy || drafting} onClick={onBack} className="text-xs font-medium text-[var(--botanical)] focus-visible:outline-2 focus-visible:outline-[var(--botanical)]">← Back to skills</button>
+        <button type="button" disabled={busy || drafting} onClick={onBack} className="text-xs font-medium text-[var(--botanical)] focus-visible:outline-2 focus-visible:outline-[var(--botanical)]"><ChevronLeft className="inline" size="1em" aria-hidden="true" /> Back to skills</button>
       </div>
       <h3 className="mt-3 text-sm font-semibold text-[var(--ink-heading)]">Create a skill</h3>
       <p className="mt-1 text-xs text-[var(--ink-muted)]">

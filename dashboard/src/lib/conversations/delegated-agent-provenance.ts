@@ -17,8 +17,9 @@ import type {
   VerificationSummary,
 } from "../hermes/evidence.ts";
 
-const CONTINUATION_MARKER =
-  /<!--\s*agent-launch-result:([A-Za-z0-9_.:-]{1,128})\s*-->/gu;
+import { agentLaunchContinuationIds } from "./continuation-marker.ts";
+
+export { agentLaunchContinuationIds };
 
 export interface DelegatedProvenanceMessage {
   client_message_id: string;
@@ -43,16 +44,6 @@ function parseMetadata(message: DelegatedProvenanceMessage): Record<string, unkn
   } catch {
     return {};
   }
-}
-
-/** Stable worker ids named by a hidden model-to-model hand-back. */
-export function agentLaunchContinuationIds(content: string): string[] {
-  const ids: string[] = [];
-  for (const match of content.matchAll(CONTINUATION_MARKER)) {
-    const id = match[1];
-    if (id && !ids.includes(id)) ids.push(id);
-  }
-  return ids;
 }
 
 function storedExternalAgentCall(value: unknown): ExternalAgentCall | null {

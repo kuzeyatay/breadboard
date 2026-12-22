@@ -521,7 +521,7 @@ function read(relative) {
 
 test('every chat that takes attachments stores a 3D file instead of extracting it', () => {
   // Three surfaces share extractChatAttachments; the Garden workspace has its
-  // own loop and has to reach the same path explicitly.
+  // shares that same path now.
   assert.match(
     read('src/lib/chat-attachments.ts'),
     /const modelFormat = modelAttachmentFormat\(file\.name\);\s+if \(modelFormat\) \{\s+attachments\.push\(await attachModelFile/,
@@ -529,7 +529,7 @@ test('every chat that takes attachments stores a 3D file instead of extracting i
   const workspace = read('src/app/gardens/[clusterSlug]/workspace-client.tsx');
   assert.match(
     workspace,
-    /const modelFormat = modelAttachmentFormat\(file\.name\);\s+if \(modelFormat\) \{\s+results\.push\(await attachModelFile/,
+    /await extractChatAttachments\(files,/,
   );
   // ...and its picker has to offer them.
   assert.match(workspace, /accept=\{CHAT_ATTACHMENT_ACCEPT\}/);
@@ -573,6 +573,6 @@ test('the CAD viewer keeps its measured, millimetre, single-colour presentation'
 test('deleting a conversation takes its stored models with it', () => {
   assert.match(
     read('src/lib/conversations/store.ts'),
-    /removeConversationModelBlobs\(conversation\.id, database\);[\s\S]{0,200}?database\.prepare\("DELETE FROM conversations/,
+    /removeConversationModelBlobs\(conversation\.id, database\);[\s\S]{0,400}?database\.prepare\("DELETE FROM conversations/,
   );
 });

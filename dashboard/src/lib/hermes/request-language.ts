@@ -115,7 +115,7 @@ function directObject(target: string): string {
   return (boundary < 0 ? object : object.slice(0, boundary)).trim();
 }
 
-export function requestedActions(value: string): RequestedAction[] {
+export function requestedActions(value: string, extraHead?: RegExp): RequestedAction[] {
   const protectedText = protectLiterals(requestProse(value).slice(0, 8_000));
   const actions: RequestedAction[] = [];
   // Unlike splitting at every period, this preserves filenames and decimals.
@@ -147,7 +147,9 @@ export function requestedActions(value: string): RequestedAction[] {
         clause = clause.replace(NEGATION, "");
       }
       if (QUESTION.test(clause)) inheritedDiscussion = true;
-      const head = clause.match(HEAD);
+      // A caller may recognize additional imperative heads locally without
+      // widening other routers or changing how the target is interpreted.
+      const head = clause.match(HEAD) ?? (extraHead && clause.match(extraHead));
       if (head && !inheritedNegation && !inheritedDiscussion && !subordinate) {
         const target = clause.slice(head[0].length).trim();
         actions.push({

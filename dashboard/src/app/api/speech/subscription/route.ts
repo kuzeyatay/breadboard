@@ -23,7 +23,8 @@ export async function POST(request: Request) {
     // aborted fetch loses its new session ID and leaves the bridge slot busy.
     const response = await subscriptionBridge(userId, "sessions", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sdp: body.sdp, mode: body.mode, voice: settings.openaiVoice, language }),
+      body: JSON.stringify({ sdp: body.sdp, mode: body.mode, voice: settings.openaiVoice, language,
+        ...(body.mode !== "speak" && body.dictation === true ? { dictation: true } : {}) }),
     });
     const session = await response.json();
     if (request.signal.aborted) {

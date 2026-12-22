@@ -3,6 +3,7 @@
 // --depth-trial keeps pausing hidden work in both arms and tests only the WebGL2 depth attachments.
 // --low-end-trial uses separate matched Electron launches, with the same drawing settings.
 // --renderer-trial=limit-six-small-heap-low-end repeats the tab residency policy.
+// --stages runs additional instrumented draws after the normal measurements.
 import { compareTrials, glassPairPlan, glassRendererFlags } from "./timing.mjs";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -19,14 +20,22 @@ if (!destination || destination.startsWith("--")) throw Error("Provide a destina
 const out = path.resolve(destination);
 if (fs.existsSync(out)) throw Error("Use a new report path");
 let rendererTrial;
+let painterSource;
 for (const option of options) {
+  if (option.startsWith("--painter-control=")) {
+    if (painterSource !== undefined) throw Error("Provide only one control painter");
+    const file = path.resolve(option.slice("--painter-control=".length));
+    if (path.basename(file) !== "ambient-canvas.tsx") throw Error("Use a saved ambient-canvas.tsx as the control");
+    painterSource = fs.readFileSync(file, "utf8");
+    continue;
+  }
   if (option.startsWith("--renderer-trial=")) {
     if (rendererTrial || options.includes("--low-end-trial")) throw Error("Select only one renderer trial");
     rendererTrial = option.slice("--renderer-trial=".length);
     glassRendererFlags(rendererTrial, true);
     continue;
   }
-  if (!["--control-only", "--unified", "--strict", "--warmup", "--depth-trial", "--low-end-trial", "--theme=light", "--theme=dark"].includes(option) && !/^--(?:pairs|cycles|duration-ms)=\d+$/.test(option)) {
+  if (!["--control-only", "--unified", "--strict", "--warmup", "--depth-trial", "--low-end-trial", "--theme=light", "--theme=dark", "--stages"].includes(option) && !/^--(?:pairs|cycles|duration-ms)=\d+$/.test(option)) {
     throw Error("Unknown option " + option);
   }
 }
@@ -36,6 +45,8 @@ function integer(name, fallback, min, max) {
   return value;
 }
 const config = {
+  stages: options.includes("--stages"),
+  painterTrial: painterSource !== undefined,
   warmup: options.includes("--warmup"),
   depthTrial: options.includes("--depth-trial"),
   lowEndTrial: !!rendererTrial || options.includes("--low-end-trial"),
@@ -49,6 +60,9 @@ const config = {
   durationMs: integer("duration-ms", 4000, 1000, 30000),
 };
 if (config.cycles && !config.unified) throw Error("--cycles needs a unified guest");
+if (config.painterTrial && (!config.unified || !config.warmup || config.depthTrial || config.lowEndTrial || config.controlOnly)) {
+  throw Error("Use --painter-control with --unified --warmup and no other trial");
+}
 if (config.lowEndTrial && (!config.unified || !config.warmup || config.controlOnly || config.depthTrial ||
     new Set(config.themes).size !== config.themes.length)) {
   throw Error("Use --low-end-trial with --unified --warmup and no other trial");
@@ -68,6 +82,11 @@ try {
   }
   fs.writeFileSync(path.join(scratch, "fixture.css"), css);
   fs.writeFileSync(path.join(scratch, "fixture.js"), js);
+  if (config.painterTrial) {
+    const control = await buildTerminalGlassFixture({ painterSource });
+    if (control.css !== css) throw Error("Painter control changed the fixture CSS");
+    fs.writeFileSync(path.join(scratch, "control.js"), control.js);
+  }
   fs.writeFileSync(path.join(scratch, "fixture.html"), '<!doctype html><html><head><link rel="stylesheet" href="fixture.css"></head><body><div id="root"></div></body></html>');
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
@@ -75,6 +94,10 @@ try {
   async function record(settings) {
     fs.writeFileSync(path.join(scratch, "config.json"), JSON.stringify(settings));
     const args = [path.join(import.meta.dirname, "record.mjs"), scratch];
+    if (config.painterTrial) {
+      const { MemorySaver } = createRequire(import.meta.url)("../../../desktop/dist/main/memory-saver.js");
+      args.push(...new MemorySaver(scratch, []).launchArgs());
+    }
     if (settings.lowEndTrial) args.push(...glassRendererFlags(settings.rendererTrial ?? "low-end", settings.arm === "candidate"));
     const child = spawn(electron, args, { windowsHide: true, stdio: "inherit", env });
     const [code] = await once(child, "exit");

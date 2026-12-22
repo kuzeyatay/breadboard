@@ -11,7 +11,12 @@
 // place. `tests/classroom-agent.test.mjs` reads the clone and asserts these
 // routes and fields still exist.
 
+import { readRuntimeResponseJson, RuntimeResponseFormatError } from "../runtime-response-json.ts";
+
 const REQUEST_TIMEOUT_MS = 30_000;
+const MAX_JOB_BYTES = 8 * 1024 * 1024;
+const MAX_CLASSROOM_BYTES = 64 * 1024 * 1024;
+const MAX_ERROR_BYTES = 16 * 1024;
 
 export interface ClassroomJobRequest {
   requirement: string;
@@ -63,8 +68,14 @@ function count(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
-async function envelope(response: Response): Promise<Record<string, unknown>> {
-  const body = record(await response.json().catch(() => ({})));
+async function envelope(response: Response, maximumBytes = MAX_JOB_BYTES): Promise<Record<string, unknown>> {
+  let body: Record<string, unknown>;
+  try {
+    body = record(await readRuntimeResponseJson(response, response.ok ? maximumBytes : MAX_ERROR_BYTES, "OpenMAIC"));
+  } catch (error) {
+    if (response.ok || !(error instanceof RuntimeResponseFormatError)) throw error;
+    body = {};
+  }
   if (!response.ok || body.success === false) {
     const message =
       text(body.error) ||
@@ -161,6 +172,7 @@ export async function readClassroom(
         await request(`${baseUrl}/api/classroom?id=${encodeURIComponent(classroomId)}`, {
           cache: "no-store",
         }),
+        MAX_CLASSROOM_BYTES,
       )
     ).classroom,
   );

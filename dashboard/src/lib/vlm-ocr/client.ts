@@ -12,8 +12,9 @@ import { hasTailRepetition } from "./repetition.ts";
 
 export interface VlmOcrPageResult {
   text: string;
-  /** True when generation was cut short because the tail started repeating. */
+  /** True when the model hit its token limit or its output began repeating. */
   earlyStopped: boolean;
+  tokenLimitReached?: boolean;
 }
 
 const REPETITION_FIRST_CHECK_CHARS = 4_000;
@@ -136,18 +137,34 @@ export function resetVlmOcrModelCache(): void {
   cachedModelId = null;
 }
 
+function decodePageEvent(payload: string) {
+  let event: {
+    error?: unknown;
+    choices?: Array<{ delta?: { content?: unknown }; finish_reason?: unknown }>;
+  };
+  try {
+    event = JSON.parse(payload);
+  } catch {
+    throw new VlmOcrRequestError("The OCR server sent an incomplete page event.");
+  }
+  if (!event || event.error || !Array.isArray(event.choices)) {
+    throw new VlmOcrRequestError("The OCR server did not return a valid page event.");
+  }
+  // Empty choices can accompany usage statistics.
+  const choice = event.choices[0];
+  const reason = choice?.finish_reason;
+  if (reason != null && reason !== "stop" && reason !== "length") {
+    throw new VlmOcrRequestError("The model stopped before it could finish the OCR page.", 422);
+  }
+  const content = choice?.delta?.content;
+  return { text: typeof content === "string" ? content : "", reason, hasChoice: !!choice };
+}
+
 /** Extract the text delta from one `data:` payload of an SSE stream. */
 export function streamDeltaText(payload: string): string {
   if (!payload || payload === "[DONE]") return "";
-  try {
-    const event = JSON.parse(payload) as {
-      choices?: Array<{ delta?: { content?: unknown } }>;
-    };
-    const content = event?.choices?.[0]?.delta?.content;
-    return typeof content === "string" ? content : "";
-  } catch {
-    return "";
-  }
+  try { return decodePageEvent(payload).text; }
+  catch { return ""; }
 }
 
 /**
@@ -220,6 +237,7 @@ export async function runVlmOcrPage({
     }
 
     reader = response.body.getReader();
+    const streamed = /^text\/event-stream\b/i.test(response.headers.get("content-type") ?? "");
     const decoder = new TextDecoder();
     const parts: string[] = [];
     let buffer = "";
@@ -228,6 +246,8 @@ export async function runVlmOcrPage({
     let accumulated = 0;
     let nextCheckAt = REPETITION_FIRST_CHECK_CHARS;
     let earlyStopped = false;
+    let tokenLimitReached = false;
+    let receivedChoice = false;
 
     while (true) {
       const { done, value } = await readWithAbort(reader.read(), controller.signal);
@@ -248,11 +268,19 @@ export async function runVlmOcrPage({
           completed = true;
           break;
         }
-        const piece = streamDeltaText(payload);
-        if (!piece) continue;
-        parts.push(piece);
-        repetitionTail += piece;
-        accumulated += piece.length;
+        if (!payload) continue;
+        const event = decodePageEvent(payload);
+        receivedChoice ||= event.hasChoice;
+        if (event.text) {
+          parts.push(event.text);
+          repetitionTail += event.text;
+          accumulated += event.text.length;
+        }
+        if (event.reason) {
+          tokenLimitReached = event.reason === "length";
+          completed = true;
+          break;
+        }
       }
       if (!completed && buffer.length > MAX_EVENT_CHARS) {
         throw new VlmOcrRequestError("The OCR response contains an oversized event.");
@@ -266,10 +294,18 @@ export async function runVlmOcrPage({
           break;
         }
       }
-      if (completed || done) break;
+      if (completed || done) {
+        // A recycled llama-server can drop the stream between two valid
+        // deltas. Only unframed, single-response adapters may end at EOF.
+        if (!receivedChoice || (streamed && !completed)) {
+          throw new VlmOcrRequestError("The OCR stream ended before the page was complete.");
+        }
+        break;
+      }
     }
 
-    return { text: parts.join(""), earlyStopped };
+    const text = parts.join("");
+    return tokenLimitReached ? { text, earlyStopped: true, tokenLimitReached } : { text, earlyStopped };
   } catch (error) {
     signal?.throwIfAborted();
     if (error instanceof VlmOcrRequestError) throw error;

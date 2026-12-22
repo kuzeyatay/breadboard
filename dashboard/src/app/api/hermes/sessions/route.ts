@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { DECISIONS_MODEL } from "@/lib/ai-models";
 import { ensurePrimaryConversation } from "@/lib/conversations/primary.ts";
 import { botsStore } from "@/lib/bots/server.ts";
 import { CODE_ORIGIN_LABEL } from "@/lib/conversations/origin-label.ts";
@@ -79,7 +80,7 @@ function parseInitialTurn(
     // browser-owned provider response body. Keep the mode with the durable
     // placeholder so a reload cannot accidentally change which runtime owns
     // the already-submitted prompt.
-    agentMode: turn.voice === true || turn.agentMode !== false,
+    agentMode: turn.model !== DECISIONS_MODEL && (turn.voice === true || turn.agentMode !== false),
     ...(turn.voice === true ? { voice: true } : {}),
     ...(typeof turn.model === "string" && turn.model.trim()
       ? { model: turn.model.trim().slice(0, 240) }
@@ -101,6 +102,7 @@ function parseInitialTurn(
     surface: context.surface,
     content: requireString(turn.text, "initialTurn.text", 100_000),
     metadata: {
+      ...(turn.model === DECISIONS_MODEL ? { decisionTurn: true } : {}),
       activeGardenSlug: context.activeGardenSlug,
       activePageSlug: context.activePageSlug,
       attachmentNames: attachments.map((attachment) => attachment.name),

@@ -41,7 +41,7 @@ export interface SubscriptionVoice {
   hold?(held: boolean): void;
   /** Open the muted output reader while the host is preparing an answer. */
   prepareSpeaker(): Promise<void>;
-  finishTranscript(options?: { settleFinal?: boolean }): Promise<string>;
+  finishTranscript(options?: { settleFinal?: boolean; lastAudioAt?: number }): Promise<string>;
   speak(spoken: string, play?: boolean, onProgress?: (progress: number) => void, readingOptions?: { conversation?: boolean }): Promise<void>;
   capture(): Promise<Blob>;
   transcribeFile(file: Blob): Promise<string>;
@@ -101,7 +101,7 @@ export async function releaseSubscriptionVoice(voice: SubscriptionVoice, reusabl
 
 export async function connectSubscriptionVoice(options: SubscriptionVoiceOptions = {}): Promise<SubscriptionVoice> {
   const mode = options.mode ?? (options.microphone ? 'conversation' : 'speak');
-  const prepared = !options.capture && preloader.has(mode) ? await preloader.take(mode, options.signal) : undefined;
+  const prepared = !options.capture && !options.inputOnly && preloader.has(mode) ? await preloader.take(mode, options.signal) : undefined;
   if (!prepared) {
     // Foreground audio may have just cleared this page's preloads. Their
     // native sessions still own both slots until DELETE finishes.
@@ -586,6 +586,9 @@ async function openSubscriptionVoice(options: SubscriptionVoiceOptions = {}): Pr
     if (player) player.volume = audible ? (held ? 0.4 : 1) : 0;
   };
   peer.ontrack = event => {
+    // Dictation never plays remote speech. A blocked audio element or output
+    // device change must not take down a healthy microphone connection.
+    if (options.inputOnly) return;
     const stream = new MediaStream([event.track]);
     player = new Audio();
     player.srcObject = stream;
@@ -599,7 +602,11 @@ async function openSubscriptionVoice(options: SubscriptionVoiceOptions = {}): Pr
     if (peer.connectionState === "failed" || peer.connectionState === "closed") {
       fail(new Error("The subscription audio connection ended. Try again."));
     } else if (peer.connectionState === "disconnected") {
-      disconnectTimer = setTimeout(() => fail(new Error("The subscription audio connection was lost. Try again.")), 5000);
+      const lost = () => fail(new Error("The subscription audio connection was lost. Try again."));
+      // Even if ICE reconnects, packets lost while speaking cannot be
+      // recovered from the transcript. The hold owns a complete local copy.
+      if (options.inputOnly && connected) lost();
+      else disconnectTimer = setTimeout(lost, 5000);
     }
   };
   channel.onclose = () => fail(new Error("The subscription voice control connection ended. Try again."));
@@ -682,7 +689,8 @@ async function openSubscriptionVoice(options: SubscriptionVoiceOptions = {}): Pr
     for (let attempt = 0; ; attempt++) {
       check();
       try {
-        const allocation = request("/api/speech/subscription", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sdp: offer.sdp, mode }) });
+        const allocation = request("/api/speech/subscription", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sdp: offer.sdp, mode, ...(options.inputOnly ? { dictation: true } : {}) }) });
         // Both foreground transports belong to this conversation. Start the
         // silent reader after dispatching input allocation, without serially
         // waiting for that provider bootstrap/response. dispose owns both
@@ -858,6 +866,10 @@ async function openSubscriptionVoice(options: SubscriptionVoiceOptions = {}): Pr
         await until(() => {
           const quiet = Date.now() - Math.max(changedAt, inputActivityAt);
           const elapsed = Date.now() - stoppedAt;
+          // A prior final can still be the latest event when the last words
+          // leave the queue. Give unacknowledged audio time to reach the
+          // recognizer. An updated transcript immediately ends this guard.
+          if (options.inputOnly && (finishOptions.lastAudioAt ?? 0) > changedAt + 150 && elapsed < 1500) return false;
           // The ordered media transcript is authoritative. A confirmed final
           // needs only a short guard for newly arriving speech, not the relay.
           if (directInput.active && !directInput.pending() && !inputTurns.size && lastInputFinal
@@ -1086,17 +1098,22 @@ async function openSubscriptionVoice(options: SubscriptionVoiceOptions = {}): Pr
       if (!options.capture) throw new Error("Audio recording was not enabled for this connection.");
       return verifiedOutput.capture(context);
     },
-    async transcribeFile(file: Blob) {
+    async transcribeFile(this: SubscriptionVoice, file: Blob) {
       // Stream decoding through a media element; large files are not copied
       // into a giant ArrayBuffer, and there is no fixed recording-duration cap.
       const url = URL.createObjectURL(file);
       const media = new Audio(url);
+      if (options.inputOnly) {
+        media.preservesPitch = true;
+        media.playbackRate = 1.25;
+      }
       const source = context.createMediaElementSource(media);
       source.connect(inputGain);
       inputGain.gain.value = 1;
       try {
         await media.play();
         while (!media.ended) { check(); if (media.error) throw new Error("This recording format is not supported by your browser."); await pause(100); }
+        if (options.inputOnly) return await this.finishTranscript({ settleFinal: true, lastAudioAt: Date.now() });
         await pause(600);
         inputGain.gain.value = 0;
         await until(() => Boolean(text()), 15000);

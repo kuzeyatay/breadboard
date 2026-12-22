@@ -187,9 +187,13 @@ export async function searchRecall(
     throw error;
   });
 
+  // The recorder may have queued the search or asked us to retry. Check
+  // again before handing over history, including any stored fallback page.
+  const latest = getRecallSettings(userId);
+  assertReadable(latest, config, forAgent);
   return shapeSearchResults(page.hits, {
-    excludedWindows: settings.excludedWindows,
-    limit,
+    excludedWindows: [...new Set([...settings.excludedWindows, ...latest.excludedWindows])],
+    limit: Math.min(limit, latest.maxResults),
     maxTextChars: config.maxResultChars,
     range: { start, end },
     hasMore: page.hasMore,

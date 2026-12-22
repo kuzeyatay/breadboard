@@ -1,4 +1,7 @@
-// Run after `npm run build` and `npm run test:build` in desktop. Set
+// Run after `npm run build` and `npm run test:build` in desktop.
+// --isolated runs without the desktop app. Add --live-chatgpt to spend
+// one real voice session on a generated sentence with a read-only login.
+// For the regular attached mode set
 // BREADBOARD_DICTATION_CDP to the running Breadboard debug endpoint so this
 // verifies the user's configured garden/terminal provider. Set
 // BREADBOARD_DICTATION_PHYSICAL=1 to use physical keys and microphone audio.
@@ -13,18 +16,25 @@ import { spawnSync } from 'node:child_process';
 const require = createRequire(import.meta.url);
 const desktop = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { runElectronFixture } = require('../dist-tests/tests/helpers/run-electron-fixture.js');
-if (!process.env.BREADBOARD_DICTATION_CDP) {
+const isolated = process.argv.includes('--isolated');
+const live = process.argv.includes('--live-chatgpt');
+if (live && !isolated) throw new Error('--live-chatgpt requires --isolated');
+if (isolated && (process.env.BREADBOARD_DICTATION_PHYSICAL === '1' || process.argv.some(arg => ['--startup', '--latency', '--commands', '--short-commands', '--standby'].includes(arg)))) {
+  throw new Error('Isolated verification uses a generated recording and a single controlled hold.');
+}
+if (!isolated && !process.env.BREADBOARD_DICTATION_CDP) {
   throw new Error('Set BREADBOARD_DICTATION_CDP to the running Breadboard debug endpoint; verification must use its configured dictation provider.');
 }
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'breadboard-dictation-live-'));
-const output = path.resolve(desktop, '../qa/system-dictation');
+const output = process.env.BREADBOARD_DICTATION_QA_DIR || path.resolve(desktop, '../qa/system-dictation');
 const shortCommands = process.argv.includes('--short-commands');
 const withoutRelay = process.argv.includes('--without-relay');
 const standby = process.argv.includes('--standby');
 const commands = process.argv.includes('--commands') || shortCommands;
 const startup = process.argv.includes('--startup') || commands;
 const latency = process.argv.includes('--latency') || startup;
-const outputPrefix = (standby ? 'standby-' : '') + (withoutRelay ? 'direct-' : '') + (shortCommands ? 'short-commands-' : commands ? 'commands-' : startup ? 'startup-' : latency ? 'latency-' : 'live-');
+const outputPrefix = isolated ? (live ? 'isolated-chatgpt-' : 'isolated-offline-') :
+  (standby ? 'standby-' : '') + (withoutRelay ? 'direct-' : '') + (shortCommands ? 'short-commands-' : commands ? 'commands-' : startup ? 'startup-' : latency ? 'latency-' : 'live-');
 const windows = process.env.SystemRoot || 'C:\\Windows';
 const references = ['UIAutomationClient', 'UIAutomationTypes', 'WindowsBase', 'System.Speech'].map(name =>
   '/reference:' + path.join(windows, 'Microsoft.NET/assembly/GAC_MSIL', name, 'v4.0_4.0.0.0__31bf3856ad364e35', name + '.dll'));
@@ -37,10 +47,18 @@ try {
     '/out:' + path.join(directory, 'native-host.exe'), '/reference:System.Windows.Forms.dll',
     '/reference:System.Drawing.dll', '/reference:System.Web.Extensions.dll', '/reference:Accessibility.dll', ...references,
     path.join(desktop, 'tests/fixtures/dictation-native-host.cs')]);
-  run(path.join(directory, 'native-host.exe'), ['--sample', path.join(directory, 'sample.wav')]);
+  run(path.join(directory, 'native-host.exe'), ['--sample', path.join(directory, 'sample.wav'),
+    ...(isolated ? ['Testing Breadboard dictation. The blue bicycle is beside the river.'] : [])]);
   if (latency) run(path.join(directory, 'native-host.exe'), ['--sample', path.join(directory, 'sample-long.wav'),
     shortCommands ? 'Ready to send. Send message.' : 'The words should appear while I am still speaking. I can pause between sentences and then continue with more details. Please keep every final word, including purple bicycles beside the river. Send message.']);
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE; delete env.NODE_TEST_CONTEXT;
+  delete env.BREADBOARD_DICTATION_ISOLATED;
+  if (isolated) {
+    env.BREADBOARD_DICTATION_ISOLATED = live ? 'chatgpt' : 'offline';
+    env.CODEX_HOME = env.CHATGPT_LOCAL_HOME = path.join(directory, 'codex');
+    fs.mkdirSync(env.CODEX_HOME);
+    delete env.BREADBOARD_DICTATION_CDP;
+  }
   if (commands) env.BREADBOARD_DICTATION_COMMAND_ONLY = '1';
   if (shortCommands) env.BREADBOARD_DICTATION_SHORT_COMMANDS = '1';
   if (withoutRelay) env.BREADBOARD_DICTATION_DROP_USER_RELAY = '1';

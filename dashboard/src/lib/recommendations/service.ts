@@ -3,10 +3,11 @@ import 'server-only';
 import db from '../db.ts';
 import { getHermesUserSettings } from '../hermes/runtime-store.ts';
 import { getRecallSettings } from '../recall/settings.ts';
+import { sourcePreferences } from '../initiative/gate.ts';
 import { ApiError } from '../hermes/route-core.ts';
 import { readRecommendationEvidence } from './sources.ts';
 import { generateRecommendations } from './generate.ts';
-import { scopedRecommendationEvidence, selectRecommendations, RECOMMENDATION_TTL_MS, type Recommendation, type RecommendationContext, type RecommendationEvidence } from './types.ts';
+import { evidenceRecommendations, scopedRecommendationEvidence, selectRecommendations, RECOMMENDATION_TTL_MS, type Recommendation, type RecommendationContext, type RecommendationEvidence } from './types.ts';
 import { recommendationClock } from './clock.ts';
 import { focusEvidence } from '../personal-context/rank.ts';
 import { usefulVoiceOpeners, type PreparedVoiceOpener } from './voice-opener.ts';
@@ -58,8 +59,13 @@ function cached<T>(cache: Map<string, Entry<T>>, key: string, read: () => Promis
 function policy(userId: number) {
   const settings = getHermesUserSettings(userId);
   const recall = getRecallSettings(userId);
-  return { enabled: settings.composerSwitches.personalize !== false, model: settings.fallbackModel,
-    key: JSON.stringify(['personal-suggestions-v7', settings.composerSwitches.personalize, recall, systemPromptRevision("personal-recommendations", userId)]) };
+  let sources = sourcePreferences({});
+  try {
+    const row = db.prepare("SELECT sources FROM initiative_settings WHERE user_id=?").get(userId) as {sources?:string}|undefined;
+    sources = sourcePreferences(JSON.parse(row?.sources ?? "{}"));
+  } catch { /* Older profiles have no opt-ins. */ }
+  return { enabled: settings.composerSwitches.personalize !== false, model: settings.fallbackModel, sources,
+    key: JSON.stringify(['personal-suggestions-v8', settings.composerSwitches.personalize, recall, sources, systemPromptRevision("personal-recommendations", userId)]) };
 }
 
 export function invalidateRecommendations(userId: number, {preserveHistory=false}: {preserveHistory?:boolean} = {}) {
@@ -133,7 +139,13 @@ export function preparedVoiceOpenersForUser(userId: number): PreparedVoiceOpener
   return entry.items.filter(item => item.expiresAt > now);
 }
 
-export async function recommendationEvidence(userId: number, context: RecommendationContext, refresh = false) {
+// Inline completions can ask for ordinary previews, never attachment or
+// private work reads. Keep their results separate from the personal board.
+export function recommendationEvidence(userId: number, context: RecommendationContext, refresh = false) {
+  return readEvidence(userId, context, refresh, false);
+}
+
+async function readEvidence(userId: number, context: RecommendationContext, refresh: boolean, board: boolean) {
   context = recommendationClock(context);
   const access = policy(userId);
   if (!access.enabled) return [];
@@ -147,9 +159,12 @@ export async function recommendationEvidence(userId: number, context: Recommenda
   }
   if (refresh) invalidateRecommendations(userId,{preserveHistory:true});
   const current = generation(userId);
-  const key = `${userId}:${JSON.stringify([access.key, contextKey(context), Math.floor(Date.now()/RECOMMENDATION_TTL_MS)])}`;
-  const evidence = await cached(evidenceCache, key, () => readRecommendationEvidence(userId, context));
-  const learned = context.surface === 'web-search' ? [] : await import("../personal-context/suggestions.ts")
+  const connectedCards = board && !context.gardenSlug && !context.pageTitle && !context.surface;
+  const key = `${userId}:${JSON.stringify([access.key, contextKey(context), connectedCards, Math.floor(Date.now()/RECOMMENDATION_TTL_MS)])}`;
+  const evidence = await cached(evidenceCache, key, () => readRecommendationEvidence(userId, context, {
+    sources:access.sources, connectedCards,
+  }));
+  const learned = context.surface === 'web-search' || access.sources.chats === false ? [] : await import("../personal-context/suggestions.ts")
     .then(module => module.learnedEvidence(userId,context.gardenSlug)).catch(() => []);
   // A settings change during a provider read takes effect before anything is shown.
   if (generations.get(userId) !== current || policy(userId).key !== access.key) return [];
@@ -162,7 +177,7 @@ export async function recommendationsForUser(userId: number, context: Recommenda
   const current = generation(userId);
   const access = policy(userId);
   if (!access.enabled) return [];
-  const evidence = await recommendationEvidence(userId, context);
+  const evidence = await readEvidence(userId, context, false, true);
   if (generations.get(userId) !== current || policy(userId).key !== access.key) return [];
   const globalSurface = !context.surface && !context.gardenSlug && !context.pageTitle && !context.documentConversationId;
   if (!evidence.length) {
@@ -190,7 +205,8 @@ export async function recommendationsForUser(userId: number, context: Recommenda
     const standing = selectRecommendations([], evidence, shownCards(userId, historyKey), context);
     if (standing.length) {
       void generate().then(settle, () => undefined);
-      return standing;
+      const updates = evidence.filter(row=>row.connectionAction);
+      return updates.length ? selectRecommendations(evidenceRecommendations(updates,[],context),evidence,standing,context) : standing;
     }
   }
   return settle(await generate());

@@ -63,6 +63,26 @@ test("production stages only missing compiled modules, including SSR, and is ide
   assert.equal(readFileSync(join(packaged, "server/chunks", names[0]), "utf8"), "invalid");
 });
 
+test("modules dropped by non-extension exclusions such as tmp-* are staged too", t => {
+  const { output, packaged, put } = fixture(t);
+  const dropped = ["src_lib_0l_tmp-._.js", "[root-of-the-server]__0a.log1._.js", "ssr/src_app_0.txtq9._.js"];
+  for (const name of dropped) put(join(output, "server/chunks", name), generated(name));
+  assert.equal(stage(output).staged, 3);
+  for (const name of dropped) assert.equal(readFileSync(join(packaged, "server/chunks", name), "utf8"), generated(name));
+  assert.equal(verifyResidencyChunks(output).extensionMatchesChecked, 3);
+});
+
+test("every Turbopack chunk prefix shape is staged, including a bare src_ directory", t => {
+  const { output, packaged, put } = fixture(t);
+  // src_02a0.md._.js failed the 2026-12-19 build; the others are real shapes
+  // from the same compiler output with an extension-like hash substituted.
+  const dropped = ["src_02a0.md._.js", "_05x.md4._.js", "ssr/node_modules_zod_v4_1a.dbc9._.js",
+    "[externals]_crypto_0x.pem3._.js", "_next-internal_server_app_api_x_route_actions_0a.log9.js"];
+  for (const name of dropped) put(join(output, "server/chunks", name), generated(name));
+  assert.equal(stage(output).staged, dropped.length);
+  for (const name of dropped) assert.equal(readFileSync(join(packaged, "server/chunks", name), "utf8"), generated(name));
+});
+
 test("an invalid module, different build or indirect path fails before staging", t => {
   for (const fault of ["name", "body", "map", "link", "directory", "build", "extra"]) {
     const { output, packaged, put } = fixture(t);

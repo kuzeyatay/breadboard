@@ -44,6 +44,8 @@ const fixture = `
     const [input, setInput] = useState('');
     const [primary, setPrimary] = useState(false);
     const [answerText, setAnswerText] = useState(answer);
+    const [notices, setNotices] = useState([]);
+    window.postNotices = messages => flushSync(() => setNotices(messages));
     const [sentText, setSentText] = useState('What does this look like?');
     const [failed, setFailed] = useState(false);
     window.setReply = (text, inPrimary, options = {}) => flushSync(() => {
@@ -72,6 +74,7 @@ const fixture = `
         messages={[
           { role: 'user', id: 'user:' + key, clientMessageId: key, content: sentText },
           { role: 'assistant', id: 'answer:' + key, clientMessageId: key, content: failed ? '' : answerText, failed, runtimeError: failed ? answerText : undefined },
+          ...notices,
         ]}
         activities={[]} connection="idle" runState="idle" input={input}
         onInputChange={setInput} onSubmit={() => {}} onAbort={() => {}}
@@ -165,7 +168,7 @@ async function openTranscriptFixture(t) {
     `);
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
   const browser = await chromium.launch({
     headless: true, executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   });
@@ -239,6 +242,86 @@ test('Bot chats display a left-aligned answer bubble that fits the message and t
   await page.evaluate(() => window.setReply('All set.', false));
   assert.equal(await page.locator('.bb-bot-reply').count(), 0);
   assert.deepEqual(errors, []);
+});
+
+test('Bread gives each posted update its own readable bubble and acknowledges only visible messages', { timeout: 60_000 }, async t => {
+  const { page, errors } = await openTranscriptFixture(t);
+  await page.evaluate(() => {
+    window.setReply('Your circuits lab is in Room 216.', true, {sentText:'Where is my circuits lab?'});
+    window.postNotices([
+      {role:'assistant',id:'ack',clientMessageId:'primary-ack:45',content:'I’ll check the handout.'},
+      {role:'assistant',id:'reminder',clientMessageId:'external-outbound-8',content:'Your circuits lab starts in **20 minutes**.'},
+      {role:'assistant',id:'brief',clientMessageId:'external-event-brief',content:'Morning! You’ve got circuits lab at 10.\n\nThe [study guide](/garden/circuits?note=sources%2Fguide) asks for a labelled plot.'},
+      {role:'assistant',id:'discovery',clientMessageId:'external-event-discovery',content:'I saw you working on that plot. [Here’s an example](https://example.org/reference) with units on both axes.'},
+    ]);
+  });
+  const bubbles=page.locator('.bb-bot-reply');
+  await bubbles.first().getByText('Your circuits lab is in Room 216.',{exact:true}).waitFor();
+  await bubbles.nth(4).getByRole('link',{name:'Here’s an example'}).waitFor();
+  assert.equal(await bubbles.count(),5);
+  assert.equal(await bubbles.nth(1).textContent(),'I’ll check the handout.');
+  assert.equal(await bubbles.nth(2).locator('strong').innerText(),'20 minutes');
+  assert.equal(await bubbles.nth(3).locator('p').count(),2);
+  assert.match(await bubbles.nth(3).getByRole('link',{name:'study guide'}).getAttribute('href'),/garden\/circuits/);
+  assert.ok(await bubbles.nth(3).evaluate(el=>el.closest('[data-notification-message]').dataset.notificationMessage.includes('external-event-brief')));
+  assert.equal(await bubbles.nth(1).evaluate(el=>el.closest('[data-notification-message]')),null);
+  for (const width of [1569,440]) {
+    await page.setViewportSize({width,height:900});
+    await page.waitForFunction(()=>Array.from(document.querySelectorAll('.bb-bot-reply')).every(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=innerWidth));
+    const rectangles=await bubbles.evaluateAll(items=>items.map(item=>item.getBoundingClientRect().toJSON()));
+    assert.ok(rectangles.every((item,i)=>!i||item.top>=rectangles[i-1].bottom));
+    if (process.env.BREAD_NOTICES_SCREENSHOT) await page.screenshot({path:process.env.BREAD_NOTICES_SCREENSHOT+'-'+width+'.png'});
+  }
+  await page.evaluate(() => {
+    window.setReply('I checked the recording.\n\nIt contains video only.', true, { sentText:'How is the recording?' });
+    window.postNotices([
+      {role:'user',clientMessageId:'recovery:1',internalAgentContinuation:true,content:'How is the recording?'},
+      {role:'assistant',id:'update1',clientMessageId:'recovery:1',internalAgentContinuation:true,content:'I checked the audio track separately.'},
+      {role:'user',clientMessageId:'recovery:2',internalAgentContinuation:true,content:'How is the recording?'},
+      {role:'assistant',id:'update2',clientMessageId:'recovery:2',internalAgentContinuation:true,content:'The [course page](/garden/course) has a second copy.'},
+      {role:'assistant',id:'outside',clientMessageId:'external-outbound-4',content:'Your next class starts in **20 minutes**.'},
+    ]);
+  });
+  await bubbles.nth(2).getByRole('link',{name:'course page'}).waitFor({timeout:6000});
+  assert.equal(await bubbles.count(),4);
+  assert.equal(await bubbles.nth(0).locator('p').count(),2);
+  assert.equal(await bubbles.nth(1).innerText(),'I checked the audio track separately.');
+  assert.equal(await bubbles.nth(3).locator('strong').innerText(),'20 minutes');
+  for (const [i,key] of ['initial','recovery:1','recovery:2','external-outbound-4'].entries()) {
+    const receipt = await bubbles.nth(i).evaluate(el=>el.closest('[data-notification-message]')?.dataset.notificationMessage);
+    assert.ok(receipt?.includes(key),JSON.stringify({i,key,receipt}));
+  }
+  for (const width of [1150,405,1020,380,775]) {
+    await page.setViewportSize({width,height:900});
+    const overlaps = await bubbles.evaluateAll(async items => {
+      const failures = [];
+      for (let frame=0;frame<4;frame++) {
+        const bounds=items.map(el=>el.getBoundingClientRect());
+        if (bounds.some((rect,i)=>i && rect.top < bounds[i-1].bottom)) failures.push(frame);
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+      }
+      return failures;
+    });
+    assert.deepEqual(overlaps,[]);
+  }
+  if (process.env.BREAD_NOTICES_SCREENSHOT) {
+    await page.setViewportSize({width:1060,height:890});
+    await page.screenshot({path:process.env.BREAD_NOTICES_SCREENSHOT+'-replies.png', animations:'disabled'});
+  }
+  await page.setViewportSize({width:440,height:900});
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = 'dark';
+    window.postNotices([
+      {role:'assistant',id:'file',clientMessageId:'external-outbound-5',
+        content:'I checked `D:\\Courses\\PowerSystems\\LectureRecordings\\December\\session-with-a-long-filename.ts`.\n\nThe [study guide](/garden/course?note=sources%2Fhandout-v1) lists an alternative.'},
+    ]);
+  });
+  const fileBubble = bubbles.filter({has:page.locator("code")});
+  await fileBubble.getByRole('link',{name:'study guide'}).waitFor();
+  assert.equal(await fileBubble.locator('p').count(),2);
+  assert.ok(await fileBubble.evaluate(el=>el.scrollWidth<=el.clientWidth+1 &&
+    getComputedStyle(el).backgroundColor===getComputedStyle(document.querySelector('.bb-bot-reply')).backgroundColor));
+  assert.deepEqual(errors,[]);
 });
 
 test('the real chat suppresses a visible answer through unrelated overflow ancestors', { timeout: 60_000 }, async t => {

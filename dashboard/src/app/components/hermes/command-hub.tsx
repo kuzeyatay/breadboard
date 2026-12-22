@@ -13,7 +13,7 @@ import {
 } from "react";
 import type { KeyboardEvent } from "react";
 import dynamic from "next/dynamic";
-import { Settings2 } from "lucide-react";
+import { ChevronLeft, Settings2 } from "lucide-react";
 import type {
   CommandHubItem,
   CommandHubItemKind,
@@ -3199,13 +3199,13 @@ const showCareerOps =
                   </>
                 ) : detail === "manage-prompts" ? (
                   <div className="p-3">
-                    <div className="flex items-center gap-3"><button type="button" onClick={() => setDetail(null)} className="text-xs text-[var(--botanical)]">← Back</button><h3 className="font-semibold text-[var(--ink-heading)]">Manage prompts</h3><button type="button" onClick={() => { setEditingPromptId(null); setPromptTitle(""); setPromptCategory("Custom"); setPromptContent(""); setDetail("new-prompt"); setDetailMessage(null); }} className="ml-auto text-xs font-medium text-[var(--botanical)]">New prompt</button></div>
+                    <div className="flex items-center gap-3"><button type="button" onClick={() => setDetail(null)} className="text-xs text-[var(--botanical)]"><ChevronLeft className="inline" size="1em" aria-hidden="true" /> Back</button><h3 className="font-semibold text-[var(--ink-heading)]">Manage prompts</h3><button type="button" onClick={() => { setEditingPromptId(null); setPromptTitle(""); setPromptCategory("Custom"); setPromptContent(""); setDetail("new-prompt"); setDetailMessage(null); }} className="ml-auto text-xs font-medium text-[var(--botanical)]">New prompt</button></div>
                     {detailMessage ? <p role="status" className="mt-3 text-xs text-[#8a6f00]">{detailMessage}</p> : null}
                     <ul className="mt-3 space-y-2">{data?.groups.prompts.map((item) => <li key={item.id} className="rounded-xl bg-[var(--paper-surface)] p-3"><div className="flex items-start gap-3"><div className="min-w-0 flex-1"><p className="text-sm font-medium text-[var(--ink-heading)]">{item.name}</p><p className="mt-1 line-clamp-3 text-xs text-[var(--ink-muted)]">{item.content ?? item.description}</p><p className="mt-2 text-[10px] text-[var(--ink-muted)]">{item.category ?? "Custom"} · {item.isDefault ? "Breadboard default" : "Your prompt"}</p></div><div className="flex shrink-0 gap-1"><button type="button" onClick={() => editPrompt(item)} className="rounded-lg px-2 py-1 text-xs text-[var(--botanical)]">{item.isDefault ? "Use as copy" : "Edit"}</button><button type="button" onClick={() => duplicatePrompt(item)} className="rounded-lg px-2 py-1 text-xs text-[var(--botanical)]">Duplicate</button>{item.isDefault ? null : <button type="button" onClick={() => void deleteSavedPrompt(item)} className="rounded-lg px-2 py-1 text-xs text-[#9a4438]">Delete</button>}</div></div></li>)}</ul>
                   </div>
                 ) : detail === "new-prompt" ? (
                   <div data-enter-submit-scope className="p-3">
-                    <div className="flex items-center gap-3"><button type="button" onClick={() => setDetail("manage-prompts")} className="text-xs text-[var(--botanical)]">← Back</button><h3 className="font-semibold text-[var(--ink-heading)]">{editingPromptId ? "Edit prompt" : "Create a prompt"}</h3><button type="button" onClick={() => setDetail("manage-prompts")} className="ml-auto text-xs text-[var(--botanical)]">Manage prompts</button></div>
+                    <div className="flex items-center gap-3"><button type="button" onClick={() => setDetail("manage-prompts")} className="text-xs text-[var(--botanical)]"><ChevronLeft className="inline" size="1em" aria-hidden="true" /> Back</button><h3 className="font-semibold text-[var(--ink-heading)]">{editingPromptId ? "Edit prompt" : "Create a prompt"}</h3><button type="button" onClick={() => setDetail("manage-prompts")} className="ml-auto text-xs text-[var(--botanical)]">Manage prompts</button></div>
                     <label className="mt-4 block text-xs font-medium">Title<input autoFocus value={promptTitle} onChange={(event) => setPromptTitle(event.target.value)} className="neu-control mt-1.5 w-full rounded-xl border border-[var(--line)] bg-[var(--paper-surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--botanical)]" placeholder="Research synthesis" /></label>
                     <label className="mt-3 block text-xs font-medium">Category<input value={promptCategory} onChange={(event) => setPromptCategory(event.target.value)} className="neu-control mt-1.5 w-full rounded-xl border border-[var(--line)] bg-[var(--paper-surface)] px-3 py-2.5 text-sm" /></label>
                     <label className="mt-3 block text-xs font-medium">Prompt<textarea value={promptContent} onChange={(event) => setPromptContent(event.target.value)} rows={7} className="mt-1.5 w-full resize-y rounded-xl border border-[var(--line)] bg-[var(--paper-surface)] px-3 py-2.5 text-sm outline-none focus:border-[var(--botanical)]" placeholder="Describe the reusable instruction." /></label>

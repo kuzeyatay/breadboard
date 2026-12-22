@@ -103,7 +103,7 @@ function patchDashboardBackLinks() {
   document.querySelectorAll(".dashboard-back-link").forEach(function(el) {
     const base = resolveDashboardBaseUrl(el.getAttribute("data-dashboard-base-url"))
     const slug = el.getAttribute("data-cluster-slug") || ""
-    const href = slug ? base + "/clusters/" + encodeURIComponent(slug) : base + "/dashboard"
+    const href = slug ? base + "/clusters/" + encodeURIComponent(slug) : base + "/terminal"
     if (href) el.setAttribute("href", href)
   })
 }

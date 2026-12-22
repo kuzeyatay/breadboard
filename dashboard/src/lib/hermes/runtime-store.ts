@@ -253,6 +253,11 @@ export interface HermesUserSettings {
    * for the model you came from.
    */
   reasoningEffortByModel: Record<string, AssistantReasoningEffort>;
+  /**
+   * True once the person picks a default effort in Profile. Before that the
+   * built-in default applies, whatever an older save left in the row.
+   */
+  reasoningEffortChosen: boolean;
   intelligencePreferenceSet: boolean;
   /**
    * How much the agent may do unattended when the act-without-asking switch is
@@ -303,8 +308,8 @@ export function getHermesUserSettings(
   const row = db
     .prepare(
       `SELECT filesystem_mode, last_active_directory, default_model, fallback_model,
-              reasoning_effort, reasoning_effort_by_model, intelligence_preference_set,
-              humanizer_auto, autonomy_tier, composer_switches
+              reasoning_effort, reasoning_effort_by_model, reasoning_effort_chosen,
+              intelligence_preference_set, humanizer_auto, autonomy_tier, composer_switches
        FROM hermes_user_settings WHERE user_id = ?`,
     )
     .get(userId) as
@@ -315,22 +320,27 @@ export function getHermesUserSettings(
         fallback_model: string | null;
         reasoning_effort: string;
         reasoning_effort_by_model: string | null;
+        reasoning_effort_chosen: number;
         intelligence_preference_set: number;
         humanizer_auto: number;
         autonomy_tier: string | null;
         composer_switches: string | null;
       }
     | undefined;
+  const effortChosen = row?.reasoning_effort_chosen === 1;
   return {
     filesystemMode: row?.filesystem_mode === "full" ? "full" : "restricted",
     lastActiveDirectory: row?.last_active_directory ?? null,
     defaultModel: row?.default_model?.trim() || DEFAULT_MODEL,
     fallbackModel: row?.fallback_model?.trim() || DEFAULT_MODEL,
     reasoningEffort:
-      row && ASSISTANT_REASONING_EFFORTS.includes(row.reasoning_effort as AssistantReasoningEffort)
-        ? row.reasoning_effort as AssistantReasoningEffort
+      effortChosen && ASSISTANT_REASONING_EFFORTS.includes(row?.reasoning_effort as AssistantReasoningEffort)
+        ? row?.reasoning_effort as AssistantReasoningEffort
         : DEFAULT_ASSISTANT_REASONING_EFFORT,
-    reasoningEffortByModel: parseEffortsByModel(row?.reasoning_effort_by_model),
+    // Entries written before an effort was chosen record the old built-in
+    // default per model; restoring one would undo the default.
+    reasoningEffortByModel: effortChosen ? parseEffortsByModel(row?.reasoning_effort_by_model) : {},
+    reasoningEffortChosen: effortChosen,
     intelligencePreferenceSet: row?.intelligence_preference_set === 1,
     humanizerAuto: row?.humanizer_auto === 1,
     autonomyTier: normalizeAutonomyTier(row?.autonomy_tier),
@@ -362,6 +372,7 @@ export function setHermesUserSettings(
         ? remembered
         : current.reasoningEffort),
     reasoningEffortByModel: current.reasoningEffortByModel,
+    reasoningEffortChosen: input.reasoningEffort !== undefined || current.reasoningEffortChosen,
     intelligencePreferenceSet:
       input.defaultModel !== undefined || input.reasoningEffort !== undefined
         ? true
@@ -372,7 +383,7 @@ export function setHermesUserSettings(
       ? mergeComposerSwitches(current.composerSwitches, input.composerSwitches)
       : current.composerSwitches,
   };
-  if (input.defaultModel !== undefined || input.reasoningEffort !== undefined) {
+  if (next.reasoningEffortChosen && (input.defaultModel !== undefined || input.reasoningEffort !== undefined)) {
     next.reasoningEffortByModel = {
       ...current.reasoningEffortByModel,
       [next.defaultModel]: next.reasoningEffort,
@@ -381,9 +392,9 @@ export function setHermesUserSettings(
   db.prepare(
     `INSERT INTO hermes_user_settings
        (user_id, filesystem_mode, last_active_directory, default_model, fallback_model,
-        reasoning_effort, reasoning_effort_by_model, intelligence_preference_set,
-        humanizer_auto, autonomy_tier, composer_switches, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        reasoning_effort, reasoning_effort_by_model, reasoning_effort_chosen,
+        intelligence_preference_set, humanizer_auto, autonomy_tier, composer_switches, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
      ON CONFLICT(user_id) DO UPDATE SET
        filesystem_mode = excluded.filesystem_mode,
        last_active_directory = excluded.last_active_directory,
@@ -391,6 +402,7 @@ export function setHermesUserSettings(
        fallback_model = excluded.fallback_model,
        reasoning_effort = excluded.reasoning_effort,
        reasoning_effort_by_model = excluded.reasoning_effort_by_model,
+       reasoning_effort_chosen = excluded.reasoning_effort_chosen,
        intelligence_preference_set = excluded.intelligence_preference_set,
        humanizer_auto = excluded.humanizer_auto,
        autonomy_tier = excluded.autonomy_tier,
@@ -404,6 +416,7 @@ export function setHermesUserSettings(
     next.fallbackModel,
     next.reasoningEffort,
     JSON.stringify(next.reasoningEffortByModel),
+    next.reasoningEffortChosen ? 1 : 0,
     next.intelligencePreferenceSet ? 1 : 0,
     next.humanizerAuto ? 1 : 0,
     next.autonomyTier,

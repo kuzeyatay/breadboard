@@ -244,7 +244,7 @@ export default function ScreenTimeScreen({ initialRecallSettingsOpen = false }: 
               </Dialog.Root>
             </div>
           </section>
-          <section className={styles.reflect}><BookOpen size={17} /><div><strong>Activity summary</strong><p>Copy app and tab totals to use in Terminal.</p><button className={styles.textButton} disabled={!total} onClick={() => void copySummary()}>{copied ? <Check size={13} /> : <Copy size={13} />}{copied ? "Summary copied" : "Copy activity summary"}</button>{copied && <NavigationLink href="/new-tab" label="Terminal" className={styles.textButton}>Open Terminal <ArrowUpRight size={13} /></NavigationLink>}</div></section>
+          <section className={styles.reflect}><BookOpen size={17} /><div><strong>Activity summary</strong><p>Copy app and tab totals to use in Terminal.</p><button className={styles.textButton} disabled={!total} onClick={() => void copySummary()}>{copied ? <Check size={13} /> : <Copy size={13} />}{copied ? "Summary copied" : "Copy activity summary"}</button>{copied && <NavigationLink href="/terminal" label="Terminal" className={styles.textButton}>Open Terminal <ArrowUpRight size={13} /></NavigationLink>}</div></section>
         </aside>
       </div>
 

@@ -1,6 +1,7 @@
 import { Date, getDate } from "./Date"
 import { QuartzComponentConstructor, QuartzComponentProps } from "./types"
-import { contentMetadata, handwritingWordsPerMinute } from "../util/contentMeta"
+import { handwritingWordsPerMinute } from "../util/contentMeta"
+import { publicationMetadata } from "../util/publicationMeta"
 import { formatDuration } from "../util/duration"
 import { classNames } from "../util/lang"
 import { i18n } from "../i18n"
@@ -54,7 +55,7 @@ export default ((opts?: Partial<ContentMetaOptions>) => {
               return slug.startsWith(`${folderSlug}/`) && !slug.endsWith("/index")
             })
           : [fileData]
-        const { readingMinutes, words, handwritingMinutes } = contentMetadata(
+        const { readingMinutes, words, handwritingMinutes } = publicationMetadata(
           files.map((file) => file.text ?? ""),
         )
         const displayedTime = i18n(cfg.locale).components.contentMeta.readingTime({

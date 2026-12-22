@@ -15,6 +15,7 @@ import type { UnreadChatRecord } from "./unread";
 const CHANGE_KEY = "breadboard:chat-read-changed:v1";
 const EMPTY: readonly UnreadChatRecord[] = [];
 let records: readonly UnreadChatRecord[] = EMPTY;
+let recordsTag: string | null = null;
 let snapshot = EMPTY;
 let revision = 0;
 let polling = false;
@@ -82,7 +83,16 @@ async function poll(): Promise<void> {
   try {
     const response = await fetch("/api/chat-notifications?unread=1", {
       cache: "no-store", signal: AbortSignal.timeout(10_000),
+      ...(recordsTag && { headers: { "If-None-Match": recordsTag } }),
     });
+    if (response.status === 304 && recordsTag && response.headers.get("etag") === recordsTag) {
+      if (startedAt !== revision) return;
+      success = true;
+      // Visibility and failed read receipts can change even when no response
+      // has been added or withdrawn. Recheck them against the retained rows.
+      readViewed();
+      return;
+    }
     if (!response.ok) return;
     const data = await response.json() as { unread?: unknown };
     if (startedAt !== revision) return;
@@ -90,6 +100,7 @@ async function poll(): Promise<void> {
     success = true;
     records = data.unread.filter((record): record is UnreadChatRecord =>
       Boolean(record) && typeof record.id === "string" && isChatNotificationTarget(record.target));
+    recordsTag = records.length === data.unread.length ? response.headers.get("etag") : null;
     const returned = new Set(records.map(record => record.id));
     for (const id of hidden) if (!returned.has(id) && !marking.has(id)) hidden.delete(id);
     readViewed();
@@ -125,7 +136,9 @@ function subscribe(listener: () => void): () => void {
       revision++;
       void poll();
     };
-    interval = presentedInterval(poll, 3_000, { focus: true });
+    // Only the periodic inbox refresh can wait. View receipts, explicit
+    // invalidations and cross-window read changes still run immediately.
+    interval = presentedInterval(poll, 3_000, { focus: true, deferCovered: true });
     window.addEventListener("storage", onStorage);
     stop = () => {
       unsubscribeViews();
@@ -134,6 +147,7 @@ function subscribe(listener: () => void): () => void {
       window.removeEventListener("storage", onStorage);
       stop = undefined;
       records = snapshot = EMPTY;
+      recordsTag = null;
       hidden.clear();
       revision++;
     };

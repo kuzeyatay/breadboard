@@ -4,6 +4,8 @@ import Database from 'better-sqlite3';
 import { isChatNotificationRecord } from '../src/lib/chat-notification-inbox.ts';
 import { approvalNotificationId, dismissApprovalNotifications, listPendingApprovalNotifications,
   recordApprovalNotification, resolveApprovalNotification } from '../src/lib/chat-notifications/approvals.ts';
+import { listNotificationHistory, saveNotificationHistory } from '../src/lib/chat-notifications/history.ts';
+import { notificationHistoryItem, isNotificationHistoryItem } from '../src/lib/notification-history.ts';
 import { decideEscalation, escalationLabel, widenedDecision } from '../src/lib/hermes/capability-escalation.ts';
 import { agentLaunchRepeats, recordAgentLaunchRequest, resetAgentLaunchRequests } from '../src/lib/hermes/agent-launch-store.ts';
 
@@ -109,6 +111,7 @@ function database(t) {
       (1,'conv_main',1,'Nightly report','dashboard_terminal',NULL,NULL,0),
       (2,'conv_other',2,'Other account','dashboard_terminal',NULL,NULL,0),
       (3,'conv_temp',1,'Off the record','dashboard_terminal',NULL,NULL,1);
+    CREATE TABLE conversation_messages(id INTEGER PRIMARY KEY, conversation_id INTEGER, client_message_id TEXT, metadata TEXT);
     CREATE TABLE hermes_runtime_sessions(id INTEGER PRIMARY KEY, user_id INTEGER, conversation_id INTEGER);
     INSERT INTO hermes_runtime_sessions VALUES(1,1,1),(2,2,2),(3,1,3);
     CREATE TABLE hermes_runs(id TEXT PRIMARY KEY, runtime_session_id INTEGER, status TEXT, dispatch_json TEXT, started_at TEXT, heartbeat_at TEXT);
@@ -122,6 +125,43 @@ function ask(db, session = 1, requestId = 'perm1') {
   recordApprovalNotification(db, { runtimeSessionId: session, runId: `run${session}`, requestId,
     description: 'Bread wants to start the max-research agent. Allow it for this turn?', allowSession: true });
 }
+
+test('only desktop approvals produce an app alert, with the current bot name', t => {
+  const db=database(t);
+  db.exec(`UPDATE conversations SET origin_label='Bot' WHERE id=1;
+    CREATE TABLE bot_chats(user_id,bot_id,conversation_id);
+    CREATE TABLE conversation_bots(user_id,id,name);
+    INSERT INTO bot_chats VALUES(1,'helper',1);
+    INSERT INTO conversation_bots VALUES(1,'helper','Nova')`);
+  db.exec(`INSERT INTO conversation_messages VALUES(1,1,'from-phone','{"deliveryChannel":"telegram"}')`);
+  for(const clientMessageId of ['telegram-1','whatsapp-2','from-phone','desktop']) {
+    db.prepare("UPDATE hermes_runs SET dispatch_json=? WHERE id='run1'").run(JSON.stringify({clientMessageId}));
+    ask(db,1,clientMessageId);
+  }
+  assert.deepEqual(listPendingApprovalNotifications(db,1).map(n=>[n.chatTitle,n.approval.requestId]),[['Nova','desktop']]);
+});
+
+test('the center restores only live desktop approvals without saving their commands', t => {
+  const db=database(t);
+  db.exec("UPDATE conversations SET origin_label='Primary' WHERE id=1");
+  recordApprovalNotification(db, { runtimeSessionId:1, runId:'run1', requestId:'review',
+    description:'Review the build', command:'example-command', allowSession:false });
+  const [notice]=listPendingApprovalNotifications(db,1);
+  saveNotificationHistory(db,1,[notificationHistoryItem(notice)]);
+  assert.doesNotMatch(db.prepare('SELECT payload FROM notification_center_history').pluck().get(),/example-command/);
+  dismissApprovalNotifications(db,1,[approvalNotificationId(notice.id)]);
+  const [item]=listNotificationHistory(db,1);
+  assert.ok(isNotificationHistoryItem(item));
+  assert.equal(item.message,'Bread');
+  assert.equal(item.response,'Review the build');
+  assert.deepEqual(item.approval,notice.approval);
+  assert.deepEqual(listNotificationHistory(db,2),[]);
+  resolveApprovalNotification(db,1,'review');
+  assert.equal(listNotificationHistory(db,1)[0].approval,undefined);
+  // Simulate a historical item from an older client that missed the phone origin.
+  db.exec(`UPDATE hermes_runs SET dispatch_json='{"deliveryChannel":"telegram"}' WHERE id='run1'`);
+  assert.deepEqual(listNotificationHistory(db,1),[]);
+});
 
 test('an approval card becomes an answerable notification for its owner only', t => {
   const db = database(t);

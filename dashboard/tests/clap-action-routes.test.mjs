@@ -201,7 +201,7 @@ test('execution reads the account’s saved request and dispatches one normal as
     const results = await Promise.all([first, second]);
     for (const response of results) {
       assert.equal(response.status, 200);
-      assert.equal((await response.json()).href, '/dashboard?terminalChat=conv_test_1');
+      assert.equal((await response.json()).href, '/terminal?terminalChat=conv_test_1');
     }
     assert.equal(globalThis.clapFixture.created.length, 1);
     assert.equal(globalThis.clapFixture.created[0].userId, 1);
@@ -215,7 +215,7 @@ test('execution reads the account’s saved request and dispatches one normal as
     globalThis.clapFixture.turnResult = { accepted: false, blocked: true };
     const blocked = await (await POST(request())).json();
     assert.match(blocked.message, /permission/);
-    assert.equal(blocked.href, '/dashboard?terminalChat=conv_test_1');
+    assert.equal(blocked.href, '/terminal?terminalChat=conv_test_1');
     globalThis.clapFixture.settings.set(1, { action: { kind: 'music', operation: 'random' } });
     const missingMusic = await POST(request());
     assert.match((await missingMusic.json()).error, /Connect Spotify/);

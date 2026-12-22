@@ -1,4 +1,3 @@
-import { systemPromptRevision } from "../system-prompts/service.ts";
 // The two processes behind the OpenWork agent, supervised as one service.
 //
 // A run needs an OpenCode engine and an OpenWork server pointed at it. Both are
@@ -16,13 +15,14 @@ import { systemPromptRevision } from "../system-prompts/service.ts";
 // its own agent and no repository tooling.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
-import { ServiceLifecycle, type ServiceStartup } from "../service-lifecycle.ts";
-import { waitForOpenworkListener } from "./service-startup.ts";
 import path from "node:path";
-import { randomBytes } from "node:crypto";
-import { workspaceAgentPrompt, type PromptOptions } from "./prompt.ts";
+import { readRuntimeResponseJson } from "../runtime-response-json.ts";
+import { canReuseService, ServiceLifecycle, type ServiceStartup } from "../service-lifecycle.ts";
+import { waitForOpenworkListener } from "./service-startup.ts";
+import type { PromptOptions } from "./prompt.ts";
 import { apiAnythingPublicMcpConfig } from "../api-anything/agents.ts";
 import {
   openworkEnv,
@@ -67,6 +67,7 @@ const lifecycle = runtimeGlobal.__breadboardOpenworkLifecycle ??= new ServiceLif
 const ENGINE_READY_TIMEOUT_MS = 180_000;
 const SERVER_READY_TIMEOUT_MS = 90_000;
 const HEALTH_TIMEOUT_MS = 8_000;
+const MAX_STARTUP_REPLY_BYTES = 4 * 1024 * 1024;
 
 export interface StartOptions {
   userId?: number | null;
@@ -79,7 +80,20 @@ export interface StartOptions {
   prompt: PromptOptions;
 }
 
-function promptRevisions(userId?: number | null) {
+// Reading prompts opens the dashboard database. The status and setup
+// endpoints must work even when it cannot be opened.
+async function loadPromptTools() {
+  const [{ systemPromptRevision }, { workspaceAgentPrompt }] = await Promise.all([
+    import("../system-prompts/service.ts"),
+    import("./prompt.ts"),
+  ]);
+  return { systemPromptRevision, workspaceAgentPrompt };
+}
+
+type PromptTools = Awaited<ReturnType<typeof loadPromptTools>>;
+let promptTools: PromptTools | undefined;
+
+function promptRevisions({ systemPromptRevision }: PromptTools, userId?: number | null) {
   return {
     promptRevision: systemPromptRevision("openwork-operating-rules", userId),
     websitePromptRevision: systemPromptRevision("api-anything-policy", userId),
@@ -130,7 +144,9 @@ async function declaredModels(options: StartOptions, signal: AbortSignal): Promi
       signal: AbortSignal.any([signal, AbortSignal.timeout(HEALTH_TIMEOUT_MS)]),
     });
     if (response.ok) {
-      const body = (await response.json()) as { data?: { id?: unknown }[] };
+      const body = await readRuntimeResponseJson(response, MAX_STARTUP_REPLY_BYTES, "ChatMock") as {
+        data?: { id?: unknown }[];
+      };
       for (const entry of body.data ?? []) {
         if (typeof entry.id === "string" && entry.id.trim()) models.add(entry.id.trim());
       }
@@ -145,7 +161,7 @@ async function declaredModels(options: StartOptions, signal: AbortSignal): Promi
 
 const EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"] as const;
 
-function engineConfig(models: readonly string[], prompt: PromptOptions, userId?: number | null): string {
+function engineConfig({ workspaceAgentPrompt }: PromptTools, models: readonly string[], prompt: PromptOptions, userId?: number | null): string {
   const entries = Object.fromEntries(
     models.map((id) => [
       id,
@@ -209,6 +225,7 @@ async function shutdown(state?: ServiceState | null): Promise<void> {
 }
 
 async function startEngine(
+  prompts: PromptTools,
   options: StartOptions,
   models: readonly string[],
   startup: ServiceStartup,
@@ -218,8 +235,8 @@ async function startEngine(
   const stateRoot = serverStateRoot();
   fs.mkdirSync(stateRoot, { recursive: true });
   const configPath = path.join(stateRoot, "opencode.json");
-  const revisions = promptRevisions(options.userId);
-  fs.writeFileSync(configPath, engineConfig(models, options.prompt, options.userId), "utf8");
+  const revisions = promptRevisions(prompts, options.userId);
+  fs.writeFileSync(configPath, engineConfig(prompts, models, options.prompt, options.userId), "utf8");
 
   const workspace = workspaceRoot();
   fs.mkdirSync(workspace, { recursive: true });
@@ -331,8 +348,10 @@ async function resolveWorkspaceId(url: string, token: string, signal: AbortSigna
     void response.body?.cancel().catch(() => undefined);
     throw new Error(`The OpenWork server refused /workspaces (${response.status}).`);
   }
-  const body = (await response.json()) as { items?: { id?: unknown }[] };
-  const id = body.items?.find((item) => typeof item.id === "string")?.id;
+  const body = await readRuntimeResponseJson(response, MAX_STARTUP_REPLY_BYTES, "OpenWork") as {
+    items?: { id?: unknown }[];
+  };
+  const id = Array.isArray(body?.items) && body.items.find(item => typeof item?.id === "string" && item.id.trim())?.id;
   if (typeof id !== "string") throw new Error("The OpenWork server reported no workspace.");
   return id;
 }
@@ -357,26 +376,31 @@ async function alive(state: ServiceState, signal: AbortSignal): Promise<boolean>
  * only reachable through a new engine.
  */
 export async function ensureService(options: StartOptions): Promise<OpenworkService> {
-  const revisions = promptRevisions(options.userId);
   const key = JSON.stringify([
     options.userId, options.baseUrl, options.apiKey, options.model,
-    options.prompt.deliverFiles, options.prompt.allowCommands, revisions,
+    options.prompt.deliverFiles, options.prompt.allowCommands,
+    promptTools && promptRevisions(promptTools, options.userId),
   ]);
   return lifecycle.ensure(key, async startup => {
+    // Import inside the lifecycle so Stop also cancels a first, cold start.
+    const prompts = promptTools ??= await loadPromptTools();
+    startup.signal.throwIfAborted();
     const existing = runtimeGlobal.__breadboardOpenworkService;
     if (existing) {
-      const usable = sameShape(existing, options, revisions) && await alive(existing, startup.signal);
+      const usable = sameShape(existing, options, promptRevisions(prompts, options.userId)) &&
+        await canReuseService(existing.engine, startup.signal, existing.engineUrl) &&
+        await canReuseService(existing.server, startup.signal, () => alive(existing, startup.signal));
       startup.signal.throwIfAborted();
       if (usable && runtimeGlobal.__breadboardOpenworkService === existing) return existing;
       runtimeGlobal.__breadboardOpenworkService = null;
       await shutdown(existing);
       startup.signal.throwIfAborted();
     }
-    return start(options, startup);
+    return start(options, startup, prompts);
   });
 }
 
-async function start(options: StartOptions, startup: ServiceStartup): Promise<OpenworkService> {
+async function start(options: StartOptions, startup: ServiceStartup, prompts: PromptTools): Promise<OpenworkService> {
   const availability = runtimeAvailability();
   if (!availability.available) {
     throw new Error(availability.reason ?? "OpenWork is not ready.");
@@ -384,7 +408,7 @@ async function start(options: StartOptions, startup: ServiceStartup): Promise<Op
 
   const models = await declaredModels(options, startup.signal);
   startup.signal.throwIfAborted();
-  const engine = await startEngine(options, models, startup);
+  const engine = await startEngine(prompts, options, models, startup);
   startup.signal.throwIfAborted();
   const server = await startServer(engine.url, startup);
   const workspaceId = await resolveWorkspaceId(server.url, server.token, startup.signal);

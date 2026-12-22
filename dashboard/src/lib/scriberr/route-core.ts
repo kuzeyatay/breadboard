@@ -113,7 +113,7 @@ function requireEnabled(config: VideoTranscriptionConfig): void {
   }
 }
 
-function jobResponse(job: VideoTranscriptionJob): PublicVideoTranscriptionJob {
+function jobResponse(job: PublicVideoTranscriptionJob): PublicVideoTranscriptionJob {
   return publicVideoTranscriptionJob(job);
 }
 
@@ -182,7 +182,7 @@ async function createOriginJob(
 export async function handleCreateVideoTranscription(
   deps: VideoTranscriptionRouteDeps,
   gardenId: string,
-  request: Request,
+  request: Request | FormData,
 ): Promise<RouteResult> {
   try {
     requireEnabled(deps.config);
@@ -201,8 +201,10 @@ export async function handleCreateVideoTranscription(
       throw new VideoTranscriptionError("queue_full", { httpStatus: 429 });
     }
 
-    const contentType = request.headers.get("content-type") ?? "";
-    const isMultipart = contentType.toLowerCase().includes("multipart/form-data");
+    // Internal Garden imports already have a File. Serializing it into an HTTP
+    // request and parsing it again would buffer the entire video in memory.
+    const internal = request instanceof FormData;
+    const isMultipart = internal || request.headers.get("content-type")?.toLowerCase().includes("multipart/form-data");
 
     let inputKind: "upload" | "youtube";
     let youtube: {
@@ -219,7 +221,7 @@ export async function handleCreateVideoTranscription(
 
     if (isMultipart) {
       // Reject oversized uploads before buffering the form when possible.
-      const contentLength = Number.parseInt(
+      const contentLength = internal ? NaN : Number.parseInt(
         request.headers.get("content-length") ?? "",
         10,
       );
@@ -230,7 +232,7 @@ export async function handleCreateVideoTranscription(
         throw new VideoTranscriptionError("media_too_large", { httpStatus: 413 });
       }
 
-      const form = await request.formData();
+      const form = internal ? request : await request.formData();
       const media = form.get("media");
       const legacyVideo = form.get("video");
       if (media instanceof File && legacyVideo instanceof File) {
@@ -380,12 +382,12 @@ export async function handleCreateVideoTranscription(
     }
 
     // Native Runtime seals and hashes the bounded body before any worker can
-    // observe it. Next never writes a media temp file or passes a local path.
+    // observe it. Only the file stream crosses the runtime boundary.
     const sealedUpload = await deps.sealUpload({
       garden,
       file: upload.file,
       displayFilename: upload.displayFilename,
-      signal: request.signal,
+      signal: internal ? new AbortController().signal : request.signal,
     });
     const sha256 = sealedUpload.sha256;
 
@@ -456,8 +458,8 @@ export async function handleListVideoTranscriptions(
     // A visit is a natural moment to resume interrupted jobs after restarts.
     await deps.runnerKick(garden.clusterId);
     // Recent history must never crowd older waiting files out of a large batch.
-    const active = deps.store.listJobsForCluster(garden.clusterId, { activeOnly: true, limit: 100 });
-    const history = activeOnly ? [] : deps.store.listJobsForCluster(garden.clusterId, { limit: 100 });
+    const active = deps.store.listJobSummariesForCluster(garden.clusterId, { activeOnly: true, limit: 100 });
+    const history = activeOnly ? [] : deps.store.listJobSummariesForCluster(garden.clusterId, { limit: 100 });
     const allJobs = [...new Map([...history, ...active].map(job => [job.id, job])).values()];
     // Keep historical attempts in the store, but show the newer replacement
     // when the same media has been uploaded again after a failure.
@@ -483,8 +485,8 @@ export async function handleGetVideoTranscription(
     requireEnabled(deps.config);
     const garden = await deps.requireOwnedGarden(gardenId);
     await deps.runnerKick(garden.clusterId);
-    const job = deps.store.getJobForCluster(jobId, garden.clusterId);
-    if (!job) return { status: 404, body: { error: "Job not found" } };
+    const job = deps.store.getJobSummary(jobId);
+    if (!job || job.clusterId !== garden.clusterId) return { status: 404, body: { error: "Job not found" } };
     return { status: 200, body: { job: jobResponse(job) } };
   } catch (error) {
     return errorResult(error);

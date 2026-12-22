@@ -44,6 +44,6 @@ void lifecycle.run().catch((error: unknown) => {
   lifecycle.recordStartupFailure(error);
   // A failure this early has no window to report into; write to stderr and
   // exit non-zero so the OS shows the crash instead of a silent zombie.
-  console.error("[breadboard-desktop] fatal startup error:", error);
-  process.exit(1);
+  try { console.error("[breadboard-desktop] fatal startup error:", error); }
+  finally { process.exit(1); }
 });

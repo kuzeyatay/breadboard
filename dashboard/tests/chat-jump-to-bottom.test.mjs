@@ -125,7 +125,7 @@ test("every conversation transcript mounts the jump control on its own scroller"
 test("the hook reports distance from the bottom and offers a smooth way back", () => {
   const hook = source("../src/app/components/use-chat-auto-scroll.ts");
 
-  assert.match(hook, /return \{ ref: containerRef, awayFromBottom, scrollToBottom \}/);
+  assert.match(hook, /return \{ ref: containerRef, awayFromBottom, scrollToBottom(?:, scrollToMessage)? \}/);
   assert.match(hook, /behavior: reduceMotion \? "auto" : "smooth"/);
   // A jump re-enters follow mode, or a click during a streaming answer would
   // land at the bottom and immediately be left behind again.

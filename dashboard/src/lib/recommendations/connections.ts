@@ -34,10 +34,14 @@ const generic = new Set((
 const words = (value: string) => topicWords(value.normalize('NFKC')).filter(word => !generic.has(word) && !/^\d+$/.test(word));
 const identifier = (word: string) => word.length >= 4 && /\p{L}/u.test(word) && /\d/.test(word) && !/^\d+(?:st|nd|rd|th|am|pm|[kmg]b)$/i.test(word);
 
-function index(item: Evidence) {
+function index<T extends Pick<Evidence, 'title' | 'summary' | 'attachmentNames'>>(item: T) {
   const title = words([item.title, ...item.attachmentNames ?? []].join(' '));
   const terms = new Set([...title, ...words(item.summary)]);
   return { item, title, terms, codes: [...terms].filter(identifier) };
+}
+
+export function sharesWorkTopic(a: Pick<Evidence, 'title' | 'summary' | 'attachmentNames'>, b: Pick<Evidence, 'title' | 'summary'>) {
+  return sharedSubject(index(a), index(b));
 }
 
 function sharedSubject(a: ReturnType<typeof index>, b: ReturnType<typeof index>): boolean {

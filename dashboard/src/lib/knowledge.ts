@@ -5,6 +5,7 @@ import { walkClusterMarkdown, walkClusterMarkdownSteps } from "./cluster-markdow
 export { walkClusterMarkdown, type ClusterMarkdownEntry } from "./cluster-markdown-files.ts";
 import { buildKnowledgeTree } from "./knowledge-tree.ts";
 import { isPptxSource } from "./garden-source-display.ts";
+import { documentExtractionWarning } from "./document-extraction.ts";
 import { withoutDetachedVisualPayloads } from "./garden-detached-visual.ts";
 import { runCooperatively } from "./cooperative-task.ts";
 import { openNoteTexts } from "./note-text-cache.ts";
@@ -39,7 +40,7 @@ import {
   readingOrderRank,
 } from "./learning-garden";
 import { normalizeQuartzMarkdown } from "./quartz-markdown";
-import { readGardenSemanticArtifacts } from "./garden-semantics";
+import { CONCEPT_REGISTRY_REL_PATH, readGardenConceptRegistry } from "./garden-semantics";
 import { resolveConcept } from "./semantic-core";
 import {
   httpStatusFromError,
@@ -167,6 +168,7 @@ export interface KnowledgeNode {
   sourceType: string;
   sourceFile: string;
   sourcePdf: string;
+  extractionWarning?: string;
   sourceImages?: string[];
   sourceMedia: string;
   sourceDocument: string;
@@ -269,13 +271,29 @@ interface ClusterKnowledgeCacheEntry {
 
 type Frontmatter = Record<string, string | string[]>;
 
-const clusterKnowledgeCache = new Map<string, ClusterKnowledgeCacheEntry>();
+// Next builds instrumentation, server components and routes as separate
+// module graphs. A startup scan only warms the subsequent route if they use
+// the same cache. Keys are absolute Garden directories. The graph contains
+// no user progress or permission decisions and callers still check access.
+function newKnowledgeCache() {
+  return {
+    graphs: new Map<string, ClusterKnowledgeCacheEntry>(),
+    scans: new Map<string, CooperativeScan>(),
+    generation: 0,
+  };
+}
+const runtime = globalThis as typeof globalThis & {
+  __breadboardKnowledgeCache?: ReturnType<typeof newKnowledgeCache>;
+};
+const knowledgeCache = process.env.NEXT_RUNTIME === "nodejs" && process.env.NODE_ENV === "production"
+  ? (runtime.__breadboardKnowledgeCache ??= newKnowledgeCache())
+  : newKnowledgeCache();
+const clusterKnowledgeCache = knowledgeCache.graphs;
 const CLUSTER_KNOWLEDGE_CACHE_MAX_ENTRIES = 12;
 // Every read still checks the files' sizes and times, so this only bounds how
 // long an unvisited garden's parsed graph is kept. At five minutes, returning
 // to a large garden after a short break re-parsed every note (2-5 s).
 const CLUSTER_KNOWLEDGE_CACHE_TTL_MS = 30 * 60 * 1000;
-let clusterKnowledgeCacheGeneration = 0;
 
 function dropClusterKnowledge(cacheKey: string): void {
   const current = clusterKnowledgeCache.get(cacheKey);
@@ -289,7 +307,7 @@ function rememberClusterKnowledge(
   knowledge: ClusterKnowledge,
   validatedAt = Date.now(),
 ): void {
-  const generation = ++clusterKnowledgeCacheGeneration;
+  const generation = ++knowledgeCache.generation;
   const expiresAt = Date.now() + CLUSTER_KNOWLEDGE_CACHE_TTL_MS;
   dropClusterKnowledge(cacheKey);
   // The timer captures only the key and generation, never the graph itself,
@@ -3447,6 +3465,13 @@ function frontmatterArray(data: Frontmatter, key: string): string[] {
 }
 
 function excerpt(body: string): string {
+  // V8 can keep an entire normalized source alive through a short slice.
+  // Copy just the preview, preserving even a split UTF-16 surrogate pair
+  // at the existing 220-code-unit boundary.
+  const preview = (cleaned: string) => {
+    const text = cleaned.slice(0, 220);
+    return cleaned.length > 512 ? Buffer.from(text, "utf16le").toString("utf16le") : text;
+  };
   const clean = (text: string) =>
     compactText(
       text
@@ -3465,9 +3490,9 @@ function excerpt(body: string): string {
   if (breaks.length > 0) {
     const prefix = body.slice(0, Math.min(...breaks));
     const cleaned = prefix.lastIndexOf("[[") > prefix.lastIndexOf("]]") ? "" : clean(prefix);
-    if (cleaned.length > 512) return cleaned.slice(0, 220);
+    if (cleaned.length > 512) return preview(cleaned);
   }
-  return clean(body).slice(0, 220);
+  return preview(clean(body));
 }
 
 // The code units JavaScript's `\s` matches.
@@ -3531,21 +3556,41 @@ export function scanClusterKnowledgeCooperatively(
   clusterSlug: string,
   options: ScanClusterKnowledgeOptions = {},
 ): Promise<ClusterKnowledge> {
+  return cooperativeScan(contentPath, clusterSlug, options).knowledge;
+}
+
+/** Folder membership, including empty folders, belongs to this walk, not
+ * the cached graph: directories can change without altering a single note. */
+export async function scanClusterListingCooperatively(contentPath: string, clusterSlug: string) {
+  const scan = cooperativeScan(contentPath, clusterSlug, {});
+  const knowledge = await scan.knowledge;
+  return { knowledge, folders: scan.folders.slice().sort((a, b) => a.localeCompare(b)) };
+}
+
+interface CooperativeScan {
+  knowledge: Promise<ClusterKnowledge>;
+  folders: string[];
+}
+const cooperativeScans = knowledgeCache.scans;
+
+function cooperativeScan(contentPath: string, clusterSlug: string, options: ScanClusterKnowledgeOptions) {
   // A Garden open asks from several routes at once; they share one pass.
   const key = `${path.resolve(contentPath, clusterSlug.trim())}|${options.migrateSources !== false}|${options.maxStaleMs ?? ""}`;
   const running = cooperativeScans.get(key);
   if (running) return running;
-  const scan = runCooperatively(scanClusterKnowledgeSteps(contentPath, clusterSlug, options))
+  const folders: string[] = [];
+  const knowledge = runCooperatively(scanClusterKnowledgeSteps(contentPath, clusterSlug, options, folders))
     .finally(() => cooperativeScans.delete(key));
+  const scan = { knowledge, folders };
   cooperativeScans.set(key, scan);
   return scan;
 }
-const cooperativeScans = new Map<string, Promise<ClusterKnowledge>>();
 
 function* scanClusterKnowledgeSteps(
   contentPath: string,
   clusterSlug: string,
   options: ScanClusterKnowledgeOptions,
+  folders?: string[],
 ): Generator<void, ClusterKnowledge> {
   const clusterDir = path.join(contentPath, clusterSlug.trim());
   let nodes: KnowledgeNode[] = [];
@@ -3588,17 +3633,23 @@ function* scanClusterKnowledgeSteps(
   if (options.migrateSources !== false) {
     migrateRootSourceDocumentsToSources(clusterDir);
   }
-  const markdownEntries = yield* walkClusterMarkdownSteps(clusterDir);
-  const semanticArtifacts = readGardenSemanticArtifacts(
-    clusterDir,
-    clusterSlug,
-  );
+  const markdownEntries = yield* walkClusterMarkdownSteps(clusterDir, { folders });
 
   const cacheKey = path.resolve(clusterDir);
-  const signature = markdownEntries
+  // Concept aliases can change without rewriting any Markdown. Recheck
+  // their source on exact reads, including the first one after warmup.
+  let registryStamp = "";
+  try {
+    const stat = fs.statSync(path.join(clusterDir, CONCEPT_REGISTRY_REL_PATH), { throwIfNoEntry: false });
+    if (stat) registryStamp = `${stat.size}:${stat.mtimeMs}`;
+  } catch {
+    // Let the registry reader handle inaccessible paths using its fallback.
+    dropClusterKnowledge(cacheKey);
+  }
+  const signature = registryStamp + "|" + markdownEntries
     .map(
       ({ relPath, stat }) =>
-        `${relPath}:${stat.size}:${Math.trunc(stat.mtimeMs)}`,
+        `${relPath}:${stat.size}:${stat.mtimeMs}`,
     )
     .join("|");
   const cached = clusterKnowledgeCache.get(cacheKey);
@@ -3608,6 +3659,7 @@ function* scanClusterKnowledgeSteps(
   }
   if (cached) dropClusterKnowledge(cacheKey);
 
+  const registry = readGardenConceptRegistry(clusterDir, clusterSlug);
   const noteTexts = openNoteTexts(clusterDir);
   for (const { entry, filePath, folder, relPath, stat } of markdownEntries) {
     yield;
@@ -3652,10 +3704,10 @@ function* scanClusterKnowledgeSteps(
     // book's body was the slowest step of a scan.
     const resolvedTerms = !isLearnerPage
       ? []
-      : semanticArtifacts.registry.concepts.length > 0
+      : registry.concepts.length > 0
         ? publicTerms
             .map(
-              (term) => resolveConcept(term, semanticArtifacts.registry)?.slug,
+              (term) => resolveConcept(term, registry)?.slug,
             )
             .filter((term): term is string => Boolean(term))
         : normalizeTopicTags(publicTerms, "", 5, [title, body].join("\n"));
@@ -3664,7 +3716,7 @@ function* scanClusterKnowledgeSteps(
       ? rawPrimaryConcepts
           .map(
             (term) =>
-              resolveConcept(term, semanticArtifacts.registry)?.slug ?? term,
+              resolveConcept(term, registry)?.slug ?? term,
           )
           .filter((term) => tags.includes(term))
       : [];
@@ -3672,7 +3724,7 @@ function* scanClusterKnowledgeSteps(
       ? rawSupportingConcepts
           .map(
             (term) =>
-              resolveConcept(term, semanticArtifacts.registry)?.slug ?? term,
+              resolveConcept(term, registry)?.slug ?? term,
           )
           .filter(
             (term) => tags.includes(term) && !primaryConcepts.includes(term),
@@ -3693,6 +3745,7 @@ function* scanClusterKnowledgeSteps(
       sourceType,
       sourceFile,
       sourcePdf,
+      extractionWarning: type === "source-document" ? documentExtractionWarning(data, body) : undefined,
       sourceMedia,
       sourceDocument,
       textbookPage,
@@ -3902,9 +3955,8 @@ function migrateRootSourceDocumentsToSources(
 ): void {
   if (!fs.existsSync(clusterDir)) return;
 
-  const entries = walkClusterMarkdown(clusterDir);
+  const entries = walkClusterMarkdown(clusterDir, { rootOnly: true });
   const rootSourceEntries = entries.filter((entry) => {
-    if (entry.folder) return false;
     const content = fs.readFileSync(entry.filePath, "utf-8");
     const { data } = parseMarkdownFile(content);
     return inferKnowledgeType(data) === "source-document";

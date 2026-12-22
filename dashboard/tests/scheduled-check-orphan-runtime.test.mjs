@@ -6,11 +6,19 @@ import test, { after } from "node:test";
 
 const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadboard-orphan-runtime-"));
 process.env.BREADBOARD_DATA_DIR = dataRoot;
+process.env.BREADBOARD_LEARN_SOURCE_ROOT = path.resolve(import.meta.dirname, "../src");
+await import("../scripts/learn-worker-import-hook.mjs");
 const { default: db } = await import("../src/lib/db.ts");
 const store = await import("../src/lib/conversations/store.ts");
 const { ensureConversationSchema } = await import("../src/lib/conversations/schema.ts");
 
-after(() => { db.close(); fs.rmSync(dataRoot, { recursive: true, force: true }); });
+after(async () => {
+  await new Promise(resolve => setImmediate(resolve));
+  await import("../src/lib/hooks/lifecycle.ts");
+  await new Promise(resolve => setImmediate(resolve));
+  db.close();
+  fs.rmSync(dataRoot, { recursive: true, force: true });
+});
 
 function bindRuntime(conversationId, title) {
   return Number(db.prepare(`INSERT INTO hermes_runtime_sessions(surface, user_id, hermes_session_id, agent_name, workspace_key, runtime_metadata, conversation_id)

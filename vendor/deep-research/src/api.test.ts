@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -375,4 +379,103 @@ test('invalid supplied IDs are rejected before uncorrelated research begins', as
     }
     assert.equal(gatewayRequests.length, requestsBefore);
   } finally { await service.close(); }
+});
+
+test('recovery skips mismatched snapshot names and malformed scalar values', () => {
+  const directory = path.join(temporaryRoot, 'damaged');
+  const store = new api.DurableRunStore(directory);
+  store.persist(fixture({ runId: 'original' }));
+  fs.copyFileSync(path.join(directory, 'original.json'), path.join(directory, 'mismatched.json'));
+  const oversized = path.join(directory, 'oversized.json');
+  fs.writeFileSync(oversized, '');
+  fs.truncateSync(oversized, 32 * 1024 * 1024 + 1);
+  fs.writeFileSync(path.join(directory, 'broken.json'), '{');
+  assert.equal(store.load().length, 1);
+  assert.equal(fs.statSync(oversized).size, 32 * 1024 * 1024 + 1);
+  assert.equal(api.restoreRunSnapshot({ schemaVersion: 1, ...fixture(), status: {} }), null);
+  assert.equal(api.restoreRunSnapshot({ schemaVersion: 1, ...fixture(), ownerUserId: { toString: null } }), null);
+  assert.equal(api.restoreRunSnapshot({ schemaVersion: 1, ...fixture(), ownerUserId: [7] }), null);
+});
+
+test('the managed server stops active research, saves its last event and releases HTTP', async t => {
+  const serviceDirectory = path.join(temporaryRoot, 'managed');
+  fs.writeFileSync(serviceDirectory, 'transient obstruction');
+  const reserve = http.createServer();
+  await new Promise<void>(resolve => reserve.listen(0, '127.0.0.1', resolve));
+  const address = reserve.address();
+  assert.ok(address && typeof address === 'object');
+  await new Promise<void>(resolve => reserve.close(() => resolve()));
+  const origin = 'http://127.0.0.1:' + address.port;
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/api.ts'], {
+    cwd: fileURLToPath(new URL('../', import.meta.url)),
+    env: {
+      SystemRoot: process.env.SystemRoot, PATH: process.env.PATH,
+      TEMP: temporaryRoot, TMP: temporaryRoot, HOME: temporaryRoot, USERPROFILE: temporaryRoot,
+      BREADBOARD_RUNTIME_V2_ACTIVE: '1',
+      DEEP_RESEARCH_HOST: '127.0.0.1', DEEP_RESEARCH_PORT: String(address.port),
+      DEEP_RESEARCH_SECRET: 'test-loopback-secret', DEEP_RESEARCH_STATE_DIR: serviceDirectory,
+      CHATMOCK_BASE_URL: process.env.CHATMOCK_BASE_URL, CHATMOCK_MODEL: 'test-model',
+    },
+    stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true,
+  });
+  const exit = once(child, 'exit');
+  let stderr = '';
+  child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-600); });
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await exit;
+  });
+  const deadline = Date.now() + 15_000;
+  let ready = false;
+  while (!ready && child.exitCode === null && Date.now() < deadline) {
+    try {
+      const probe = await fetch(origin + '/health', { signal: AbortSignal.timeout(1000) });
+      ready = (await probe.json()).ready;
+    } catch { /* Wait for the loopback socket. */ }
+    if (!ready) await delay(50);
+  }
+  assert.ok(ready, stderr);
+  assert.equal((await (await fetch(origin + '/health')).json()).persistence.healthy, false);
+  fs.unlinkSync(serviceDirectory);
+  const store = new api.DurableRunStore(serviceDirectory);
+  store.persist(fixture({ runId: 'prior', completedAt: new Date().toISOString() }));
+  const prior = await fetch(origin + '/runs/prior?userId=7', authorized());
+  assert.equal(prior.status, 200);
+  await prior.arrayBuffer();
+  assert.equal((await (await fetch(origin + '/health')).json()).persistence.healthy, true);
+  const start = gatewayRequests.length;
+  for (const ownerUserId of [[7], { toString: null }, Number.MAX_SAFE_INTEGER + 10]) {
+    const invalid = await fetch(origin + '/runs', authorized({
+      method: 'POST', body: JSON.stringify({ ownerUserId, query: 'invalid' }),
+    }));
+    assert.equal(invalid.status, 400);
+    await invalid.arrayBuffer();
+  }
+  assert.equal(gatewayRequests.length, start);
+  const response = await fetch(origin + '/runs', authorized({
+    method: 'POST',
+    body: JSON.stringify({ runId: 'active', ownerUserId: 7, query: 'Local test', output: 'answer' }),
+  }));
+  assert.equal(response.status, 200);
+  await response.arrayBuffer();
+  const requestDeadline = Date.now() + 5_000;
+  while (gatewayRequests.length === start && Date.now() < requestDeadline) await delay(10);
+  assert.equal(gatewayRequests.length, start + 1);
+  const partial = http.request(origin + '/runs', { method: 'POST', headers: { authorization: 'Bearer test-loopback-secret', 'content-type': 'application/json' } });
+  partial.on('error', () => {});
+  t.after(() => { partial.destroy(); });
+  partial.write('{"pending":');
+  child.stdin.write('{"type":"stop",');
+  const probe = await fetch(origin + '/health');
+  assert.equal((await probe.json()).activeRuns, 1);
+  child.stdin.write('"force":false}\n');
+  const result = await Promise.race([exit, delay(4_000, null, { ref: false })]);
+  assert.deepEqual(result, [0, null], stderr || 'the service did not drain before its stop deadline');
+  const closed = gatewayClosures[start];
+  assert.ok(closed);
+  assert.equal(await Promise.race([closed.then(() => true), delay(1000, false, { ref: false })]), true);
+  const saved = JSON.parse(fs.readFileSync(path.join(serviceDirectory, 'active.json'), 'utf8'));
+  assert.equal(saved.status, 'aborted');
+  assert.equal(saved.events.at(-1).type, 'run.aborted');
+  assert.equal(saved.events.filter((event: RunEvent) => event.type === 'run.aborted').length, 1);
 });

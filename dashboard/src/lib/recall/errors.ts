@@ -18,6 +18,7 @@ export type RecallErrorCode =
   | "install_in_progress"
   | "install_failed"
   | "engine_unavailable"
+  | "engine_busy"
   | "engine_auth_failed"
   | "engine_rejected"
   | "engine_already_running"
@@ -42,6 +43,7 @@ const USER_MESSAGES: Record<RecallErrorCode, string> = {
     "Installing the Recall capture engine failed. Check your network connection and try again from Screen Time → Recall settings.",
   engine_unavailable:
     "Recall’s history is temporarily unavailable. Open Recall settings to check its status.",
+  engine_busy: "Recall is busy searching your history. Try again in a moment.",
   engine_auth_failed:
     "The Recall capture engine rejected Breadboard's key. Restart capture from Screen Time → Recall settings.",
   engine_rejected: "The Recall capture engine rejected the request.",
@@ -72,6 +74,7 @@ const HTTP_STATUS: Partial<Record<RecallErrorCode, number>> = {
   install_in_progress: 409,
   install_failed: 500,
   engine_unavailable: 503,
+  engine_busy: 503,
   engine_auth_failed: 502,
   engine_rejected: 502,
   engine_already_running: 409,
@@ -94,6 +97,7 @@ export function statusForRecallError(code: RecallErrorCode): number {
 /** Failures worth retrying once the user has fixed the cause. */
 const RETRYABLE_CODES: ReadonlySet<RecallErrorCode> = new Set([
   "engine_unavailable",
+  "engine_busy",
   "engine_auth_failed",
   "engine_start_failed",
   "engine_stop_failed",

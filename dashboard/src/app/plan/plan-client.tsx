@@ -433,7 +433,7 @@ export default function PlanClient({
       <header className="bb-neu-toolbar breadboard-flower-navbar relative flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-2.5">
         <NavbarFlowerWind showFlowers={showNavbarFlowers} />
         <Link
-          href="/new-tab"
+          href="/terminal"
           className="relative z-10 flex items-center gap-2 text-sm font-medium text-white"
           title="Back to breadboard"
         >

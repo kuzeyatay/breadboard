@@ -62,7 +62,7 @@ export default function DesignClient({ artifact, gardenFile = null, initialDesig
         }
       }
       if (cancelled) return;
-      const next = start ? `/design/${start}` : "/dashboard";
+      const next = start ? `/design/${start}` : "/terminal";
       setDesignId(start);
       setFrameSrc(`${location.protocol}//${location.hostname}:${access.port}/__breadboard/open?ticket=${encodeURIComponent(access.ticket)}&next=${encodeURIComponent(next)}`);
     })().catch(cause => { if (!cancelled) { setError(cause instanceof Error ? cause.message : String(cause)); cancelNavigationProgress(); } });

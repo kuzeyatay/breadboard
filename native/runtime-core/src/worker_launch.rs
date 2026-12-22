@@ -257,7 +257,22 @@ impl ClaimedWorkerProcess {
         mut self,
         terminal: &ProcessOwnerTerminal,
     ) -> Result<WorkerTreeExitAuthority, WorkerProcessTransitionError<Self>> {
-        match self.owner.confirm_exit(terminal) {
+        let exit = self.owner.confirm_exit(terminal);
+        self.with_exit_proof(exit)
+    }
+
+    pub fn confirm_supervision_lost(
+        mut self,
+    ) -> Result<WorkerTreeExitAuthority, WorkerProcessTransitionError<Self>> {
+        let exit = self.owner.confirm_supervision_lost();
+        self.with_exit_proof(exit)
+    }
+
+    fn with_exit_proof(
+        self,
+        exit: Result<ProcessTreeExit, ProcessOwnerError>,
+    ) -> Result<WorkerTreeExitAuthority, WorkerProcessTransitionError<Self>> {
+        match exit {
             Ok(tree_exit) => Ok(WorkerTreeExitAuthority {
                 process: self,
                 tree_exit,
@@ -435,13 +450,23 @@ impl ResidentWorkerProcess {
         mut self,
         terminal: &ProcessOwnerTerminal,
     ) -> Result<ProcessTreeExit, WorkerProcessTransitionError<Self>> {
-        match self.owner.confirm_exit(terminal) {
-            Ok(tree_exit) => Ok(tree_exit),
-            Err(error) => Err(WorkerProcessTransitionError {
+        self.owner
+            .confirm_exit(terminal)
+            .map_err(|error| WorkerProcessTransitionError {
                 authority: Box::new(self),
                 error,
-            }),
-        }
+            })
+    }
+
+    pub fn confirm_supervision_lost(
+        mut self,
+    ) -> Result<ProcessTreeExit, WorkerProcessTransitionError<Self>> {
+        self.owner
+            .confirm_supervision_lost()
+            .map_err(|error| WorkerProcessTransitionError {
+                authority: Box::new(self),
+                error,
+            })
     }
 }
 

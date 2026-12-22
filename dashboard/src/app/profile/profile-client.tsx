@@ -22,7 +22,7 @@ import BackLink from "@/app/components/back-link";
 import NavbarPath from "@/app/components/navbar-path";
 import SettingsSectionNav from "@/app/components/settings-section-nav";
 import NavbarFlowerWind from "@/app/components/navbar-flower-wind";
-import DefaultModelPanel, { FallbackModelPanel } from "./default-model-panel";
+import DefaultModelPanel, { DefaultEffortPanel, FallbackModelPanel } from "./default-model-panel";
 
 import BrowserProfilePanel from "./browser-profile-panel";
 import DownloadSettingsPanel from "./download-settings-panel";
@@ -49,6 +49,7 @@ import {
   type NavbarShortcuts,
 } from "@/lib/profile/navbar-shortcuts.ts";
 import { formatUsd } from "@/lib/profile/model-pricing.ts";
+import { relativeTime } from "@/lib/profile/relative-time.ts";
 import type {
   ActivityDay,
   AuditEntry,
@@ -154,24 +155,6 @@ function formatShortDuration(ms: number): string {
   const minutes = Math.floor(ms / 60_000);
   if (minutes < 60) return `${minutes}m ${Math.round((ms % 60_000) / 1000)}s`;
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-}
-
-function dateOnly(value: string): string {
-  return value.slice(0, 10);
-}
-
-/** "3 hours ago" while that is still the useful framing, a date afterwards. */
-function relativeTime(value: string): string {
-  const at = Date.parse(value.replace(" ", "T"));
-  if (!Number.isFinite(at)) return formatShortDate(dateOnly(value));
-  const minutes = Math.floor(Math.max(0, Date.now() - at) / 60_000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d ago`;
-  return formatShortDate(dateOnly(value));
 }
 
 function hourLabel(hour: number): string {
@@ -2074,7 +2057,13 @@ function ModelPanel({ cost }: { cost: ProfileCost }) {
 
 // -------------------------------------------------------------- reliability
 
-function ReliabilityPanel({ reliability }: { reliability: ProfileReliability }) {
+function ReliabilityPanel({
+  reliability,
+  renderedAtMs,
+}: {
+  reliability: ProfileReliability;
+  renderedAtMs: number;
+}) {
   const broken = reliability.failed + reliability.aborted;
   const rate =
     reliability.terminalReplies === 0
@@ -2126,7 +2115,7 @@ function ReliabilityPanel({ reliability }: { reliability: ProfileReliability }) 
           ? `${reliability.worstAgent.label}: ${formatCount(reliability.worstAgent.failed)} of ${formatCount(reliability.worstAgent.runs)} tasks did not finish.`
           : "No agent run has failed."}
         {reliability.lastFailureAt && (
-          <> Last failure {relativeTime(reliability.lastFailureAt)}.</>
+          <> Last failure {relativeTime(reliability.lastFailureAt, renderedAtMs)}.</>
         )}
       </p>
     </Card>
@@ -2267,7 +2256,7 @@ function statusColor(status: AuditEntry["status"]): string {
  * elsewhere; what none of those places can answer is what happened *lately*,
  * because that question crosses all four tables at once.
  */
-function AuditFeed({ entries }: { entries: AuditEntry[] }) {
+function AuditFeed({ entries, renderedAtMs }: { entries: AuditEntry[]; renderedAtMs: number }) {
   return (
     <Card
       title="Recent activity"
@@ -2308,7 +2297,7 @@ function AuditFeed({ entries }: { entries: AuditEntry[] }) {
                 )}
               </span>
               <span className="shrink-0 tabular-nums text-gray-600">
-                {relativeTime(entry.at)}
+                {relativeTime(entry.at, renderedAtMs)}
               </span>
             </li>
           ))}
@@ -2478,9 +2467,11 @@ function RestartBreadboardButton() {
 function GardenRow({
   garden,
   share,
+  renderedAtMs,
 }: {
   garden: GardenUse;
   share: number;
+  renderedAtMs: number;
 }) {
   const conversationLabel = garden.conversations === 1 ? "chat" : "chats";
 
@@ -2520,7 +2511,7 @@ function GardenRow({
           </span>{" "}
           AI time
         </span>
-        {garden.lastPromptAt && <span>Active {relativeTime(garden.lastPromptAt)}</span>}
+        {garden.lastPromptAt && <span>Active {relativeTime(garden.lastPromptAt, renderedAtMs)}</span>}
       </div>
     </div>
   );
@@ -2528,6 +2519,7 @@ function GardenRow({
 
 export default function ProfileClient({
   stats,
+  renderedAtMs,
   returnTo,
   initialThoughtTopologyAutoUpdate = true,
   initialWebPdfCleanup = true,
@@ -2547,6 +2539,8 @@ export default function ProfileClient({
 }: {
   /** The linked Crumbs account. Its photo and name are Breadboard's own. */
   stats: ProfileStats;
+  /** Use the same clock for server rendering and hydration, even across a minute boundary. */
+  renderedAtMs: number;
   returnTo?: string;
   initialThoughtTopologyAutoUpdate?: boolean;
   initialWebPdfCleanup?: boolean;
@@ -2599,7 +2593,7 @@ export default function ProfileClient({
     <div data-hide-scrollbars className="flex min-h-screen flex-col bg-[var(--paper-bg)] text-white">
       <header className="breadboard-flower-navbar relative flex shrink-0 items-center justify-between gap-2 border-b border-gray-800 px-3 py-3.5 sm:gap-4 sm:px-6">
         <NavbarFlowerWind showFlowers={showNavbarFlowers} />
-        <NavbarPath heading backFallback={<BackLink iconOnly fallbackHref="/new-tab" fallbackLabel="Back to home" />} />
+        <NavbarPath heading backFallback={<BackLink iconOnly fallbackHref="/terminal" fallbackLabel="Back to home" />} />
         <SettingsSectionNav active="/settings" returnTo={returnTo} />
       </header>
 
@@ -2732,6 +2726,7 @@ export default function ProfileClient({
                     <GardenRow
                       key={garden.slug}
                       garden={garden}
+                      renderedAtMs={renderedAtMs}
                       share={gardenMax === 0 ? 0 : garden.prompts / gardenMax}
                     />
                   ))}
@@ -2854,6 +2849,10 @@ export default function ProfileClient({
           </Packed>
 
           <Packed>
+            <DefaultEffortPanel />
+          </Packed>
+
+          <Packed>
             <FallbackModelPanel />
           </Packed>
 
@@ -2929,7 +2928,7 @@ export default function ProfileClient({
 
         {/* ---------------------------------------- reliability and latency */}
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
-          <ReliabilityPanel reliability={stats.reliability} />
+          <ReliabilityPanel reliability={stats.reliability} renderedAtMs={renderedAtMs} />
           <LatencyPanel latency={stats.latency} />
         </div>
 
@@ -2939,7 +2938,7 @@ export default function ProfileClient({
         </div>
 
         {/* ------------------------------------------------------ audit feed */}
-        <AuditFeed entries={stats.audit} />
+        <AuditFeed entries={stats.audit} renderedAtMs={renderedAtMs} />
 
       </main>
     </div>

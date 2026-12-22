@@ -1,7 +1,8 @@
 import { CodeDockManager } from "./code-dock";
 import { acceptsViewState, boundedProbe, evictionScore, exclusiveRendererKiB, lifecycleCounts, readViewState, sparePressure, type SparePressure,
   RestoreAttempt, type TabViewState, type ReturnCost } from "./tab-lifecycle";
-import { detachWindowViews, retireWindow } from "./window-retirement";
+import { detachWindowViews, retireWindow, windowViewsDetached } from "./window-retirement";
+import { HEAP_RELIEF_MIN_IDLE_MS, RendererHeapPressure, latestBackgroundTabId, readHeapUsage, type RendererHeapUsage } from "./renderer-heap-pressure";
 import { addressDestination, selectAddressDocument } from "./address-document";
 import { attachGoogleSearchDocument, GOOGLE_AI_MODE_URL, GOOGLE_ATTACHMENT_EXTENSIONS } from "./browser-google-attachment";
 import { SITE_LOCK_PAGE_PREFIX, siteLockPage, type SiteLocks } from "./site-locks";
@@ -57,7 +58,10 @@ import { BrowserNotificationPages } from "./browser-notification-pages";
 import { browserUserAgent, identifyBrowser } from "./browser-user-agent";
 import { attachGoogleSignInHandoff, googleSignInDestination } from "./browser-google-signin";
 import { toggleBrowserPictureInPicture } from "./browser-picture-in-picture";
-import { GooglePipExtension, GOOGLE_PIP_EXTENSION_ID } from "./google-pip-extension";
+import { BrowserExtensionHost } from "./browser-extension-host";
+import { extensionInstallPrompt, extensionOriginId } from "./extension-policy";
+import { readBrowserBookmarks, writeBrowserBookmarks } from "./browser-bookmarks";
+import type { ExtensionTab, ExtensionWindow } from "./extension-tabs";
 import { BrowserHlsDownloads } from "./browser-hls-downloads";
 import type { BrowserDownloads } from "./browser-downloads";
 import type { DownloadSettings } from "./download-settings";
@@ -102,6 +106,7 @@ import {
   IPC_CHANNELS,
   isTabsCommand,
   type BrowserExtensionView,
+  type BrowserBookmark,
   type BrowserSignInsState,
   type DesktopNotificationToast,
   type NotificationOverlaySize,
@@ -148,15 +153,14 @@ import { installSelectionContextMenu } from "./selection-context-menu";
 import { pasteOnRightClick } from "./right-click-paste";
 import { tabContextMenuTemplate, type TabContextAction } from "./tab-context-menu";
 import {
-  BrowserExtensionCompatibilityError,
-  browserExtensionCompatibilityError,
   type BrowserWebStoreInstallState,
   browserExtensionInstallId,
   browserWebStoreInstallBootstrapScript,
   browserWebStoreInstallCleanupScript,
   downloadChromeWebStorePackage,
   chromeWebStoreExtensionId,
-  installChromeWebStorePackage,
+  GOOGLE_PIP_EXTENSION_ID,
+  stageChromeWebStorePackage,
   readBrowserExtensionIcon,
   readBrowserExtensionPaths,
   writeBrowserExtensionPaths,
@@ -219,6 +223,10 @@ interface ViewTree {
   removeChildView(view: View): void;
 }
 
+// Pending tab commits can outlive the last layout. They may still release
+// their WebContents, but must not remount a native child after final detach.
+const detachedTree: ViewTree = { children: [], addChildView() {}, removeChildView() {} };
+
 // Starting a navigation can throw synchronously during native view teardown.
 async function loadTabUrl(contents: Pick<WebContents, "loadURL">, url: string, options?: Electron.LoadURLOptions): Promise<void> {
   await contents.loadURL(url, options);
@@ -252,6 +260,10 @@ interface PageFindState {
 }
 
 interface BrowserPage extends PageFindState {
+  /** Extension requests stay inside this browser, including sign-in redirects. */
+  extensionInitiated?: boolean;
+  extensionDocument?: string;
+  extensionAuth?: AbortController;
   uiKey?: string;
   uiVisited?: boolean;
   paintController?: AbortController;
@@ -328,6 +340,9 @@ interface BrowserPage extends PageFindState {
   parkedAnswerIds?: Map<string, string>;
   /** Present while this temporary page belongs to an AI task. */
   automationRunId?: string;
+  /** The person supplies any credentials here. Only the resulting site session is shared. */
+  signInOnly?: boolean;
+  assistedSignIn?: AssistedBrowserSignIn;
 }
 
 /** The hidden chatgpt.com page ChatMock drives; see TabManager.openChatgptWebTab. */
@@ -436,6 +451,11 @@ export const BROWSER_CONTENT_TOP_INSET =
 export const TAB_LOADING_SCENE_TOP_INSET =
   BREADBOARD_TITLE_BAR.height + BROWSER_TOOLBAR_HEIGHT;
 /** Cookies and storage persist, but never share Breadboard's local session. */
+interface AssistedBrowserSignIn {
+  origins: readonly string[];
+  signal: AbortSignal;
+}
+
 export const BROWSER_SESSION_PARTITION = "persist:breadboard-browser";
 const PRIVATE_BROWSER_PERMISSIONS = new Set([
   "fullscreen", "clipboard-sanitized-write", "display-capture", "hid", "serial", "usb", "pointerLock", "keyboardLock", "fileSystem",
@@ -628,6 +648,8 @@ interface Tab extends PageFindState {
 }
 
 interface ClosedTab {
+  sessionId: string;
+  closedAt: number;
   url: string;
   browser: boolean;
   highlighted?: boolean;
@@ -1034,10 +1056,12 @@ export class TabManager {
 
   /** The window's view tree: the shell's surfaces when it is the window's renderer. */
   private tree(host: Host): ViewTree {
+    if (windowViewsDetached(host.window)) return detachedTree;
     return (host.unified as unknown as ViewTree | undefined) ?? host.window.contentView;
   }
 
   private treeFor(window: BrowserWindow): ViewTree {
+    if (windowViewsDetached(window)) return detachedTree;
     const host = this.hosts.get(window.id);
     return host && host.window === window ? this.tree(host) : window.contentView;
   }
@@ -1156,13 +1180,23 @@ export class TabManager {
   }
 
   /** Sign-ins always belong to the persistent built-in browser, even in a private window. */
-  openBrowserSignIn(sender: WebContents, url: unknown): boolean {
+  openBrowserSignIn(sender: WebContents, url: unknown, assistedSignIn?: AssistedBrowserSignIn): boolean {
     const host = this.hostByContents.get(sender.id);
     if (!host || host.window.isDestroyed() || !host.tabs.some(tab => existingContents(tab) === sender) || !this.enabled || !this.browserUrl || this.browserSignInsResetting) return false;
     if (url !== undefined && (typeof url !== "string" || !isSafeBrowserUrl(url))) return false;
-    if (typeof url === "string" && this.openGoogleSignIn(url)) return true;
+    if (typeof url === "string") {
+      // A protected sign-in request cannot report success by opening a
+      // different browser whose session Breadboard cannot use.
+      if (assistedSignIn && googleSignInDestination(url)) return false;
+      if (!assistedSignIn && this.openGoogleSignIn(url)) return true;
+    }
     // Check availability here so openBrowserTab cannot fall back to the OS browser.
-    return this.openBrowserTab(host, url as string | undefined, false, undefined, undefined, undefined, null) !== null;
+    return this.openBrowserTab(host, url as string | undefined, false, undefined, undefined, undefined, null,
+      { signInOnly: true, assistedSignIn }) !== null;
+  }
+
+  addSavedBrowserPassword(contents: WebContents): Promise<void> {
+    return this.browserPasswords.addFromDesktop(contents);
   }
 
   async resetBrowserSignIns(): Promise<boolean> {
@@ -1255,6 +1289,9 @@ export class TabManager {
   private repeatIdleSweep = false;
   private checkingSleep = false;
   private sleepDisabled = false;
+  /** How full each app renderer's V8 heap has been at recent idle sweeps. */
+  private readonly rendererHeaps = new RendererHeapPressure();
+  private heapProbeToken = 0;
   private readonly lifecycle = lifecycleCounts();
   private prediction?: { host: Host; tab: Tab; expires: ReturnType<typeof setTimeout> };
   private lastPredictionAt = -Infinity;
@@ -1265,8 +1302,8 @@ export class TabManager {
   private notificationOverlayUrl: string | null = null;
   private notificationsVisible = false;
   private browserExtensionSession: Session | null = null;
+  private extensionHost?: BrowserExtensionHost;
   private readonly pdfHandoffSessions = new WeakSet<Session>();
-  private googlePipExtension: GooglePipExtension | undefined;
   private privateProfile: { partition: string; session: Session; users: number; translationSites: Map<string, string> } | null = null;
   private browserExtensionsReady: Promise<void> | null = null;
   private readonly browserExtensionIcons = new Map<string, string | undefined>();
@@ -1287,7 +1324,7 @@ export class TabManager {
   readonly webReading: WebReadingTracker;
   private browserExtensionPaths: string[];
   private readonly browserExtensionInstalls = new Map<string, Promise<boolean>>();
-  private readonly browserExtensionInstallErrors = new Map<string, { state: "failed" | "unsupported"; message: string }>();
+  private readonly browserExtensionInstallErrors = new Map<string, string>();
   private readonly savedWindows = new Map<number, SavedTabWindow>();
   private sessionDashboardUrl: string | null = null;
   private sessionRestored = false;
@@ -1386,7 +1423,8 @@ export class TabManager {
         url => this.browserPreferences.permission(url), message => this.log(message)),
     );
     this.browserVisitedLinks = new BrowserVisitedLinks(options.browserVisitedLinksConfigDir, (message) => this.log(message));
-    this.browserHistory = new BrowserHistory(options.browserHistoryConfigDir, () => {
+    this.browserHistory = new BrowserHistory(options.browserHistoryConfigDir, change => {
+      if (change && !this.sessionFrozen && (!this.authenticationUrl || this.authenticatedUser)) this.extensionHost?.historyChanged(change);
       const sent = new Set<number>();
       for (const host of this.hosts.values()) {
         for (const tab of host.tabs) {
@@ -1431,7 +1469,8 @@ export class TabManager {
   }
 
   private log(line: string): void {
-    this.options.log?.(`[tabs] ${line}`);
+    try { this.options?.log?.(`[tabs] ${line}`); }
+    catch { /* Logging may already be closed while windows drain. */ }
   }
 
   get isEnabled(): boolean {
@@ -1542,6 +1581,7 @@ export class TabManager {
       this.destroyNotificationOverlay(host);
       host.downloadsPopover?.close();
       host.extensionsPopover?.close();
+      this.extensionHost?.surfaces.closeWindow(host.window);
       host.selectionPopover?.close();
       for (const tab of host.tabs) {
         tab.browser?.inlineAnswer?.close();
@@ -1588,7 +1628,7 @@ export class TabManager {
       this.hostByContents.set(host.base.contents.id, host);
     }
     main.sessionMain = true;
-    const destination = userId ? this.newTabUrl ?? new URL("/dashboard", this.sessionDashboardUrl!).href
+    const destination = userId ? this.newTabUrl ?? new URL("/terminal", this.sessionDashboardUrl!).href
       : new URL("/auth/login", this.sessionDashboardUrl!).href;
     main.base.url = destination;
     // Reload the document to discard the previous account's React/router caches.
@@ -1981,6 +2021,7 @@ export class TabManager {
    * stray sign-in window after the runtime has already stopped.
    */
   prepareForQuit(): void {
+    this.extensionHost?.setQuitting(true);
     this.destroyChatgptWebPages();
   }
 
@@ -2000,6 +2041,7 @@ export class TabManager {
 
   resumeSessionAfterFailedQuit(): void {
     this.sessionFrozen = false;
+    this.extensionHost?.setQuitting(false);
     for (const host of this.hosts.values()) this.rememberSession(host);
   }
 
@@ -2010,7 +2052,7 @@ export class TabManager {
     const usedGroups = new Set([AI_TAB_GROUP_ID]);
     let activeIndex = 0;
     for (const tab of host.tabs) {
-      if (tab.browser?.privatePartition || ((tab.automationRunId ?? tab.browser?.automationRunId) && !tab.anchored)) continue;
+      if (tab.browser?.privatePartition || tab.browser?.signInOnly || ((tab.automationRunId ?? tab.browser?.automationRunId) && !tab.anchored)) continue;
       const terminal = this.showingTerminal(tab);
       const saved = saveTab({
         anchored: tab.anchored, keepLoaded: tab.keepLoaded, highlighted: tab.highlighted, groupId: tab.groupId,
@@ -2358,6 +2400,8 @@ export class TabManager {
     window.on("hide", () => this.syncCodeDocks(host));
     window.on("minimize", () => this.syncCodeDocks(host));
     window.on("restore", relayout);
+    window.on("minimize", () => this.refreshPaneVisibility(host));
+    window.on("restore", () => this.refreshPaneVisibility(host));
     window.on("focus", () => {
       this.layout(host);
       this.broadcast(host);
@@ -2457,6 +2501,7 @@ export class TabManager {
         this.flushSession();
       }
       this.hosts.delete(window.id);
+      this.extensionHost?.changed();
       host.hoverTip?.destroy(); host.hoverTip = undefined;
       this.distributeSurfaceBudget();
       this.discardPreparedNewTab(host);
@@ -3380,16 +3425,18 @@ export class TabManager {
         if (!tab?.browser) return false;
         return popup ? popup.keepOpenDuring(() => this.loadBrowserExtension(host, tab)) : this.loadBrowserExtension(host, tab);
       }
+      case "browser-extension-options":
       case "browser-extension-action": {
         const popup = host.extensionsPopover?.contents === sender ? host.extensionsPopover : undefined;
         const tab = popup ? tabById(host, popup.ownerId) : senderTab;
-        const page = liveBrowserPage(tab?.browser);
-        if (!tab?.browser || tab.id !== host.activeId || tab.browser.privatePartition || (!page && command.menuId === undefined) || command.id !== GOOGLE_PIP_EXTENSION_ID || !this.googlePipExtension?.state(command.id)) return false;
-        return this.googlePipExtension.activate(page?.contents ?? null, command.menuId).then(() => {
-          if (command.menuId === undefined) popup?.close(true);
-          return true;
+        if (!tab?.browser) return false;
+        const options = command.type === "browser-extension-options";
+        const menuId = options ? undefined : command.menuId;
+        return this.activateExtension(host, tab, command.id, menuId, options).then(ok => {
+          if (ok && menuId === undefined) popup?.close(command.id === GOOGLE_PIP_EXTENSION_ID);
+          return ok;
         }, error => {
-          this.log(`Google PiP action failed: ${String(error)}`);
+          this.log(`Browser extension action failed: ${String(error)}`);
           return false;
         });
       }
@@ -3629,8 +3676,8 @@ export class TabManager {
     try {
       switch (action) {
         case "picture-in-picture":
-          if (page && !tab.browser?.privatePartition && this.googlePipExtension?.state(GOOGLE_PIP_EXTENSION_ID)) {
-            await this.googlePipExtension.activate(page);
+          if (page && !tab.browser?.privatePartition && this.extensionHost?.view(GOOGLE_PIP_EXTENSION_ID, page.id)) {
+            await this.activateExtension(host, tab, GOOGLE_PIP_EXTENSION_ID);
             return;
           }
           if (page && !await toggleBrowserPictureInPicture(page)) {
@@ -3655,18 +3702,20 @@ export class TabManager {
           }).then(ok => {
             if (!ok) this.publishNotificationToast(tab.contents, { type: "error", message: "Couldn’t update this extension." });
           }); };
-          const extensions = this.browserExtensionViews();
+          const extensions = this.browserExtensionViews(page?.id);
           const menu = Menu.buildFromTemplate([
-            { label: this.googlePipExtension?.state(GOOGLE_PIP_EXTENSION_ID) && !tab.browser?.privatePartition ? "Picture in Picture (Google)" : "Picture in Picture (Built-in)", enabled: Boolean(page), accelerator: "Alt+P", registerAccelerator: false,
+            { label: this.extensionHost?.view(GOOGLE_PIP_EXTENSION_ID, page?.id) && !tab.browser?.privatePartition ? "Picture in Picture (Google)" : "Picture in Picture (Built-in)", enabled: Boolean(page), accelerator: "Alt+P", registerAccelerator: false,
               click: () => { void this.browserMenuAction(host, tab, "picture-in-picture"); } },
             { type: "separator" as const },
             ...extensions.map(extension => ({ label: extension.name.replace(/&/g, "&&"), submenu: [
               ...(extension.action ? [
-                { label: "Open", enabled: Boolean(page) && !tab.browser?.privatePartition, click: () => run(async () => { await this.googlePipExtension!.activate(page); return true; }) },
-                ...extension.action.menus.map(item => ({ label: item.title, ...(item.checked === undefined ? {} : {type: "checkbox" as const, checked:item.checked}),
-                  enabled: Boolean(page) && !tab.browser?.privatePartition, click: () => run(async () => { await this.googlePipExtension!.activate(page, item.id); return true; }) })),
+                ...(extension.action.menusOnly ? [] : [{ label: "Open", enabled: Boolean(page) && !tab.browser?.privatePartition, click: () => run(() => this.activateExtension(host, tab, extension.id)) }]),
+                ...extension.action.menus.map(item => ({ label: item.title.replace(/&/g, "&&"), ...(item.checked === undefined ? {} : {type: "checkbox" as const, checked:item.checked}),
+                  enabled: Boolean(page) && !tab.browser?.privatePartition, click: () => run(() => this.activateExtension(host, tab, extension.id, item.id)) })),
                 { type: "separator" as const },
               ] : []),
+              ...(extension.hasOptions ? [{ label: "Extension settings", enabled: Boolean(page) && !tab.browser?.privatePartition,
+                click: () => run(() => this.activateExtension(host, tab, extension.id, undefined, true)) }] : []),
               { label: "Reload", click: () => run(() => this.reloadBrowserExtension(tab, extension.id)) },
               { label: "Remove", click: () => run(() => this.removeBrowserExtension(tab, extension.id)) },
             ] })),
@@ -3770,10 +3819,10 @@ export class TabManager {
     return this.notificationState(sender, this.stateWithoutNotificationVisibility(sender));
   }
 
-  private notificationState(sender: WebContents, state: TabsState): TabsState {
+  private notificationState(sender: WebContents, state: TabsState, regions = notificationVisibleRects): TabsState {
     const host = this.hostByContents.get(sender.id);
     if (!host || host.window.isDestroyed()) return state;
-    const notificationVisibleRectsForPage = notificationVisibleRects(host.window, sender);
+    const notificationVisibleRectsForPage = regions(host.window, sender);
     return notificationVisibleRectsForPage === undefined ? state : { ...state, notificationVisibleRects: notificationVisibleRectsForPage };
   }
 
@@ -4123,6 +4172,7 @@ export class TabManager {
         shellUrl: browser.shellUrl,
         privatePartition: browser.privatePartition,
         automationRunId: browser.automationRunId,
+        signInOnly: browser.signInOnly,
         restoredMediaBlocked: true,
         view: null, contents: null, ready: false, attached: false, onReady: [],
         terminalOpen: browser.terminalOpen,
@@ -4202,6 +4252,8 @@ export class TabManager {
         this.log(`moved tab ${replacement.id} into the window renderer`);
         this.broadcast(host);
       }
+    } catch {
+      this.log("native page promotion interrupted");
     } finally {
       host.promoting = false;
     }
@@ -4250,6 +4302,11 @@ export class TabManager {
         if (accepted === undefined) break;
       }
       this.lifecycle.rejected++;
+    } catch {
+      // The ownership check reads native state, which can disappear between
+      // two probes. Never transfer a saved view to the replacement document.
+      this.lifecycle.rejected++;
+      this.log("tab view restoration interrupted");
     } finally {
       if (tab.restoreAttempt === attempt) {
         tab.restoreAttempt = undefined;
@@ -4257,7 +4314,11 @@ export class TabManager {
             this.authenticatedUser !== saved.owner || tab.url !== saved.url || tab.generation !== saved.generation)) {
           tab.savedView = undefined;
         }
-        if (!host.window.isDestroyed() && host.tabs.includes(tab)) this.rememberSession(host);
+        try {
+          if (!host.window.isDestroyed() && host.tabs.includes(tab)) this.rememberSession(host);
+        } catch {
+          this.log("tab session update interrupted after restoration");
+        }
       }
     }
   }
@@ -4322,13 +4383,17 @@ export class TabManager {
           }
         }
       }
+    } catch {
+      this.log("background sleep check interrupted");
     } finally { this.checkingSleep = false; }
   }
 
   private commitHeadroom(): number | null {
     if (process.platform !== "win32") return null;
-    const memory = process.getSystemMemoryInfo();
-    return memory.swapTotal ? memory.swapFree / 1024 : null;
+    try {
+      const { swapTotal, swapFree } = process.getSystemMemoryInfo();
+      return swapTotal > 0 && swapFree >= 0 && swapFree <= swapTotal ? swapFree / 1024 : null;
+    } catch { return null; }
   }
 
   /** Diagnostic snapshot for the isolated QA driver. Never log page data. */
@@ -4337,6 +4402,7 @@ export class TabManager {
   private async unloadIdleTabs(): Promise<void> {
     if (this.unloadingIdleTabs || !this.enabled) return;
     this.unloadingIdleTabs = true;
+    const changed = new Set<Host>();
     try {
       const freeCommitMb = this.commitHeadroom();
       if (process.env.BREADBOARD_TRIM_SPARES === "1") {
@@ -4361,14 +4427,25 @@ export class TabManager {
       const policy = process.env.BREADBOARD_TAB_PRESSURE;
       const observe = policy === "observe" && delay > 0;
       const rank = policy === "rank" && delay > 0;
+      const heapPressured = await this.sampleRendererHeaps(delay);
       const candidates = [...this.hosts.values()].flatMap(host => {
         const warm = warmBackgroundTabs(host.tabs.filter(t => !t.deferredUrl && !t.deferredBrowserUrl), delay);
-        return host.tabs.filter(tab => tab.backgroundSince !== undefined && Date.now() - tab.backgroundSince >= delay &&
-          !warm.has(tab.id) && this.safeBackground(host, tab, true) && !this.keepsLoaded(tab) &&
+        const latest = latestBackgroundTabId(host.tabs);
+        return host.tabs.filter(tab => tab.backgroundSince !== undefined && this.safeBackground(host, tab, true) && !this.keepsLoaded(tab) &&
           (!(rank || observe) || !tab.returns?.reopenedAt || Date.now() - tab.returns.reopenedAt >= 300_000))
-          .map(tab => ({ host, tab, score: 0, backgroundSince: tab.backgroundSince!,
-            generation: tab.generation, url: tab.url, owner: this.authenticatedUser, session: this.restoreGeneration }));
+          .flatMap(tab => {
+            // Idle long enough by the ordinary rule, or hidden in a renderer
+            // whose shared heap has stayed nearly full (see renderer-heap-pressure).
+            const idle = Date.now() - tab.backgroundSince! >= delay && !warm.has(tab.id);
+            const heapPid = idle ? undefined : this.heapReliefPid(tab, latest, heapPressured);
+            if (!idle && heapPid === undefined) return [];
+            return [{ host, tab, score: 0, heapPid, backgroundSince: tab.backgroundSince!,
+              generation: tab.generation, url: tab.url, owner: this.authenticatedUser, session: this.restoreGeneration }];
+          });
       });
+      // Heap relief comes after the ordinary unloads, longest hidden first.
+      candidates.sort((a, b) => Number(a.heapPid !== undefined) - Number(b.heapPid !== undefined) ||
+        (a.heapPid !== undefined && b.heapPid !== undefined ? a.backgroundSince - b.backgroundSince : 0));
       if (!candidates.length) return;
       this.lifecycle.candidates += candidates.length;
       if (observe || rank) {
@@ -4383,8 +4460,9 @@ export class TabManager {
         }
         candidates.sort((a, b) => b.score - a.score);
       }
-      const changed = new Set<Host>();
-      for (const { host, tab, backgroundSince, generation, url, owner, session } of candidates) {
+      // One tab per renderer per pressure episode; the next needs fresh readings.
+      const relieved = new Set<number>();
+      for (const { host, tab, heapPid, backgroundSince, generation, url, owner, session } of candidates) {
         if (this.repeatIdleSweep) break;
         // A probe in an earlier candidate can yield across a complete A-B-A
         // switch. Validate the original age and protect the current warm set.
@@ -4395,6 +4473,9 @@ export class TabManager {
           const currentDelay = idleUnloadDelayMs(this.memoryPressure, this.commitHeadroom());
           if (currentDelay < delay) this.repeatIdleSweep = true;
           if (this.repeatIdleSweep) return false;
+          if (heapPid !== undefined) {
+            return !relieved.has(heapPid) && this.heapReliefPid(tab, latestBackgroundTabId(host.tabs), heapPressured) === heapPid;
+          }
           if (Date.now() - backgroundSince < currentDelay ||
               ((rank || observe) && tab.returns?.reopenedAt && Date.now() - tab.returns.reopenedAt < 300_000)) return false;
           const loaded = host.tabs.filter(t => !t.deferredUrl && !t.deferredBrowserUrl);
@@ -4427,12 +4508,27 @@ export class TabManager {
         }
         if (observe) { this.lifecycle.predicted++; break; }
         if (!this.neutralizeTab(host, tab, snapshot, true)) continue;
+        if (heapPid !== undefined) {
+          relieved.add(heapPid);
+          this.rendererHeaps.relieved(heapPid);
+          this.log(`unloaded hidden tab ${tab.id} to relieve a renderer heap near its limit`);
+        }
         changed.add(host);
         if (rank) break; // Let the next governor sample observe actual recovery.
       }
-      for (const host of changed) if (!host.window.isDestroyed()) this.broadcast(host);
-      if (changed.size) this.flushSession();
+    } catch {
+      this.log("idle tab check interrupted");
     } finally {
+      // Another renderer can disappear after earlier candidates were
+      // unloaded. Preserve those changes even if the remaining checks fail.
+      for (const host of changed) {
+        try { if (!host.window.isDestroyed()) this.broadcast(host); }
+        catch { this.log("idle tab update interrupted"); }
+      }
+      if (changed.size) {
+        try { this.flushSession(); }
+        catch { this.log("could not save idle tab state"); }
+      }
       this.unloadingIdleTabs = false;
       if (this.repeatIdleSweep) {
         this.repeatIdleSweep = false;
@@ -4450,8 +4546,78 @@ export class TabManager {
   }
 
   private busyPage(page: WebContents): boolean {
-    return page.isDestroyed() || page.isCurrentlyAudible() || page.isDevToolsOpened() ||
-      page.isBeingCaptured() || page.isLoadingMainFrame();
+    try {
+      return page.isDestroyed() || page.isCurrentlyAudible() || page.isDevToolsOpened() ||
+        page.isBeingCaptured() || page.isLoadingMainFrame();
+    } catch {
+      // Native state can disappear during a renderer swap. Uncertainty
+      // cannot authorize sleep, promotion or unloading.
+      return true;
+    }
+  }
+
+  /** App tabs carry the Breadboard preload, which can report its renderer's heap. */
+  private heapReportingPage(tab: Tab): WebContents | undefined {
+    const page = existingContents(tab);
+    if (!page || tab.browser || tab.sharedChrome || page.isDestroyed() ||
+        !isTabPageUrl(this.options.allowed, tab.url)) return undefined;
+    return page;
+  }
+
+  /** Reads the heap of every renderer that hosts an app tab hidden long enough
+   * for relief, and returns the processes whose heap has stayed nearly full. */
+  private async sampleRendererHeaps(delay: number): Promise<Set<number>> {
+    const pages = new Map<number, WebContents>();
+    // With a delay this short every such tab is already an ordinary candidate.
+    if (delay <= HEAP_RELIEF_MIN_IDLE_MS) return new Set();
+    for (const host of this.hosts.values()) {
+      for (const tab of host.tabs) {
+        if (tab.backgroundSince === undefined || Date.now() - tab.backgroundSince < HEAP_RELIEF_MIN_IDLE_MS) continue;
+        const page = this.heapReportingPage(tab);
+        const pid = page?.getOSProcessId() ?? 0;
+        if (page && pid > 0 && !pages.has(pid)) pages.set(pid, page);
+      }
+    }
+    this.rendererHeaps.retain(new Set(pages.keys()));
+    await Promise.all([...pages].map(async ([pid, page]) => {
+      const usage = await this.rendererHeap(page);
+      if (!page.isDestroyed() && page.getOSProcessId() === pid) {
+        this.rendererHeaps.record(pid, usage, Date.now());
+      }
+    }));
+    return new Set([...pages.keys()].filter(pid => this.rendererHeaps.pressured(pid, Date.now())));
+  }
+
+  private async rendererHeap(page: WebContents): Promise<RendererHeapUsage | undefined> {
+    if (page.isDestroyed()) return undefined;
+    const token = ++this.heapProbeToken;
+    try {
+      const ipc = page.ipc;
+      let respond!: (answer: RendererHeapUsage | undefined) => void;
+      const answer = new Promise<RendererHeapUsage | undefined>(resolve => { respond = resolve; });
+      const listener = (_event: unknown, answered: unknown, usage: unknown) => {
+        if (answered === token) respond(readHeapUsage(usage));
+      };
+      // Register outside the Promise executor. A failed registration and a
+      // failed send must not leave an unobserved, rejected promise behind.
+      ipc.on(IPC_CHANNELS.heapUsage, listener);
+      try {
+        page.send(IPC_CHANNELS.heapUsageRequest, token);
+        return await boundedProbe(answer, 1500);
+      } finally {
+        ipc.removeListener(IPC_CHANNELS.heapUsage, listener);
+      }
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The renderer a hidden app tab would relieve by unloading, if its heap is under pressure. */
+  private heapReliefPid(tab: Tab, latest: number | undefined, pressured: ReadonlySet<number>): number | undefined {
+    if (!pressured.size || tab.id === latest || tab.backgroundSince === undefined ||
+        Date.now() - tab.backgroundSince < HEAP_RELIEF_MIN_IDLE_MS) return undefined;
+    const pid = this.heapReportingPage(tab)?.getOSProcessId();
+    return pid !== undefined && pressured.has(pid) ? pid : undefined;
   }
 
   private async canUnloadIdleTab(tab: Tab): Promise<boolean> {
@@ -4699,9 +4865,11 @@ export class TabManager {
   breadboardUseTargets() {
     return [...this.hosts.values()].filter(host => !host.window.isDestroyed()).flatMap(host =>
       host.tabs.flatMap(tab => {
-        if (tab.dormantHost) return [];
+        if (tab.dormantHost || tab.browser?.signInOnly) return [];
         const info = { windowId: host.window.id, tabId: tab.id, active: tab.id === host.activeId, focusedWindow: host.window.isFocused(), chrome: tab.contents,
-          aiOpened: Boolean(tab.automationRunId ?? tab.browser?.automationRunId) };
+          aiOpened: Boolean(tab.automationRunId ?? tab.browser?.automationRunId),
+          automationOwner: tab.automationRunId ?? tab.browser?.automationRunId,
+          isPrivate: Boolean(host.privateBrowsing || tab.browser?.privatePartition) };
         // Shared browser controls describe the selected tab only. Advertising
         // them once per background tab would give one targetId conflicting URLs.
         const targets = [{ ...info, kind: tab.browser ? "chrome" : "app", contents: tab.contents }]
@@ -4713,11 +4881,26 @@ export class TabManager {
     );
   }
 
+  /** Existing personal pages only. Background readers cannot start a login,
+   * inspect the sign-in tab or borrow an agent's or private window's pages. */
+  personalBrowserPages(): WebContents[] {
+    if (!this.enabled || this.browserSignInsResetting) return [];
+    return [...this.hosts.values()].flatMap(host => host.privateBrowsing || host.window.isDestroyed() ? [] :
+      host.tabs.flatMap(tab => {
+        const browser = liveBrowserPage(tab.browser);
+        if (!browser || browser.showingHome || browser.signInOnly || browser.privatePartition ||
+            browser.automationRunId || tab.automationRunId || this.backgroundNotificationTabs.has(browser.contents)) return [];
+        return [browser.contents];
+      }));
+  }
+
   /** The app-control bridge owns these tabs, without selecting their window or page. */
-  openBreadboardUseBrowser(sender: WebContents, url: string | undefined, owner: string): boolean {
+  openBreadboardUseBrowser(sender: WebContents, url: string | undefined, owner: string, muted = false): boolean {
     const host = this.hostByContents.get(sender.id);
     if (!host || host.window.isDestroyed() || !this.enabled) return false;
-    return this.openBrowserTab(host, url, true, owner) !== null;
+    const tab = this.openBrowserTab(host, url, true, owner);
+    if (muted) liveBrowserPage(tab?.browser)?.contents.setAudioMuted(true);
+    return tab !== null;
   }
 
   /** Keep first-party pages in the authenticated app session, in their own AI tab. */
@@ -4731,6 +4914,18 @@ export class TabManager {
     const host = this.hosts.get(windowId);
     const tab = host && tabById(host, tabId);
     return Boolean(host && tab?.browser && this.navigateBrowser(host, tab, input));
+  }
+
+  listCodingAgentHls(contents: WebContents) {
+    return this.browserHls.snapshot(contents);
+  }
+
+  startCodingAgentHls(contents: WebContents, streamId: string, directory: string, signal: AbortSignal): Promise<{ id: string }> {
+    return new Promise((resolve, reject) => {
+      void this.browserHls.start(contents, streamId, async () => null, {
+        directory, signal, started: id => resolve({ id }),
+      }).then(started => { if (!started) reject(new Error("That stream is no longer available. List streams again.")); }, reject);
+    });
   }
 
   /** Give background input and captures a compositor without selecting the page. */
@@ -4823,23 +5018,186 @@ export class TabManager {
     }
   }
 
+  browserBookmarksChanged(owner: string, previous: BrowserBookmark[], items: BrowserBookmark[], fromExtension = false) {
+    if (!this.extensionHost || this.sessionFrozen || (this.authenticationUrl && !this.authenticatedUser)) return;
+    const windows = [...this.hosts.values()].filter(host =>
+      !host.window.isDestroyed() && !host.privateBrowsing && host.browserOwnerKey === owner);
+    if (!windows.length) return;
+    this.extensionHost.bookmarksChanged(previous, items);
+    if (!fromExtension) return;
+    // Let each toolbar read its own saved bar. Send only an invalidation
+    // to the trusted renderer, never the extension's data or any guest view.
+    const sent = new Set<WebContents>();
+    for (const host of windows) for (const tab of host.tabs) {
+      const contents = existingContents(tab);
+      if (!contents || sent.has(contents) || contents.isDestroyed() || contents.isCrashed()) continue;
+      sent.add(contents);
+      try { contents.send(IPC_CHANNELS.browserBookmarksChanged, owner); }
+      catch { /* A replacement toolbar will read the current bar on mount. */ }
+    }
+  }
+
   private browserExtensionPathKey(extensionPath: string): string {
-    const resolved = path.resolve(this.googlePipExtension?.sourcePath(extensionPath) ?? extensionPath);
+    const resolved = path.resolve(this.extensionHost?.content.sourcePath(extensionPath) ?? extensionPath);
     return process.platform === "win32" ? resolved.toLocaleLowerCase("en-US") : resolved;
   }
 
-  private browserExtensionViews(): BrowserExtensionView[] {
-    return (this.browserExtensionSession?.getAllExtensions() ?? [])
+  /** Expose only live, regular website views. Never hand a browser extension
+   * the id of a trusted shell renderer or a different browser partition. */
+  private extensionWindows(): ExtensionWindow[] {
+    if (this.sessionFrozen || (this.authenticationUrl && !this.authenticatedUser)) return [];
+    const windows: ExtensionWindow[] = [];
+    for (const host of this.hosts.values()) {
+      if (host.window.isDestroyed() || host.privateBrowsing) continue;
+      const tabs: ExtensionTab[] = [];
+      const regular: Tab[] = [];
+      for (const tab of host.tabs) {
+        const browser = liveBrowserPage(tab.browser);
+        if (!browser || browser.showingHome || browser.signInOnly || browser.privatePartition || browser.automationRunId || tab.automationRunId ||
+            browser.contents.session !== this.browserExtensionSession || !(isSafeBrowserUrl(tab.url) || tab.url === "about:blank" ||
+            (browser.extensionDocument && extensionOriginId(tab.url) === browser.extensionDocument))) continue;
+        const group = host.groups.find(group => group.id === tab.groupId && group.id !== AI_TAB_GROUP_ID && !group.split);
+        const editable = () => {
+          if (tab.anchored || !host.tabs.includes(tab) || tab.browser?.contents !== browser.contents) throw new Error("This tab cannot be changed.");
+        };
+        regular.push(tab);
+        tabs.push({
+          page: browser.contents, window: host.window, index: tabs.length, active: host.activeId === tab.id,
+          url: tab.url, title: tab.title, favIconUrl: browser.favicon, group,
+          activate: () => this.activate(host, tab.id),
+          navigate: url => {
+            editable();
+            if (!this.navigateExtensionTab(host, tab, url)) throw new Error("Unable to navigate this tab.");
+          },
+          remove: () => {
+            editable();
+            if (host.tabs.length === 1 || !this.closeTab(host, tab.id)) throw new Error("Could not close the browser tab.");
+          },
+          move: index => {
+            editable();
+            const rest = host.tabs.filter(other => other !== tab);
+            const before = regular.filter(other => other !== tab)[index];
+            moveGroupedTab(host, tab.id, before ? rest.indexOf(before) : rest.length);
+            this.broadcast(host);
+          },
+          groupWith: id => {
+            editable();
+            if (id === undefined) {
+              id = randomUUID();
+              host.groups.push({ id, name: "", color: "gray", collapsed: false });
+            }
+            if (id === null) delete tab.groupId;
+            else tab.groupId = id;
+            this.broadcast(host);
+            return tab.groupId;
+          },
+        });
+      }
+      windows.push({
+        window: host.window, tabs, changed: () => this.broadcast(host),
+        closed: host.closedTabs.filter(item => item.browser && isSafeBrowserUrl(item.url)).reverse().map(item => ({
+          sessionId: item.sessionId, lastModified: item.closedAt, url: item.url,
+          restore: () => {
+            const index = host.closedTabs.indexOf(item);
+            if (index < 0 || !this.enabled || !this.browserUrl || host.window.isDestroyed() || host.privateBrowsing ||
+                tabById(host, host.activeId)?.browser?.privatePartition) throw new Error("Cannot restore this browser tab.");
+            const restored = this.openBrowserTab(host, item.url, false, undefined, undefined, undefined, null, { extension: true });
+            const page = liveBrowserPage(restored?.browser);
+            if (!restored || !page) throw new Error("Could not restore a browser tab.");
+            host.closedTabs.splice(index, 1);
+            restored.highlighted = item.highlighted;
+            this.broadcast(host);
+            this.flushSession();
+            return page.contents.id;
+          },
+        })),
+        moveGroup: (id, index) => {
+          const members = host.tabs.filter(t => isInTabGroup(host.groups, t.groupId, id));
+          if (members.some(t => t.anchored || !regular.includes(t))) throw new Error("This group cannot be changed.");
+          const rest = host.tabs.filter(t => !members.includes(t));
+          const before = rest.filter(t => regular.includes(t))[index];
+          if (!moveTabGroup(host, id, before ? rest.indexOf(before) : rest.length)) throw new Error("Cannot move this group.");
+          this.broadcast(host);
+        },
+        close: () => {
+          if (host.tabs.some(t => t.anchored || (!regular.includes(t) && !(t === host.base && t.url === this.browserUrl)))) {
+            throw new Error("Cannot close a window containing protected tabs.");
+          }
+          host.window.close();
+        },
+        openAuth: () => {
+          // A provider can include private OAuth state in its address. The
+          // sign-in tab is transient, outside the regular extension tab list.
+          const tab = this.openBrowserTab(host, "about:blank", false, undefined, undefined, undefined, null,
+            { extension: true, signInOnly: true });
+          const browser = liveBrowserPage(tab?.browser);
+          if (!tab || !browser) throw new Error("Could not open a sign-in tab.");
+          const flow = browser.extensionAuth = new AbortController();
+          const page = browser.contents;
+          return { page, signal: flow.signal, close: () => {
+            if (flow.signal.aborted || page.isDestroyed() || tab.anchored || tab.browser?.contents !== page) return;
+            const owner = this.hostByContents.get(page.id);
+            if (owner && owner.tabs.length > 1 && owner.tabs.includes(tab)) this.closeTab(owner, tab.id);
+          } };
+        },
+        create: (url, background, openerTabId) => {
+          const id = extensionOriginId(url);
+          if (!this.enabled || !this.browserUrl || host.window.isDestroyed() || (url !== "about:blank" &&
+              !isSafeBrowserUrl(url) && !(id && this.browserExtensionSession?.extensions.getExtension(id)))) throw new Error("Cannot open this URL.");
+          const opener = openerTabId === undefined ? undefined : regular.find(tab => tab.browser?.contents?.id === openerTabId);
+          const created = this.openBrowserTab(host, url, background, undefined, undefined, undefined, null, { opener, extension: true });
+          const page = liveBrowserPage(created?.browser);
+          if (!page) throw new Error("Could not create a browser tab.");
+          return page.contents.id;
+        },
+      });
+    }
+    return windows;
+  }
+
+  private navigateExtensionTab(host: Host, tab: Tab, url: string): boolean {
+    if (isSafeBrowserUrl(url)) return this.navigateBrowser(host, tab, url, true);
+    const id = extensionOriginId(url);
+    if (url !== "about:blank" && !(id && this.browserExtensionSession?.extensions.getExtension(id))) return false;
+    // Both extension documents and about:blank belong to an unprivileged
+    // guest. Never load either one in the toolbar or the product's home page.
+    const browser = this.ensureBrowserPage(host, tab);
+    if (!browser) return false;
+    browser.extensionInitiated = true;
+    browser.extensionDocument = id;
+    browser.favicon = undefined;
+    browser.showingHome = false;
+    browser.homeEntryAvailable = false;
+    tab.url = url;
+    tab.title = (id && this.browserExtensionSession?.extensions.getExtension(id)?.name) || "New Tab";
+    void loadTabUrl(browser.contents, url).catch(() => undefined);
+    this.broadcast(host);
+    return true;
+  }
+
+  private async activateExtension(host: Host, tab: Tab, id: string, menuId?: string, options = false): Promise<boolean> {
+    const browser = liveBrowserPage(tab.browser);
+    if (host.window.isDestroyed() || host.privateBrowsing || tab.id !== host.activeId || !host.tabs.includes(tab) ||
+        tab.browser?.privatePartition || tab.browser?.automationRunId || tab.automationRunId) return false;
+    const page = browser && !browser.showingHome ? browser.contents : null;
+    if (options) return page && this.extensionHost ? this.extensionHost.openOptions(id, page) : false;
+    return page && this.extensionHost ? this.extensionHost.activate(id, page, menuId) : false;
+  }
+
+  private browserExtensionViews(tabId?: number): BrowserExtensionView[] {
+    return (this.browserExtensionSession?.extensions.getAllExtensions() ?? [])
       .map((extension) => {
         if (!this.browserExtensionIcons.has(extension.id)) {
           this.browserExtensionIcons.set(extension.id, readBrowserExtensionIcon(extension.path, extension.manifest.icons));
         }
+        const action = this.extensionHost?.view(extension.id, tabId);
         return {
           id: extension.id,
           name: extension.name,
           version: extension.version,
           iconUrl: this.browserExtensionIcons.get(extension.id),
-          ...(this.googlePipExtension?.state(extension.id) ? {action: this.googlePipExtension.state(extension.id)} : {}),
+          ...(extension.manifest.options_page || extension.manifest.options_ui?.page ? { hasOptions: true } : {}),
+          ...(action ? { action } : {}),
         };
       })
       .sort((left, right) => left.name.localeCompare(right.name));
@@ -4874,28 +5232,67 @@ export class TabManager {
       return this.browserExtensionsReady;
     }
     this.browserExtensionSession = browserSession;
-    this.googlePipExtension ??= new GooglePipExtension(browserSession,
-      path.join(this.options.browserExtensionsConfigDir ?? app.getPath("userData"), "extension-runtime"), () => this.broadcastAll());
-    browserSession.on("extension-loaded", (_event, extension) => {
+    this.extensionHost ??= new BrowserExtensionHost(browserSession, {
+      directory: path.join(this.options.browserExtensionsConfigDir ?? app.getPath("userData"), "extension-runtime"),
+      allowed: url => isSafeBrowserUrl(url) && !isNavigationAllowed(this.options.allowed, url) &&
+        new URL(url).hostname !== "chromewebstore.google.com",
+      downloads: this.options.browserDownloads,
+      downloadDirectory: () => this.options.downloadSettings?.read().directory ?? app.getPath("downloads"),
+      openPdf: (page, file) => this.openDownloadedPdf(page, file),
+      windows: () => this.extensionWindows(),
+      openWindow: url => {
+        if (!this.browserUrl || !this.enabled || !this.extensionWindows().length) return;
+        // Only a trusted shell URL may go to the product window. Open the
+        // extension's URL inside its regular browser partition.
+        const window = this.options.openWindow(this.browserUrl, false);
+        const opened = window && this.extensionWindows().find(owner => owner.window === window);
+        if (!opened) return;
+        opened.create(url, false);
+        return window;
+      },
+      layout: window => {
+        const host = this.hosts.get(window.id);
+        if (host && !window.isDestroyed()) this.layout(host);
+      },
+      history: () => this.sessionFrozen ? [] : this.authenticationUrl ? this.browserHistory.personalEntries() : this.browserHistory.snapshot().items,
+      bookmarks: window => {
+        const host = this.hosts.get(window.id);
+        const owner = host?.browserOwnerKey;
+        const dir = this.options.browserExtensionsConfigDir;
+        if (!host || !owner || !dir || host.privateBrowsing) return;
+        const items = readBrowserBookmarks(dir, owner) ?? [];
+        return { items, save: next => {
+          if (host.browserOwnerKey !== owner || host.privateBrowsing || window.isDestroyed() ||
+              JSON.stringify(readBrowserBookmarks(dir, owner) ?? []) !== JSON.stringify(items)) {
+            throw new Error("The bookmarks bar changed while awaiting permission.");
+          }
+          const previous = writeBrowserBookmarks(dir, owner, next);
+          this.browserBookmarksChanged(owner, previous, next, true);
+        } };
+      },
+      changed: () => this.broadcastAll(),
+      log: line => this.log(line),
+    });
+    browserSession.extensions.on("extension-loaded", (_event, extension) => {
       this.browserExtensionIcons.delete(extension.id);
       this.broadcastAll();
       this.refreshBrowserStoreInstallButtons();
     });
-    browserSession.on("extension-unloaded", (_event, extension) => {
+    browserSession.extensions.on("extension-unloaded", (_event, extension) => {
       this.browserExtensionIcons.delete(extension.id);
       this.broadcastAll();
       this.refreshBrowserStoreInstallButtons();
     });
     const restore = async () => {
       const loadedPaths = new Set(
-        browserSession.getAllExtensions().map((extension) =>
+        browserSession.extensions.getAllExtensions().map((extension) =>
           this.browserExtensionPathKey(extension.path),
         ),
       );
       for (const extensionPath of this.browserExtensionPaths) {
         if (loadedPaths.has(this.browserExtensionPathKey(extensionPath))) continue;
         try {
-          const extension = await this.googlePipExtension!.load(extensionPath);
+          const extension = await this.loadExtensionPackage(extensionPath, true);
           loadedPaths.add(this.browserExtensionPathKey(extension.path));
         } catch (error) {
           this.log(
@@ -4911,6 +5308,19 @@ export class TabManager {
     return this.browserExtensionsReady;
   }
 
+  private async loadExtensionPackage(folder: string, restoring = false) {
+    const content = this.extensionHost!.content;
+    let prepared: string;
+    try { prepared = await content.prepare(folder, restoring); }
+    catch (error) {
+      // A development tree may contain symlinks or be held by its editor.
+      // Preserve the native loading path if the optional adapter is unavailable.
+      prepared = content.sourcePath(folder);
+      this.log("Could not prepare extension storage compatibility: " + String(error));
+    }
+    return this.browserExtensionSession!.extensions.loadExtension(prepared);
+  }
+
   private async loadBrowserExtension(host: Host, tab: Tab): Promise<boolean> {
     if (!this.toolbarShellUrl(tab)) return false;
     const browserSession = session.fromPartition(BROWSER_SESSION_PARTITION);
@@ -4924,10 +5334,10 @@ export class TabManager {
     const extensionPath = path.resolve(selection.filePaths[0]);
     const extensionKey = this.browserExtensionPathKey(extensionPath);
     const alreadyLoaded = browserSession
-      .getAllExtensions()
+      .extensions.getAllExtensions()
       .some((extension) => this.browserExtensionPathKey(extension.path) === extensionKey);
     try {
-      if (!alreadyLoaded) await this.googlePipExtension!.load(extensionPath);
+      if (!alreadyLoaded) await this.loadExtensionPackage(extensionPath);
       if (!this.browserExtensionPaths.some(
         (candidate) => this.browserExtensionPathKey(candidate) === extensionKey,
       )) {
@@ -4950,11 +5360,11 @@ export class TabManager {
     if (!this.toolbarShellUrl(tab)) return false;
     const browserSession = session.fromPartition(BROWSER_SESSION_PARTITION);
     await this.ensureBrowserExtensions(browserSession);
-    const extension = browserSession.getExtension(extensionId);
+    const extension = browserSession.extensions.getExtension(extensionId);
     if (!extension) return false;
-    browserSession.removeExtension(extensionId);
+    browserSession.extensions.removeExtension(extensionId);
     try {
-      await this.googlePipExtension!.load(extension.path);
+      await this.loadExtensionPackage(extension.path);
       this.broadcastAll();
       return true;
     } catch (error) {
@@ -4972,13 +5382,15 @@ export class TabManager {
     if (!this.toolbarShellUrl(tab)) return false;
     const browserSession = session.fromPartition(BROWSER_SESSION_PARTITION);
     await this.ensureBrowserExtensions(browserSession);
-    const extension = browserSession.getExtension(extensionId);
+    const extension = browserSession.extensions.getExtension(extensionId);
     if (!extension) return false;
     const extensionKey = this.browserExtensionPathKey(extension.path);
-    browserSession.removeExtension(extensionId);
+    browserSession.extensions.removeExtension(extensionId);
+    this.extensionHost?.removed(extensionId);
     this.browserExtensionPaths = this.browserExtensionPaths.filter(
       (candidate) => this.browserExtensionPathKey(candidate) !== extensionKey,
     );
+    this.extensionHost?.content.removeCopy(extension.path);
     this.persistBrowserExtensionPaths();
     this.broadcastAll();
     return true;
@@ -5006,7 +5418,7 @@ export class TabManager {
     // so resolve the live page here rather than trusting the caller's cast.
     const browser = liveBrowserPage(page);
     if (!browser) return;
-    if (browser.contents.isLoadingMainFrame() || !browser.contents.getURL()) return;
+    if (browser.privatePartition || browser.automationRunId || browser.contents.isLoadingMainFrame() || !browser.contents.getURL()) return;
     const extensionId = chromeWebStoreExtensionId(browser.contents.getURL());
     if (!extensionId) {
       void browser.contents
@@ -5014,35 +5426,55 @@ export class TabManager {
         .catch(() => undefined);
       return;
     }
-    const extension = this.browserExtensionSession?.getExtension(extensionId);
-    const compatibilityError = extension ? browserExtensionCompatibilityError(extension.manifest, extensionId) : undefined;
+    const extension = this.browserExtensionSession?.extensions.getExtension(extensionId);
     const failure = this.browserExtensionInstallErrors.get(extensionId);
-    const state = override ?? (compatibilityError ? "unsupported"
-      : this.browserExtensionInstalls.has(extensionId) ? "installing"
-      : extension ? "installed" : failure?.state ?? "available");
+    const state = override ?? (this.browserExtensionInstalls.has(extensionId) ? "installing"
+      : extension ? "installed" : failure ? "failed" : "available");
     void browser.contents
-      .executeJavaScript(browserWebStoreInstallBootstrapScript(extensionId, state, errorMessage ?? compatibilityError ?? failure?.message))
+      .executeJavaScript(browserWebStoreInstallBootstrapScript(extensionId, state, errorMessage ?? failure))
       .catch(() => undefined);
   }
 
-  private async performBrowserStoreInstall(extensionId: string): Promise<boolean> {
+  private async performBrowserStoreInstall(tab: Tab, page: WebContents, extensionId: string): Promise<boolean> {
     const configDir = this.options.browserExtensionsConfigDir;
     if (!configDir) throw new Error("Browser extension storage is unavailable. Restart Breadboard and try again.");
     const browserSession = session.fromPartition(BROWSER_SESSION_PARTITION);
     await this.ensureBrowserExtensions(browserSession);
-    const existingExtension = browserSession.getExtension(extensionId);
-    if (existingExtension) {
-      const compatibilityError = browserExtensionCompatibilityError(existingExtension.manifest, extensionId);
-      if (compatibilityError) throw new BrowserExtensionCompatibilityError(compatibilityError);
-      return true;
-    }
+    if (browserSession.extensions.getExtension(extensionId)) return true;
     const chromeVersion = process.versions.chrome;
     if (!chromeVersion) throw new Error("Chromium version is unavailable.");
     const archive = await downloadChromeWebStorePackage(extensionId, chromeVersion, (options) => net.request(options));
-    const extensionPath = installChromeWebStorePackage(configDir, extensionId, archive);
-    const extension = await this.googlePipExtension!.load(extensionPath);
+    const listing = () => {
+      if (page.isDestroyed() || this.sessionFrozen || tab.browser?.contents !== page ||
+          chromeWebStoreExtensionId(page.getURL()) !== extensionId) return;
+      const owner = this.hostByContents.get(page.id);
+      if (owner?.activeId === tab.id && !owner.window.isDestroyed() && !owner.privateBrowsing) return owner.window;
+    };
+    const window = listing();
+    if (!window) return false;
+    const staged = stageChromeWebStorePackage(configDir, extensionId, archive);
+    let extensionPath: string;
+    try {
+      const answer = await dialog.showMessageBox(window, extensionInstallPrompt(extensionId, staged.manifest));
+      if (answer.response !== 0 || listing() !== window) return false;
+      if (browserSession.extensions.getExtension(extensionId)) return true;
+      // Antivirus and indexers may hold large package trees longer than a
+      // single synchronous rename retry. Keep the browser responsive and
+      // recheck the user's listing before each additional attempt.
+      for (let attempt = 0; ; ++attempt) {
+        try { extensionPath = staged.install(); break; }
+        catch (error) {
+          const code = (error as NodeJS.ErrnoException).code ?? "";
+          if (process.platform !== "win32" || attempt >= 4 || !["EPERM", "EACCES", "EBUSY"].includes(code)) throw error;
+          await new Promise(resolve => setTimeout(resolve, 100 * 2 ** attempt));
+          if (listing() !== window) return false;
+          if (browserSession.extensions.getExtension(extensionId)) return true;
+        }
+      }
+    } finally { staged.discard(); }
+    const extension = await this.loadExtensionPackage(extensionPath);
     if (extension.id !== extensionId) {
-      browserSession.removeExtension(extension.id);
+      browserSession.extensions.removeExtension(extension.id);
       throw new Error("The loaded extension id does not match the Web Store item.");
     }
     const extensionKey = this.browserExtensionPathKey(extensionPath);
@@ -5061,6 +5493,7 @@ export class TabManager {
     if (
       !browser ||
       browser.automationRunId ||
+      browser.privatePartition ||
       chromeWebStoreExtensionId(browser.contents.getURL()) !== extensionId
     ) {
       return false;
@@ -5068,23 +5501,22 @@ export class TabManager {
     const existing = this.browserExtensionInstalls.get(extensionId);
     if (existing) return existing;
     this.browserExtensionInstallErrors.delete(extensionId);
-    const install = this.performBrowserStoreInstall(extensionId);
+    const install = this.performBrowserStoreInstall(tab, browser.contents, extensionId);
     this.browserExtensionInstalls.set(extensionId, install);
     this.refreshBrowserStoreInstallButton(browser, "installing");
     try {
       const installed = await install;
-      this.refreshBrowserStoreInstallButton(browser, installed ? "installed" : "failed");
+      this.refreshBrowserStoreInstallButton(browser, installed ? "installed" : "available");
       return installed;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      const state = error instanceof BrowserExtensionCompatibilityError ? "unsupported" : "failed";
-      this.browserExtensionInstallErrors.set(extensionId, { state, message });
+      this.browserExtensionInstallErrors.set(extensionId, message);
       this.log(
         `Chrome Web Store extension ${extensionId} failed to install: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );
-      this.refreshBrowserStoreInstallButton(browser, state, message);
+      this.refreshBrowserStoreInstallButton(browser, "failed", message);
       return false;
     } finally {
       if (this.browserExtensionInstalls.get(extensionId) === install) {
@@ -5147,7 +5579,7 @@ export class TabManager {
       const tab = active?.attached && active.painted ? active : this.visibleTab(host);
       if (!tab) return { userId };
       return { userId, tab: { id: tab.id, title: tab.title,
-        url: tab.browser?.showingHome ? new URL("/new-tab", this.sessionDashboardUrl!).href : tab.url,
+        url: tab.browser?.showingHome ? this.newTabUrl ?? new URL("/terminal", this.sessionDashboardUrl!).href : tab.url,
         browser: Boolean(tab.browser && !tab.browser.showingHome),
         private: Boolean(host.privateBrowsing || tab.browser?.privatePartition || tab.automationRunId || tab.browser?.automationRunId) } };
     }
@@ -5231,9 +5663,11 @@ export class TabManager {
     };
     const tabs = host.tabs.map(tabView);
     const visible = this.visibleTab(host);
+    const windowMinimized = host.window.isMinimized();
     return {
       enabled: this.enabled && !(this.authenticationUrl && !this.authenticatedUser),
-      windowFocused: host.window.isFocused() && host.window.isVisible() && !host.window.isMinimized(),
+      windowFocused: host.window.isFocused() && host.window.isVisible() && !windowMinimized,
+      windowMinimized,
       windowAttended: isWindowAttended(host.window),
       activeId: host.activeId,
       presentedId: host.presentedId,
@@ -5260,7 +5694,7 @@ export class TabManager {
       tabs,
       groups: host.groups,
       savedGroups: host.savedGroups.map(({ tabs, ...group }) => ({ ...group, tabCount: tabs.length })),
-      extensions: this.browserExtensionViews(),
+      extensions: this.browserExtensionViews(liveBrowserPage(tabById(host, host.activeId)?.browser)?.contents.id),
       browserPreferences: this.browserPreferences.snapshot(),
       savedPasswords: this.browserPasswords.list(),
     };
@@ -5270,6 +5704,7 @@ export class TabManager {
     // Signing in reloads tabs whose window may already be closing; their late
     // load events must not read the destroyed window and crash the app.
     if (host.window.isDestroyed()) return;
+    this.extensionHost?.changed();
     ensureAiTabGroup(host);
     if (this.restoringSession) positionAiTabGroup(host);
     else normalizeTabGroups(host);
@@ -5358,6 +5793,13 @@ export class TabManager {
       unchanged = digest === host.backgroundDigest;
       host.backgroundDigest = digest;
     } else host.backgroundDigest = undefined;
+    // The delayed broadcast only sends state. It never lays out or wakes
+    // a page. Share the native view walk across this synchronous loop,
+    // but remeasure after the next layout or if a tab has moved windows.
+    let read: ReturnType<typeof notificationRegionReader> | undefined;
+    const regions: typeof notificationVisibleRects = (window, contents) =>
+      window === host.window ? (read ??= notificationRegionReader(window))(contents)
+        : notificationVisibleRects(window, contents);
     for (const tab of host.tabs) {
       // The outgoing page and any split partners already received this
       // change. On a burst of switches only the most recent set is skipped.
@@ -5365,7 +5807,21 @@ export class TabManager {
           tab.id === host.presentedId || sent?.has(tab.contents.id)) continue;
       if (unchanged && !tab.browser && !leaving?.has(tab.contents.id) && !callers?.has(tab.contents)) continue;
       latest ??= this.state(host);
-      this.send(tab.contents, this.stateForTab(host, tab, latest));
+      this.send(tab.contents, this.stateForTab(host, tab, latest), undefined, regions);
+    }
+  }
+
+  // A minimized window can keep the active Garden document-visible. Only
+  // refresh app panes that could be polling. A full broadcast would also
+  // persist the session, schedule spares and visit unrelated background tabs.
+  private refreshPaneVisibility(host: Host): void {
+    if (host.window.isDestroyed()) return;
+    const state = this.state(host);
+    for (const tab of host.tabs) {
+      if (tab.browser || tab.sharedChrome ||
+          (tab.id !== state.activeId && tab.id !== state.presentedId && !state.visibleIds?.includes(tab.id))) continue;
+      const contents = existingContents(tab);
+      if (contents) this.send(contents, this.stateForTab(host, tab, state));
     }
   }
 
@@ -5409,7 +5865,8 @@ export class TabManager {
     ])).digest("hex");
   }
 
-  private send(contents: WebContents, state: TabsState, surfaces?: SurfaceFrame): void | "unchanged" {
+  private send(contents: WebContents, state: TabsState, surfaces?: SurfaceFrame,
+    regions?: typeof notificationVisibleRects): void | "unchanged" {
     if (contents.isDestroyed()) return;
     try {
       // WebContents survives a renderer crash. During recovery, loading events
@@ -5419,7 +5876,7 @@ export class TabManager {
       if (contents.isCrashed()) return;
       const frame = contents.mainFrame;
       if (!frame || frame.isDestroyed()) return;
-      const value = this.notificationState(contents, state);
+      const value = this.notificationState(contents, state, regions);
       const owner = this.filterHiddenBrowser ? this.hostByContents.get(contents.id) : undefined;
       const browser = owner?.browserChrome?.contents === contents ? owner : undefined;
       let digest: string | undefined;
@@ -5564,8 +6021,13 @@ export class TabManager {
           // A widget read can take longer than one frame/readiness probe. Keep
           // preparing within the overall budget instead of throwing the spare
           // away after the first 1.5-second probe.
-          while (current() && !preparation.signal.aborted && tab.contents.getURL() === url && !tab.recovering) {
+          while (current() && !preparation.signal.aborted && tab.contents.getURL() === url && !tab.recovering &&
+              !tab.contents.isCrashed()) {
             if (await this.frameReady(tab, preparation.signal)) return current() && !preparation.signal.aborted;
+            // A probe can fail at once (a dead or swapping frame). Retrying in
+            // the same microtask chain starved the event loop: the crash
+            // handler and the 30 s ceiling never ran and the window froze.
+            await new Promise(resolve => setTimeout(resolve, 50));
           }
           return false;
         })(),
@@ -5897,21 +6359,21 @@ export class TabManager {
     popup?: BrowserPopup,
     privatePartition: string | null = replace?.browser?.privatePartition ?? tabById(host, host.activeId)?.browser?.privatePartition
       ?? (host.privateBrowsing ? this.privateBrowserPartition() : null),
-    { deferred = false, restored = false, notificationBackground = false, opener }:
-      { deferred?: boolean; restored?: boolean; notificationBackground?: boolean; opener?: Tab } = {},
+    { deferred = false, restored = false, notificationBackground = false, signInOnly = false, assistedSignIn, opener, extension = false }:
+      { deferred?: boolean; restored?: boolean; notificationBackground?: boolean; signInOnly?: boolean; assistedSignIn?: AssistedBrowserSignIn; opener?: Tab; extension?: boolean } = {},
   ): Tab | null {
     automationRunId ??= replace?.automationRunId ?? replace?.browser?.automationRunId;
     if (automationRunId && this.releasedAutomationRuns.has(automationRunId)) return null;
     const shellUrl = this.browserUrl;
-    const initialUrl = requestedUrl === undefined ? null : browserUrlForInput(requestedUrl);
+    const initialUrl = requestedUrl === undefined ? null : extension ? requestedUrl : browserUrlForInput(requestedUrl);
     if (requestedUrl !== undefined && !initialUrl) return null;
     if (!this.enabled || !shellUrl || host.window.isDestroyed()) {
-      if (initialUrl) this.options.openExternal?.(initialUrl);
+      if (initialUrl && !extension) this.options.openExternal?.(initialUrl);
       return null;
     }
 
     if (replace && !this.allowTabNavigation(replace, shellUrl)) return null;
-    if (initialUrl && !replace && !popup && !automationRunId && !privatePartition && !deferred) {
+    if (initialUrl && !extension && !replace && !popup && !automationRunId && !privatePartition && !deferred && !signInOnly) {
       for (const [contents, entry] of this.backgroundNotificationTabs) {
         if (entry.host === host && entry.tab.url === initialUrl) {
           const retained = this.restoreNotificationTab(contents, background);
@@ -5924,7 +6386,7 @@ export class TabManager {
     // An adopted popup, private page or agent-driven page keeps a native view
     // (see ensureBrowserPage). Its side rail must be native too: a guest rail
     // in the shell above a native page either hides or covers that page.
-    const nativeSite = Boolean(host.unified && (popup?.options.webContents || privatePartition || automationRunId));
+    const nativeSite = Boolean(host.unified && (popup?.options.webContents || privatePartition || automationRunId || signInOnly));
     const tab = terminal ?? (host.shell && !nativeSite ? this.createSharedBrowserTab(host, shellUrl) : this.createView(host, shellUrl, deferred, false, nativeSite));
     // The toolbar and recents paint above the native page when the omnibox
     // is open; the rest of this renderer must allow that page to show through.
@@ -5940,8 +6402,11 @@ export class TabManager {
       (requestedUrl === undefined || !!terminal);
     tab.browser = {
       uiKey: randomUUID(),
+      extensionInitiated: extension,
       restoredMediaBlocked: restored && Boolean(initialUrl),
       scriptOpened: Boolean(popup),
+      signInOnly: signInOnly || replace?.browser?.signInOnly,
+      assistedSignIn,
       privatePartition: privatePartition ?? undefined,
       shellUrl: terminal?.contents.getURL() ?? shellUrl,
       terminalHomeTitle: terminal ? terminal.title || "Terminal" : undefined,
@@ -6020,6 +6485,7 @@ export class TabManager {
       // a second loadURL would interrupt the login request or discard its POST.
     } else if (initialUrl) {
       if (deferred) { tab.url = initialUrl; tab.deferredBrowserUrl = initialUrl; }
+      else if (extension) this.navigateExtensionTab(host, tab, initialUrl);
       else this.navigateBrowser(host, tab, initialUrl);
     }
     if (background) {
@@ -6554,15 +7020,26 @@ export class TabManager {
     } finally { this.googleAttachmentPending.delete(host); }
   }
 
-  private navigateBrowser(host: Host, tab: Tab, input: string): boolean {
+  private navigateBrowser(host: Host, tab: Tab, input: string, extension = false): boolean {
     const url = browserUrlForInput(input);
     if (!url) return false;
-    if (this.openGoogleSignIn(url, tab.browser?.contents?.getURL())) return true;
+    if (!extension && this.openGoogleSignIn(url, tab.browser?.contents?.getURL())) return true;
     if (host.downloadsPopover?.ownerId === tab.id) host.downloadsPopover.close();
     if (host.extensionsPopover?.ownerId === tab.id) host.extensionsPopover.close();
     if (host.selectionPopover?.ownerId === tab.id) host.selectionPopover.close();
     const browser = this.ensureBrowserPage(host, tab);
     if (!browser) return false;
+    if (browser.extensionAuth && !extension) {
+      // The address bar now owns the tab. A late OAuth redirect or timeout
+      // must not close the new page the user chose to visit.
+      browser.extensionAuth.abort();
+      browser.extensionAuth = undefined;
+      browser.signInOnly = false;
+      this.browserVisitedLinks.attach(browser.contents);
+      this.browserHistory.attach(browser.contents);
+    }
+    browser.extensionInitiated = extension;
+    browser.extensionDocument = undefined;
     const leavingTerminal = this.showingTerminal(tab);
     browser.pdfTransfer?.abort();
     browser.pdfTransfer = undefined;
@@ -6634,6 +7111,13 @@ export class TabManager {
     this.hostByContents.set(contents.id, host);
     this.protectLiveWork(contents, tab);
     const current = (): Host | undefined => this.hostByContents.get(contents.id);
+    const beforeNavigate = !browser.privatePartition && !browser.automationRunId && !tab.automationRunId &&
+      contents.session === this.browserExtensionSession
+      ? this.extensionHost?.tabs.watch(contents, () => {
+        const owner = current();
+        return !!owner && !this.sessionFrozen && (!this.authenticationUrl || !!this.authenticatedUser) &&
+          !owner.privateBrowsing && owner.tabs.includes(tab) && tab.browser === browser && !browser.showingHome && !browser.signInOnly;
+      }) : undefined;
     const releaseReady = () => {
       const waiting = browser.onReady;
       browser.onReady = [];
@@ -6648,14 +7132,16 @@ export class TabManager {
       const documentUrl = contents.getURL();
       browser.menu?.closePopup(owner.window);
       owner.selectionPopover?.close();
-      const menu = Menu.buildFromTemplate(browserContextMenuTemplate(params, {
+      const currentDocument = () => revision === contextRevision && presentation === owner.presentationRevision &&
+        !contents.isDestroyed() && !tab.contents.isDestroyed() && !owner.window.isDestroyed() && owner.activeId === tab.id &&
+        !browser.showingHome && owner.tabs.includes(tab) && contents.getURL() === documentUrl;
+      const template = browserContextMenuTemplate(params, {
         annotationsEnabled: this.browserOrganizationAllowed(owner, tab),
         canGoBack: this.browserBackTarget(owner, tab) !== null,
         canGoForward: this.browserNavigationTarget(tab, "forward") !== null,
       }, action => setImmediate(() => {
         // Menu actions belong to the document and tab that were right-clicked.
-        if (revision !== contextRevision || presentation !== owner.presentationRevision || contents.isDestroyed() || tab.contents.isDestroyed() || owner.window.isDestroyed()
-          || owner.activeId !== tab.id || browser.showingHome || !owner.tabs.includes(tab) || contents.getURL() !== documentUrl) return;
+        if (!currentDocument()) return;
         contents.focus();
         void runBrowserContextAction(action, contents, params, {
           privateBrowsing: Boolean(browser.privatePartition || owner.privateBrowsing),
@@ -6693,7 +7179,12 @@ export class TabManager {
             type: "error", message: action.startsWith("bookmark-") ? "Couldn’t save this bookmark. Check the bookmarks bar and try again." : "Couldn’t complete this browser action. Try again.",
           });
         });
-      })));
+      }));
+      if (!browser.privatePartition && !browser.automationRunId && !tab.automationRunId) {
+        const items = this.extensionHost?.contextMenu(contents, params, currentDocument);
+        if (items?.length) template.splice(-1, 0, ...items, { type: "separator" });
+      }
+      const menu = Menu.buildFromTemplate(template);
       browser.menu = menu;
       // Let Electron anchor to the native pointer; page coordinates are relative
       // to the web view and would otherwise miss the toolbar/fullscreen offset.
@@ -6706,8 +7197,9 @@ export class TabManager {
       event.preventDefault();
       if (!pasteOnRightClick(contents, event, params)) showContextMenu(params);
     });
-    contents.on("did-start-navigation", (_event, _url, inPlace) => {
-      if (inPlace || _url.startsWith("breadboard-selection:")) return;
+    contents.on("did-start-navigation", (_event, url, inPlace, main, processId, routingId) => {
+      if (inPlace || url.startsWith("breadboard-selection:")) return;
+      beforeNavigate?.(url, main, processId, routingId);
       contextRevision++;
       browser.annotationTarget = undefined; browser.annotationMarkers = [];
       void runInDocument(contents, browserAnnotationPaintScript([])).catch(() => undefined);
@@ -6807,14 +7299,27 @@ export class TabManager {
         installScreenSharePicker(target, page => !page.isDestroyed());
         installDevicePickers(target);
       },
-      passwords: browser.privatePartition || browser.automationRunId ? undefined : this.browserPasswords,
+      passwords: browser.privatePartition || browser.automationRunId ? undefined : {
+        attach: page => {
+          const assistance = browser.assistedSignIn;
+          this.browserPasswords.attach(page, assistance && {
+            signal: assistance.signal,
+            allowed: () => {
+              if (assistance.signal.aborted || this.browserSignInsResetting || page.isDestroyed() ||
+                  current()?.activeId !== tab.id || !browser.signInOnly) return false;
+              const url = new URL(page.getURL());
+              return url.protocol === "https:" && assistance.origins.includes(url.origin);
+            },
+          });
+        },
+      },
       onOpenWindow: (details) => {
         const owner = current();
         if (!owner || !this.enabled || !this.browserUrl || owner.window.isDestroyed() || this.backgroundNotificationTabs.has(contents)) {
           return { action: "deny" };
         }
-        if (this.openGoogleSignIn(details.url, contents.getURL())) return { action: "deny" };
-        if (!browser.automationRunId && !browser.privatePartition) this.browserVisitedLinks.remember(contents.getURL(), details.url);
+        if (!browser.extensionInitiated && this.openGoogleSignIn(details.url, contents.getURL())) return { action: "deny" };
+        if (!browser.automationRunId && !browser.privatePartition && !browser.signInOnly) this.browserVisitedLinks.remember(contents.getURL(), details.url);
         return {
           action: "allow",
           outlivesOpener: true,
@@ -6823,15 +7328,22 @@ export class TabManager {
             const popup = this.openBrowserTab(
               owner, undefined, Boolean(browser.automationRunId) || details.disposition === "background-tab",
               browser.automationRunId, undefined, { details, options }, browser.privatePartition ?? null,
+              { signInOnly: browser.signInOnly, extension: browser.extensionInitiated },
             );
             const page = liveBrowserPage(popup?.browser);
             if (!page) throw new Error("The browser popup could not be attached to a tab.");
+            if (!this.sessionFrozen && (!this.authenticationUrl || this.authenticatedUser) &&
+                !owner.privateBrowsing && !browser.privatePartition && !browser.signInOnly && !browser.automationRunId &&
+                !tab.automationRunId && owner.tabs.includes(tab) && !browser.showingHome) {
+              this.extensionHost?.tabs.opened(contents, page.contents, details.url);
+            }
             return page.contents;
           },
         };
       },
       isTrustedBootstrapUrl: (url) =>
         Boolean(
+          (browser.extensionDocument && extensionOriginId(url) === browser.extensionDocument) ||
           (browser.automationRunId &&
             isBrowserAgentBootstrapUrl(url, browser.automationRunId)),
         ),
@@ -6895,8 +7407,10 @@ export class TabManager {
         this.exitBrowserFullscreen(owner);
       }
     });
-    if (!browser.automationRunId && !browser.privatePartition) this.browserVisitedLinks.attach(contents);
-    if (!browser.automationRunId && !browser.privatePartition) this.browserHistory.attach(contents);
+    if (!browser.automationRunId && !browser.privatePartition && !browser.signInOnly) {
+      this.browserVisitedLinks.attach(contents);
+      this.browserHistory.attach(contents);
+    }
     contents.on("page-title-updated", (_event, title) => {
       if (browser.showingHome) return;
       if (
@@ -6924,7 +7438,8 @@ export class TabManager {
     });
     const remember = (url: string) => {
       if (browser.showingHome) return;
-      if (!isSafeBrowserUrl(url)) return;
+      if (isSafeBrowserUrl(url)) browser.extensionDocument = undefined;
+      else if (!browser.extensionDocument || extensionOriginId(url) !== browser.extensionDocument) return;
       if (tab.url === url) return;
       browser.annotationTarget = undefined;
       browser.annotationMarkers = [];
@@ -6970,7 +7485,7 @@ export class TabManager {
           }
         }
       });
-    }, () => contents.getURL() || tab.url);
+    }, () => contents.getURL() || tab.url, () => !browser.extensionInitiated);
     contents.on("did-navigate", (_event, url) => {
       const retained = this.backgroundNotificationTabs.get(contents);
       if (retained && notificationOrigin(url) !== retained.origin) {
@@ -7030,14 +7545,30 @@ export class TabManager {
       }
     });
     contents.on("did-stop-loading", () => {
-      if (browser.pdfTransfer) return;
+      if (browser.pdfTransfer || contents.isDestroyed() || contents.isLoadingMainFrame()) return;
       this.setTabLoading(tab, false);
       if (!browser.automationRunId) this.refreshBrowserStoreInstallButton(browser);
       const owner = current();
       if (!owner) return;
-      // The address is published before the response arrives. Keep home
-      // opaque until the native page can cover it, and finish the same loading
-      // cycle that drives the top bar. An aborted first request has no page.
+      // Downloads stop navigation without did-navigate or dom-ready. Recheck
+      // the surviving document's frame and undo any optimistic address change.
+      if (browser.documentCommitted === false && !browser.showingHome && !contents.isCrashed()) {
+        const previous = contents.getURL();
+        if (isSafeBrowserUrl(previous)) {
+          browser.documentCommitted = true;
+          if (tab.url !== previous) {
+            tab.url = previous;
+            tab.title = contents.getTitle() || browserFallbackTitle(previous);
+            if (owner.activeId === tab.id) this.applyTitle(owner);
+          }
+        }
+        // A fresh tab has no previous page. Prewarmed views start at about:blank.
+        if (browser.pendingHomeNavigation || !previous || previous === "about:blank") {
+          browser.homeEntryAvailable = true;
+          this.showBrowserHome(owner, tab);
+          return;
+        }
+      }
       this.prepareBrowserDocument(owner, tab);
       if (browser.ready) releaseReady();
       this.syncBrowser(owner);
@@ -7092,7 +7623,8 @@ export class TabManager {
         event.preventDefault();
         const owner = current();
         if (
-          owner &&
+          owner?.activeId === tab.id &&
+          !browser.privatePartition &&
           !browser.automationRunId &&
           chromeWebStoreExtensionId(contents.getURL()) === extensionId
         ) {
@@ -7244,8 +7776,16 @@ export class TabManager {
       this.broadcast(owner);
       void loadTabUrl(contents, tab.url).catch(() => undefined);
     });
+    const extensionInput = () => {
+      if (browser.extensionDocument && browser.attached && current()?.activeId === tab.id &&
+          extensionOriginId(contents.getURL()) === browser.extensionDocument) this.extensionHost?.recordInput(browser.extensionDocument);
+    };
+    contents.on("before-mouse-event", (_event, input) => {
+      if (input.type === "mouseDown") extensionInput();
+    });
     contents.on("before-input-event", (event, input) => {
       const owner = current();
+      if (input.type === "keyDown" && !input.isAutoRepeat) extensionInput();
       // Returning to a tab focuses its website. Keep the answer open and
       // let Escape dismiss it even when the keyboard is now on the page.
       if (input.type === "keyDown" && input.key === "Escape" && owner?.activeId === tab.id &&
@@ -7326,8 +7866,8 @@ export class TabManager {
     tab.browser?.inlineAnswer?.close();
     const splitPartner = host.activeId === tab.id ? splitMembers(host).find(member => member !== tab) : undefined;
     if (countBefore > 1) this.retainTabControls(host, tab);
-    if (tab.url && !tab.browser?.privatePartition && !tab.automationRunId && !tab.browser?.automationRunId && !host.privateBrowsing) {
-      host.closedTabs.push({ url: tab.url, browser: Boolean(tab.browser), highlighted: tab.highlighted });
+    if (tab.url && !tab.browser?.privatePartition && !tab.browser?.signInOnly && !tab.automationRunId && !tab.browser?.automationRunId && !host.privateBrowsing) {
+      host.closedTabs.push({ sessionId: randomUUID(), closedAt: Date.now(), url: tab.url, browser: Boolean(tab.browser), highlighted: tab.highlighted });
       if (host.closedTabs.length > MAX_REOPENABLE_TABS) host.closedTabs.shift();
     }
     host.tabs.splice(index, 1);
@@ -7790,7 +8330,7 @@ export class TabManager {
     };
     host.revealUnderlay = hold;
     incoming.view.setBackgroundColor("#00000000");
-    const release = () => { if (host.revealUnderlay === hold) this.releaseOutgoingPage(host); };
+    const release = () => this.finishOutgoingPage(host, hold);
     // A page that never draws (a hung renderer, a server that never answers)
     // must not keep another tab's page on screen under its name.
     const waitsForCommit = !incoming.painted || terminal;
@@ -7810,7 +8350,7 @@ export class TabManager {
       clearTimeout(hold.timer);
       hold.timer = setTimeout(release, OUTGOING_PAGE_SETTLE_MS);
       hold.timer.unref?.();
-    });
+    }, release);
   }
 
   /** Whether the window shows the guest's own pixels at the centre of its page. */
@@ -7830,6 +8370,12 @@ export class TabManager {
     } catch {
       return true;
     }
+  }
+
+  private finishOutgoingPage(host: Host, hold: NonNullable<Host["revealUnderlay"]>): void {
+    if (host.revealUnderlay !== hold) return;
+    try { this.releaseOutgoingPage(host); }
+    catch { this.log("outgoing tab cleanup interrupted"); }
   }
 
   private releaseOutgoingPage(host: Host, relayout = true): void {
@@ -8035,7 +8581,40 @@ export class TabManager {
   }
 
   private async reveal(host: Host, tab: Tab, token: number, retainUntilLoaded = false): Promise<void> {
+    const generation = tab.generation;
     clearTimeout(host.revealRetry);
+    host.revealRetry = undefined;
+    try {
+      await this.tryReveal(host, tab, token, retainUntilLoaded);
+    } catch {
+      // Frame callbacks run independently of the original selection event.
+      // Leave the old view in place and retry only a still-current selection.
+      this.log("tab presentation interrupted");
+      if (tab.generation === generation) this.retryReveal(host, tab, token, retainUntilLoaded);
+    }
+  }
+
+  private retryReveal(host: Host, tab: Tab, token: number, retainUntilLoaded = false): void {
+    const generation = tab.generation;
+    const current = () => {
+      try {
+        return host.pending === tab && host.activeId === tab.id && host.revealToken === token &&
+          tab.generation === generation && !host.window.isDestroyed() && !tab.contents.isDestroyed();
+      } catch {
+        return false;
+      }
+    };
+    if (host.revealRetry || !current()) return;
+    host.revealRetry = setTimeout(() => {
+      host.revealRetry = undefined;
+      if (!current()) return;
+      host.presentationStatus = "pending";
+      void this.reveal(host, tab, ++host.revealToken, retainUntilLoaded);
+    }, 250);
+    host.revealRetry.unref();
+  }
+
+  private async tryReveal(host: Host, tab: Tab, token: number, retainUntilLoaded: boolean): Promise<void> {
     host.revealController?.abort();
     // Retries follow the actual placement. Readiness can change while a frame
     // is pending, including when a parked Terminal finishes its widgets.
@@ -8069,10 +8648,14 @@ export class TabManager {
     // its live controls instead, and let the original probe finish naturally;
     // retries would queue more work on the same stalled renderer.
     const ceiling = setTimeout(() => {
-      if (!current()) return;
-      host.pendingNavigation = true;
-      this.hideLoadingScene(host);
-      this.broadcast(host);
+      try {
+        if (!current()) return;
+        host.pendingNavigation = true;
+        this.hideLoadingScene(host);
+        this.broadcast(host);
+      } catch {
+        this.log("tab loading feedback interrupted");
+      }
     }, REVEAL_MAX_WAIT_MS);
     ceiling.unref?.();
     // Keep Chromium producing frames across the move from parked to visible.
@@ -8127,13 +8710,7 @@ export class TabManager {
         this.broadcast(host);
         // A rejection settles this attempt. Retry even if no further document
         // event arrives; switching away and back is never a recovery mechanism.
-        host.revealRetry = setTimeout(() => {
-          host.revealRetry = undefined;
-          if (host.pending !== tab || host.revealToken !== token || host.window.isDestroyed()) return;
-          host.presentationStatus = "pending";
-          void this.reveal(host, tab, ++host.revealToken, retainUntilLoaded);
-        }, 250);
-        host.revealRetry.unref();
+        this.retryReveal(host, tab, token, retainUntilLoaded);
       }
     }
   }
@@ -8160,8 +8737,8 @@ export class TabManager {
         if (!ready) return;
       }
       if (current()) this.commitReveal(host, tab);
-    } catch (error) {
-      this.log(`selected tab frame check failed: ${String(error)}`);
+    } catch {
+      this.log("selected tab frame check interrupted");
     } finally {
       if (current()) {
         controller.abort();
@@ -8170,13 +8747,7 @@ export class TabManager {
         // DOM-ready refresh. Retrying rAF alone cannot wake that widget.
         this.refreshTabSurface(host, tab);
         // Keep the selection and document while retrying its frame check.
-        host.revealRetry = setTimeout(() => {
-          host.revealRetry = undefined;
-          if (host.pending === tab && host.revealToken === token && !host.window.isDestroyed()) {
-            void this.reveal(host, tab, ++host.revealToken);
-          }
-        }, 250);
-        host.revealRetry.unref();
+        this.retryReveal(host, tab, token);
       }
     }
   }
@@ -8219,6 +8790,8 @@ export class TabManager {
       // See holdOutgoingPage: compositing trails the probe by a few frames.
       clearTimeout(hold.timer);
       const deadline = Date.now() + OUTGOING_PAGE_MAX_HOLD_MS;
+      const finish = () => this.finishOutgoingPage(host, hold);
+      const probe = () => { void release().catch(finish); };
       const release = async () => {
         if (host.revealUnderlay !== hold) return;
         // A resident Terminal just passed both frame checks in the same
@@ -8228,15 +8801,19 @@ export class TabManager {
         // the window can take a few hundred ms more to composite that frame;
         // releasing then showed its bare background. Wait until the window's
         // own picture shows the page's pixels.
-        if (!resident && Date.now() < deadline && tab.view && isVirtualView(tab.view) && !(await this.guestComposited(host, tab))) {
+        // A disappearing guest can leave capturePage pending forever. A
+        // timeout or failed readback ends the hold just like a closed view.
+        const remaining = Math.min(OUTGOING_PAGE_MAX_HOLD_MS, deadline - Date.now());
+        if (!resident && remaining > 0 && tab.view && isVirtualView(tab.view) &&
+            await boundedProbe(this.guestComposited(host, tab), remaining) === false) {
           if (host.revealUnderlay !== hold) return;
-          hold.timer = setTimeout(() => void release(), 50);
+          hold.timer = setTimeout(probe, Math.min(50, Math.max(0, deadline - Date.now())));
           hold.timer.unref?.();
           return;
         }
-        if (host.revealUnderlay === hold) this.releaseOutgoingPage(host);
+        finish();
       };
-      hold.timer = setTimeout(() => void release(), OUTGOING_PAGE_SETTLE_MS);
+      hold.timer = setTimeout(probe, OUTGOING_PAGE_SETTLE_MS);
       hold.timer.unref?.();
     }
     // Product documents can need another native surface refresh after final
@@ -8264,6 +8841,7 @@ export class TabManager {
     if (!this.newTabUrl || tab.browser) return false;
     try {
       const url = new URL(tab.url);
+      // The Terminal's old second address; it now redirects to /terminal.
       return url.origin === new URL(this.newTabUrl).origin && url.pathname.replace(/\/$/, "") === "/dashboard";
     } catch { return false; }
   }
@@ -8292,6 +8870,9 @@ export class TabManager {
 
   /** The document has arrived and the renderer has composited it where it now sits. */
   private async frameReady(tab: Tab, signal?: AbortSignal, prepareTerminal = false): Promise<boolean> {
+    // A dead renderer rejects every probe immediately. Recovery, not another
+    // probe, brings the page back.
+    if (tab.contents.isDestroyed() || tab.contents.isCrashed()) return false;
     // Always probe after attachment or movement: a frame from before either
     // operation cannot confirm that the view is now presented in place.
     if (!tab.loaded && !tab.documentCommitted) await this.waitForDocument(tab.onLoaded, signal ?? new AbortController().signal);
@@ -8727,7 +9308,7 @@ export class TabManager {
   }
 
   private layout(host: Host, animateRail = false): void {
-    if (host.window.isDestroyed()) return;
+    if (host.window.isDestroyed() || windowViewsDetached(host.window)) return;
     // Another tab in front: the hovered passage is gone. Scrolling, resizing and
     // navigating are reported by the page itself, so other layouts leave the card.
     if (host.hoverTip && host.hoverTip.ownerId !== null && host.hoverTip.ownerId !== host.activeId) host.hoverTip.hide();
@@ -8802,7 +9383,8 @@ export class TabManager {
         setViewBounds(browser.view, {
           x: parkedPartner ? Math.max(0, width - 4) : tab === host.pending && !host.pendingAtFront ? Math.max(0, width - 2) : x,
           y: parkedPartner || (tab === host.pending && !host.pendingAtFront) ? this.preparationTop(host, height) + 1 - pageHeight : y,
-          width: Math.max(1, (pane ? pane.x + pane.width : width) - x - (!fullscreen && browser.organizationOpen ? browserOrganizationWidth(pane?.width ?? width, browser.organizationWidth, tab.contents.getZoomFactor()) : 0)),
+          width: Math.max(1, (pane ? pane.x + pane.width : width) - x - (!fullscreen && browser.organizationOpen ? browserOrganizationWidth(pane?.width ?? width, browser.organizationWidth, tab.contents.getZoomFactor()) : 0)
+            - (pane ? 0 : this.extensionPanelWidth(host, browser, width - x))),
           height: pageHeight,
         }, animateRail && !host.pending && !fullscreen && (tab === visible || pair.includes(tab))
           ? { animate: { duration: 220, easing: "ease-out" } } : undefined);
@@ -8862,7 +9444,8 @@ export class TabManager {
     browser.paintController = controller;
     clearTimeout(browser.paintRetry);
     const generation = tab.generation;
-    const current = () => !controller.signal.aborted && !browser.contents.isDestroyed() &&
+    const contents = browser.contents;
+    const current = () => !controller.signal.aborted && browser.contents === contents && !contents.isDestroyed() &&
       !host.window.isDestroyed() && tab.generation === generation && host.tabs.includes(tab);
     if (!browser.attached || (host.pending === tab && !host.pendingAtFront)) {
       const bounds = this.browserPageBounds(host, browser);
@@ -8889,7 +9472,7 @@ export class TabManager {
     // before asking that renderer for the frames that make the page ready.
     this.syncForegroundFrames(host);
     this.refreshSelectedSurfaces(host);
-    void waitForDocumentFrame(browser.contents, controller.signal).then(ready => {
+    void waitForDocumentFrame(contents, controller.signal).then(ready => {
       if (browser.paintController === controller) browser.paintController = undefined;
       if (!current()) return;
       if (ready) {
@@ -8960,6 +9543,11 @@ export class TabManager {
     return this.browserPreferences.railHidden;
   }
 
+  private extensionPanelWidth(host: Host, browser: LiveBrowserPage, available: number): number {
+    if (host.browserFullscreen || browser.organizationOpen || browser.privatePartition || browser.automationRunId || browser.showingHome) return 0;
+    return this.extensionHost?.surfaces.width(host.window, browser.contents.id, available) ?? 0;
+  }
+
   private browserPageBounds(host: Host, browser: LiveBrowserPage) {
     const [width, height] = host.window.getContentSize();
     if (typeof width !== "number" || typeof height !== "number") return null;
@@ -8970,7 +9558,8 @@ export class TabManager {
     const owner = host.tabs.find(tab => tab.browser === browser);
     const x = fullscreen ? 0 : (pane?.x ?? 0) + browserContentLeft(pane?.width ?? width, browser.terminalOpen, browser.terminalWidth, owner?.contents.getZoomFactor() ?? 1, this.browserRailHidden());
     const y = fullscreen ? 0 : browserContentTop(height);
-    return { x, y, width: Math.max(1, (pane ? pane.x + pane.width : width) - x - (!fullscreen && browser.organizationOpen ? browserOrganizationWidth(pane?.width ?? width, browser.organizationWidth, owner?.contents.getZoomFactor() ?? 1) : 0)), height: Math.max(1, height - y) };
+    return { x, y, width: Math.max(1, (pane ? pane.x + pane.width : width) - x - (!fullscreen && browser.organizationOpen ? browserOrganizationWidth(pane?.width ?? width, browser.organizationWidth, owner?.contents.getZoomFactor() ?? 1) : 0)
+      - (pane ? 0 : this.extensionPanelWidth(host, browser, width - x))), height: Math.max(1, height - y) };
   }
 
   /**
@@ -9052,6 +9641,13 @@ export class TabManager {
     // Raising a content view also raises it above the shared shell. Restore the
     // toolbar before overlays, including on the resident-tab fast path.
     if (host.shellEnabled && host.shell && !host.browserFullscreen && !tab.voiceOverlay) views.push(host.shell.view);
+    if (this.extensionHost) {
+      const { width, height } = host.window.getContentBounds();
+      const visible = browser?.attached && !browser.showingHome && !browser.privatePartition && !browser.automationRunId &&
+        !browser.organizationOpen && !browser.addressSuggestionsOpen && !host.browserFullscreen && !tab.voiceOverlay && !pair.length;
+      views.push(...this.extensionHost.surfaces.views(host.window, visible ? browser.contents.id : undefined,
+        browserContentTop(height), width - (visible ? browser.view.getBounds().x : 0)));
+    }
     const answer = browser?.attached && !browser.showingHome && !host.browserFullscreen && !tab.voiceOverlay ? browser.inlineAnswer : undefined;
     if (answer && browser) answer.present(browser.view.getBounds());
     else browser?.inlineAnswer?.park();
@@ -9796,7 +10392,17 @@ export class TabManager {
       if (owner) this.broadcast(owner);
     });
     contents.on("did-stop-loading", () => {
-      if (tab.browser) return;
+      if (tab.browser || contents.isDestroyed() || contents.isLoadingMainFrame()) return;
+      // Local attachment links also leave the original document in place.
+      // Release both the native document wait and the click tracked by the
+      // page's progress bar. The latter still respects pending page work.
+      if (tab.documentCommitted === false && !tab.loaded && !tab.recovering && !contents.isCrashed() &&
+          contents.getURL() === tab.url && isTabPageUrl(this.options.allowed, tab.url)) {
+        tab.documentCommitted = true;
+        void runInDocument(contents, 'window.dispatchEvent(new Event("breadboard:navigation-cancel"))').catch(() => undefined);
+        markDocumentReady();
+        return;
+      }
       this.setTabLoading(tab, false);
       const owner = current();
       if (owner) this.broadcast(owner);
@@ -9941,7 +10547,12 @@ export class TabManager {
       return;
     }
     const shortcut = tabShortcutFor(input);
-    if (!shortcut) return;
+    if (!shortcut) {
+      const browser = liveBrowserPage(active?.browser);
+      if (browser && !browser.showingHome && !browser.privatePartition && !browser.automationRunId &&
+          this.extensionHost?.shortcut(browser.contents, input)) event.preventDefault();
+      return;
+    }
     if (!this.enabled && !isNavigationShortcut(shortcut)) return;
     event.preventDefault();
     this.run(host, shortcut);
@@ -9959,7 +10570,7 @@ export class TabManager {
         return;
       case "new-dashboard":
         if (this.newTabUrl) {
-          this.openTab(host, new URL("/dashboard", this.newTabUrl).toString(), {
+          this.openTab(host, this.newTabUrl, {
             background: false,
             origin: "blank",
           });

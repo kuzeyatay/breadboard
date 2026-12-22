@@ -52,14 +52,18 @@ export function runtimeV2DatabasePath(
  */
 export function withRuntimeV2Database<T>(
   read: (database: Database.Database) => T,
-  options: { readonly path?: string | null; readonly env?: NodeJS.ProcessEnv } = {},
+  options: { readonly path?: string | null; readonly env?: NodeJS.ProcessEnv; readonly noWait?: boolean } = {},
 ): T | null {
-  const file = options.path ?? runtimeV2DatabasePath(options.env);
-  if (!file) return null;
   let database: Database.Database | null = null;
   try {
-    database = new Database(file, { readonly: true, fileMustExist: true });
-    database.pragma("busy_timeout = 250");
+    const file = options.path ?? runtimeV2DatabasePath(options.env);
+    if (!file) return null;
+    database = new Database(file, {
+      readonly: true,
+      fileMustExist: true,
+      ...(options.noWait ? { timeout: 0 } : {}),
+    });
+    if (!options.noWait) database.pragma("busy_timeout = 250");
     return read(database);
   } catch {
     return null;

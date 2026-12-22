@@ -17,9 +17,9 @@ for (const [name, authReturnPath] of [
       "javascript:alert(1)", "/auth/login", "/api/auth/signout",
       "http://user:password@127.0.0.1:3000/profile", "http://[invalid",
     ]) {
-      assert.equal(authReturnPath(value, origin), "/dashboard", String(value));
-      assert.equal(authReturnPath(value, origin, "/new-tab"), "/new-tab", String(value));
+      assert.equal(authReturnPath(value, origin), "/terminal", String(value));
+      assert.equal(authReturnPath(value, origin, "/terminal"), "/terminal", String(value));
     }
-    assert.equal(authReturnPath("/profile", "invalid origin"), "/dashboard");
+    assert.equal(authReturnPath("/profile", "invalid origin"), "/terminal");
   });
 }
