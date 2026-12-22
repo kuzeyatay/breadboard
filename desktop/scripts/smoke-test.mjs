@@ -537,17 +537,6 @@ async function main() {
     staticMatch?.[1] ?? "no static asset reference found",
   );
 
-  // Quartz serves the garden. Since 0.2.2 the published endpoint is the Quartz
-  // service itself, not the dashboard, and a fresh install has no garden root
-  // page yet ("not published yet" is a 404 by design). Ask the service.
-  const quartz = await fetchOk(`${urls.quartz}/__health`, {}, 10000);
-  const quartzHealth = quartz?.ok ? await quartz.json().catch(() => null) : null;
-  record(
-    "Quartz garden responds",
-    quartzHealth?.ready === true && quartzHealth?.service === "quartz-static",
-    quartz ? `status ${quartz.status}` : "no response",
-  );
-
   // ChatMock health.
   const chatmock = await fetchOk(`${urls.chatmock}/health`);
   record("ChatMock healthy", chatmock !== null && chatmock.ok);
@@ -705,6 +694,34 @@ async function main() {
       fs.existsSync(sourcesDir) && fs.readdirSync(sourcesDir).some((name) => name.endsWith(".md"));
     record("ingested source exists under sources/", found, sourcesDir);
   }
+
+  // Quartz is an on-demand service: nothing listens until a garden view takes
+  // a lease, as the Garden page does. Since 0.2.2 endpoints.json publishes the
+  // Quartz service itself (it used to repeat the dashboard), so open a view
+  // the same way and ask the service whether it came up.
+  let quartzDetail = "no session";
+  let quartzReady = false;
+  if (sessionUser) {
+    const viewId = crypto.randomUUID();
+    const leaseRequest = (method) => fetchOk(`${base}/api/quartz/view-lease`, {
+      method,
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader(), Origin: base },
+      body: JSON.stringify({ viewId }),
+    }, 120_000);
+    const lease = await leaseRequest("POST");
+    quartzDetail = `view lease status ${lease?.status ?? "no response"}`;
+    for (const deadline = Date.now() + 90_000; lease?.ok && Date.now() < deadline; await delay(2000)) {
+      const health = await fetchOk(`${urls.quartz}/__health`, {}, 5000);
+      const body = health?.ok ? await health.json().catch(() => null) : null;
+      if (body?.ready === true && body?.service === "quartz-static") {
+        quartzReady = true;
+        quartzDetail += `; healthy, published ${body.published}`;
+        break;
+      }
+    }
+    await leaseRequest("DELETE");
+  }
+  record("Quartz garden starts for a garden view", quartzReady, quartzDetail);
 
   // GBrain was removed: nothing may publish or start it.
   record("GBrain is not running (removed)", !urls.gbrain, urls.gbrain ?? "no gbrain endpoint");
