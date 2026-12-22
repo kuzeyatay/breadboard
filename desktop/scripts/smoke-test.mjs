@@ -214,11 +214,39 @@ async function waitForReady(maxMs, minStartedAt) {
     const urls = readEndpoints(minStartedAt);
     if (urls) {
       const health = await fetchOk(`${urls.dashboard}/api/health`);
-      if (health?.ok) return urls;
+      if (health?.ok) {
+        adoptMainProcess();
+        return urls;
+      }
     }
     await delay(2000);
   }
   return null;
+}
+
+/**
+ * A direct launch relaunches itself once so Memory Saver's Chromium switches
+ * apply at process creation, so the process this script spawned has exited by
+ * the time the app is ready. Follow the window, quit and crash checks to the
+ * Electron main process that is running on this smoke's data directory.
+ */
+function adoptMainProcess() {
+  const out = spawnSync(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-Command",
+      `$exe='${exePath.replace(/'/g, "''")}'; $data='${userData.replace(/'/g, "''")}'; ` +
+        `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $exe -and $_.CommandLine -and ` +
+        `$_.CommandLine.Contains($data) -and -not $_.CommandLine.Contains('--type=') } | ` +
+        `Sort-Object CreationDate -Descending | Select-Object -First 1 -ExpandProperty ProcessId`,
+    ],
+    { encoding: "utf8" },
+  );
+  const pid = Number.parseInt((out.stdout ?? "").trim(), 10);
+  if (!Number.isInteger(pid) || pid <= 0 || pid === appPid) return;
+  console.log(`[smoke] main process ${pid} (launched as ${appPid})`);
+  appPid = pid;
 }
 
 async function exerciseInteractiveVisualizer({
@@ -509,9 +537,16 @@ async function main() {
     staticMatch?.[1] ?? "no static asset reference found",
   );
 
-  // Quartz serves the garden.
-  const quartz = await fetchOk(`${urls.quartz}/`, {}, 10000);
-  record("Quartz garden responds", quartz !== null && quartz.ok);
+  // Quartz serves the garden. Since 0.2.2 the published endpoint is the Quartz
+  // service itself, not the dashboard, and a fresh install has no garden root
+  // page yet ("not published yet" is a 404 by design). Ask the service.
+  const quartz = await fetchOk(`${urls.quartz}/__health`, {}, 10000);
+  const quartzHealth = quartz?.ok ? await quartz.json().catch(() => null) : null;
+  record(
+    "Quartz garden responds",
+    quartzHealth?.ready === true && quartzHealth?.service === "quartz-static",
+    quartz ? `status ${quartz.status}` : "no response",
+  );
 
   // ChatMock health.
   const chatmock = await fetchOk(`${urls.chatmock}/health`);
