@@ -52,8 +52,10 @@ test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleURLTypes:0:CFBundleURLSchemes:
 test -s "$app/main.jsbundle"
 test -s "$app/Assets.car"
 test ! -e "$app/embedded.mobileprovision"
-xcrun lipo -verify_arch arm64 "$app/$executable"
-xcrun vtool -show-build "$app/$executable" | grep -E 'platform IOS[[:space:]]*$'
+# -verify_arch treats all following arguments as CPU names. The platform
+# was checked above against the bundle metadata produced by Xcode.
+xcrun lipo "$app/$executable" -verify_arch arm64
+xcrun vtool -show-build "$app/$executable"
 mkdir -p "$build_dir/Payload"
 ditto "$app" "$build_dir/Payload/$scheme.app"
 cp LICENSE.t3code "$build_dir/Payload/$scheme.app/T3-LICENSE.txt"

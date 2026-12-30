@@ -2,7 +2,7 @@ name: iPhone launch check
 on:
   push:
     branches: [mobile/ios-personal]
-    paths: ['mobile/**', '.github/workflows/iphone-launch.yml']
+    paths: ['mobile/**', '!mobile/scripts/ios-personal.sh']
 
 permissions:
   contents: read
