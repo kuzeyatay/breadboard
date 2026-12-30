@@ -2,17 +2,18 @@ name: Breadboard for iPhone
 on:
   push:
     branches: [mobile/ios-personal]
+    paths: ['mobile/**', '!mobile/scripts/ios-simulator.sh']
 
 permissions:
   contents: read
 
 concurrency:
-  group: breadboard-iphone-personal
+  group: breadboard-iphone-device
   cancel-in-progress: true
 
 jobs:
   build:
-    if: github.repository == 'kuzeyatay/breadboard'
+    if: github.repository == 'kuzeyatay/breadboard' && github.event.repository.private == false
     runs-on: macos-26-intel
     timeout-minutes: 85
     env:

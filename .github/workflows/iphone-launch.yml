@@ -1,0 +1,45 @@
+name: iPhone launch check
+on:
+  push:
+    branches: [mobile/ios-personal]
+    paths: ['mobile/**', '.github/workflows/iphone-launch.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: breadboard-iphone-launch
+  cancel-in-progress: true
+
+jobs:
+  launch:
+    if: github.repository == 'kuzeyatay/breadboard' && github.event.repository.private == false
+    runs-on: macos-26-intel
+    timeout-minutes: 85
+    env:
+      BREADBOARD_PERSONAL_IOS: '1'
+      EXPO_NO_DOTENV: '1'
+      EXPO_NO_TELEMETRY: '1'
+      COCOAPODS_DISABLE_STATS: '1'
+      CI: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install the locked mobile dependencies
+        working-directory: mobile
+        run: npm ci --include=dev --no-audit --no-fund
+      - name: Check the installed app on iOS 26
+        run: bash mobile/scripts/ios-simulator.sh
+      - name: Save first launch screenshots
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Breadboard-iPhone-launch
+          path: mobile/dist/iphone-launch/iphone-*.png
+          if-no-files-found: warn
+          retention-days: 7
