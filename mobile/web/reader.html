@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Breadboard Reader</title>
+  <style>
+    :root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#13201b;background:#e6f0e6;color-scheme:light dark}
+    *{box-sizing:border-box}body{margin:0;display:flex;height:100vh;height:100dvh;flex-direction:column}
+    nav{display:flex;gap:4px;align-items:center;background:#faf7ef;justify-content:center;padding:3px 5px 5px;flex:none;border-bottom:1px solid #bccfc2}
+    button,input{font:inherit;border:0;border-radius:10px;background:transparent;color:inherit;min-height:44px;padding:0 8px}
+    button{font-size:22px;min-width:44px;cursor:pointer;touch-action:manipulation}button:active{background:#bccfc266}button:disabled{opacity:.4}
+    input{width:50px;font-size:16px;text-align:center;background:#f2eee3;font-variant-numeric:tabular-nums}#pages{font-size:14px;white-space:nowrap}
+    span.sep{border-right:1px solid #88998a66;height:20px;margin:0 6px}
+    main{position:relative;overflow:auto;flex:1;padding:10px 0 24px;overscroll-behavior:contain}
+    #sheet{position:relative;width:fit-content;margin:0 auto;box-shadow:0 1px 8px #10291822}
+    canvas{background:white;display:block}
+    .textLayer{position:absolute;inset:0;line-height:1;text-align:initial;overflow:clip;transform-origin:0 0;
+      --scale-round-x:1px;--scale-round-y:1px;-webkit-text-size-adjust:none;text-size-adjust:none;
+      -webkit-user-select:text;user-select:text;caret-color:transparent}
+    .textLayer :is(span,br){color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0 0}
+    .textLayer span::selection{color:transparent;background:rgba(241,192,60,.5)}
+    .textLayer br::selection{background:transparent}
+    #notice{max-width:400px;margin:0 auto;padding:16px;text-align:center;font-size:15px;line-height:1.5}
+    #notice:empty{display:none}
+    :root{color-scheme:light}
+    :root[data-theme=dark]{color:#d2d9d0;background:#0f1210;color-scheme:dark}
+    :root[data-theme=dark] nav{background:#181d1a;border-color:#2c352f}
+    :root[data-theme=dark] input{background:#28382e}
+    @media (prefers-color-scheme:dark){:root:not([data-theme]){color:#d2d9d0;background:#0f1210;color-scheme:dark}
+      :root:not([data-theme]) nav{background:#181d1a;border-color:#2c352f}:root:not([data-theme]) input{background:#28382e}}
+    @media (max-width:345px){nav{gap:0}button{min-width:36px}span.sep{margin:0 3px}}
+  </style>
+</head>
+<body>
+  <nav aria-label="PDF toolbar">
+    <button id="prev" aria-label="Previous page">‹</button>
+    <input id="page" aria-label="PDF page" inputmode="numeric" value="1">
+    <span id="pages">/ …</span>
+    <button id="next" aria-label="Next page">›</button>
+    <span class="sep"></span>
+    <button id="less" aria-label="Zoom out">−</button>
+    <button id="more" aria-label="Zoom in">+</button>
+  </nav>
+  <main id="scroller"><div role="status" id="notice"></div><div id="sheet"><canvas id="pdf" width="0" height="0"></canvas><div id="text" class="textLayer"></div></div></main>
+  <script src="/reader.js"></script>
+</body>
+</html>

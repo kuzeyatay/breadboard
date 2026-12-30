@@ -1,0 +1,6 @@
+{
+  "viewBox": "0 0 24 24",
+  "outline": { "x": 2, "y": 4, "width": 20, "height": 16, "rx": 3, "strokeWidth": 1.6 },
+  "rail": { "d": "M5 12h14", "strokeWidth": 1.4 },
+  "contacts": { "d": "M6 8.5h12m-12 7h12", "strokeWidth": 1.8, "strokeDasharray": "2 3" }
+}

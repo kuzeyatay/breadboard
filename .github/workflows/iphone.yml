@@ -1,0 +1,42 @@
+name: Breadboard for iPhone
+on:
+  push:
+    branches: [mobile/ios-personal]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'kuzeyatay/breadboard'
+    runs-on: macos-26
+    timeout-minutes: 85
+    env:
+      BREADBOARD_PERSONAL_IOS: '1'
+      EXPO_NO_DOTENV: '1'
+      EXPO_NO_TELEMETRY: '1'
+      COCOAPODS_DISABLE_STATS: '1'
+      CI: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install the locked mobile dependencies
+        working-directory: mobile
+        run: npm ci --include=dev --no-audit --no-fund
+      - name: Compile the device app and check the IPA
+        run: bash mobile/scripts/ios-personal.sh
+      - name: Upload for local signing
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Breadboard-iPhone
+          path: |
+            mobile/dist/Breadboard-iPhone.ipa
+            mobile/dist/Breadboard-iPhone.ipa.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7

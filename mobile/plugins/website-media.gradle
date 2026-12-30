@@ -1,0 +1,33 @@
+// The stock Android WebView client reuses app-level permissions for websites.
+// Route the fullscreen and ordinary clients through the same approval check.
+def web = project(':react-native-webview')
+def source = web.file('src/main/java')
+def manager = 'com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt'
+def client = rootProject.file('../plugins/BreadboardWebChromeClient.java')
+def original = 'object : RNCWebChromeClient(webView)'
+def target = web.layout.buildDirectory.dir('generated/breadboard/websiteMedia')
+def overlay = web.tasks.register('prepareWebsiteMedia', Sync) {
+    from(source) {
+        filesMatching(manager) {
+            filter { String line -> line.replace(original, 'object : BreadboardWebChromeClient(webView)') }
+        }
+    }
+    from(client) { into 'com/reactnativecommunity/webview' }
+    into target
+    inputs.property('constructor', original)
+    filteringCharset = 'UTF-8'
+    doFirst {
+        if (!client.isFile() || new File(source, manager).getText('UTF-8').count(original) != 2) {
+            throw new GradleException('Review WebView media permission handling before building this WebView version.')
+        }
+    }
+}
+web.pluginManager.withPlugin('com.android.library') {
+    web.androidComponents.finalizeDsl { android ->
+        def sources = android.sourceSets.main.java
+        if (!sources.srcDirs.contains(source)) throw new GradleException('Unexpected WebView source tree.')
+        sources.setSrcDirs(sources.srcDirs - source)
+        sources.srcDir(web.files(target).builtBy(overlay))
+    }
+    web.tasks.named('preBuild').configure { dependsOn overlay }
+}

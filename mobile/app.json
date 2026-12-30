@@ -1,0 +1,48 @@
+{
+  "expo": {
+    "name": "Breadboard",
+    "slug": "breadboard-mobile",
+    "version": "0.5.0",
+    "scheme": "breadboard-mobile",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "buildNumber": "5",
+      "bundleIdentifier": "com.kuzeyatay.breadboard.mobile",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Scan your computer’s pairing code or use the camera on websites you allow.",
+        "NSMicrophoneUsageDescription": "Use the microphone for recording or calls on websites you allow.",
+        "NSLocalNetworkUsageDescription": "Connect directly to your computer on the same Wi-Fi network.",
+        "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true }
+      }
+    },
+    "android": {
+      "package": "com.kuzeyatay.breadboard.mobile",
+      "versionCode": 5,
+      "allowBackup": false,
+      "permissions": ["android.permission.MODIFY_AUDIO_SETTINGS"],
+      "adaptiveIcon": { "foregroundImage": "./assets/foreground.png", "monochromeImage": "./assets/foreground.png", "backgroundColor": "#faf7ef" },
+      "blockedPermissions": ["android.permission.READ_CONTACTS", "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"]
+    },
+    "plugins": [
+      ["expo-splash-screen", {
+        "image": "./assets/splash.png",
+        "imageWidth": 88,
+        "resizeMode": "contain",
+        "backgroundColor": "#faf7ef",
+        "dark": { "image": "./assets/splash-dark.png", "backgroundColor": "#181d1a" }
+      }],
+      ["expo-camera", { "barcodeScannerEnabled": true, "recordAudioAndroid": true, "microphonePermission": "Use the microphone for recording or calls on websites you allow.", "cameraPermission": "Scan your computer’s pairing code or use the camera on websites you allow." }],
+      ["expo-notifications", { "defaultChannel": "breadboard", "color": "#4f6f68", "icon": "./assets/foreground.png" }],
+      "expo-secure-store",
+      "expo-document-picker",
+      ["expo-image-picker", { "microphonePermission": "Use the microphone for recording or calls on websites you allow.", "cameraPermission": "Scan your computer’s pairing code or use the camera on websites you allow.", "photosPermission": "Choose photos and videos to send to your computer with Ferry." }],
+      ["expo-navigation-bar", { "enforceContrast": false }],
+      "./plugins/with-short-objects.cjs",
+      "./plugins/with-lan-bridge.cjs",
+      "./plugins/with-website-media.cjs"
+    ]
+  }
+}

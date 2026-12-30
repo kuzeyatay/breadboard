@@ -1,0 +1,16 @@
+node_modules/
+.expo/
+dist/
+generated/
+/android/
+/ios/
+*.mobileprovision
+*.jks
+*.keystore
+*.p12
+.env*
+*.tsbuildinfo
+credentials.json
+google-services.json
+GoogleService-Info.plist
+*.p8
