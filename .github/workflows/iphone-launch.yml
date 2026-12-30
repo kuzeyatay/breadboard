@@ -14,7 +14,7 @@ concurrency:
 jobs:
   launch:
     if: github.repository == 'kuzeyatay/breadboard' && github.event.repository.private == false
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 85
     env:
       BREADBOARD_PERSONAL_IOS: '1'
@@ -33,7 +33,12 @@ jobs:
       - name: Install the locked mobile dependencies
         working-directory: mobile
         run: npm ci --include=dev --no-audit --no-fund
+      - name: Compile the iOS 26 simulator app
+        id: simulator
+        run: bash mobile/scripts/ios-simulator.sh --build-only
       - name: Check the installed app on iOS 26
+        env:
+          BREADBOARD_SIM_APP: ${{ steps.simulator.outputs.app }}
         run: bash mobile/scripts/ios-simulator.sh
       - name: Save first launch screenshots
         if: always()

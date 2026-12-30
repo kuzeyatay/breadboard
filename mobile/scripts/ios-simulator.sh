@@ -23,32 +23,38 @@ sim="$(xcrun simctl list devices available -j | node -e '
   if(!selected)throw Error("Missing iOS 26 runtime.");
   console.error(selected.name+" iOS 26."+selected.version);
   console.log(selected.udid);')"
-if [[ ! -x node_modules/.bin/expo ]]; then npm ci --include=dev --no-fund --no-audit; fi
-node scripts/bundle-reader.mjs
-node node_modules/expo/bin/cli prebuild --platform ios --no-install
-pod install --project-directory=ios
 build_dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/breadboard-sim.XXXXXX")"
-workspace="$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)"
-scheme="$(basename "$workspace" .xcworkspace)"
-export NODE_BINARY="$(command -v node)" NODE_ENV=production
-if ! xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release \
-    -sdk iphonesimulator -destination "platform=iOS Simulator,id=$sim" \
-    -derivedDataPath "$build_dir/Xcode" -jobs 4 -quiet ONLY_ACTIVE_ARCH=YES \
-    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO COMPILER_INDEX_STORE_ENABLE=NO build \
-    > "$build_dir/xcode.log" 2>&1; then
-  grep -iE 'error:|fatal error|failed with|Command .* failed|No such file|not found|nonzero exit' "$build_dir/xcode.log" | tail -n 60 || true
-  tail -n 35 "$build_dir/xcode.log"
-  exit 1
+# Keep compilation separate from simulator boot on the same runner. Running
+# this script locally with no arguments still builds and tests in one go.
+if [[ -n "${BREADBOARD_SIM_APP:-}" ]]; then
+  app="$BREADBOARD_SIM_APP"
+else
+  if [[ ! -x node_modules/.bin/expo ]]; then npm ci --include=dev --no-fund --no-audit; fi
+  node scripts/bundle-reader.mjs
+  node node_modules/expo/bin/cli prebuild --platform ios --no-install
+  pod install --project-directory=ios
+  workspace="$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)"
+  scheme="$(basename "$workspace" .xcworkspace)"
+  export NODE_BINARY="$(command -v node)" NODE_ENV=production
+  if ! xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release \
+      -sdk iphonesimulator -destination "platform=iOS Simulator,id=$sim" \
+      -derivedDataPath "$build_dir/Xcode" -jobs 2 -quiet ONLY_ACTIVE_ARCH=YES \
+      CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf build \
+      > "$build_dir/xcode.log" 2>&1; then
+    grep -iE 'error:|fatal error|failed with|Command .* failed|No such file|not found|nonzero exit' "$build_dir/xcode.log" | tail -n 60 || true
+    tail -n 35 "$build_dir/xcode.log"
+    exit 1
+  fi
+  app="$build_dir/Xcode/Build/Products/Release-iphonesimulator/$scheme.app"
 fi
-app="$build_dir/Xcode/Build/Products/Release-iphonesimulator/$scheme.app"
 test -s "$app/main.jsbundle"
 bundle_id="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")"
 test "$bundle_id" = "com.kuzeyatay.breadboard.mobile"
+if [[ "${1:-}" == --build-only ]]; then
+  printf 'app=%s\n' "$app" >> "${GITHUB_OUTPUT:?Missing job output}"
+  exit 0
+fi
 mkdir -p dist/iphone-launch
-xcrun simctl bootstatus "$sim" -b
-trap 'xcrun simctl shutdown "$sim" >/dev/null 2>&1 || true' EXIT
-xcrun simctl install "$sim" "$app"
-xcrun simctl status_bar "$sim" override --time "9:41" --batteryState charged --batteryLevel 100 || true
 cat > "$build_dir/recognize.swift" <<'SWIFT'
 import Foundation
 import Vision
@@ -56,6 +62,7 @@ let request = VNRecognizeTextRequest()
 request.recognitionLanguages = ["en-US"]
 request.recognitionLevel = .accurate
 request.usesLanguageCorrection = false
+request.usesCPUOnly = true
 let url = URL(fileURLWithPath: CommandLine.arguments[1])
 try VNImageRequestHandler(url: url, options: [:]).perform([request])
 let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
@@ -69,6 +76,10 @@ if !missing.isEmpty {
 print("Verified native pairing title, scanner and paste action")
 SWIFT
 xcrun --sdk macosx swiftc "$build_dir/recognize.swift" -o "$build_dir/recognize"
+xcrun simctl bootstatus "$sim" -b
+trap 'xcrun simctl shutdown "$sim" >/dev/null 2>&1 || true' EXIT
+xcrun simctl install "$sim" "$app"
+xcrun simctl status_bar "$sim" override --time "9:41" --batteryState charged --batteryLevel 100 || true
 for appearance in light dark; do
   xcrun simctl ui "$sim" appearance "$appearance"
   xcrun simctl launch --terminate-running-process "$sim" "$bundle_id"
