@@ -56,6 +56,8 @@ xcrun lipo -verify_arch arm64 "$app/$executable"
 xcrun vtool -show-build "$app/$executable" | grep -E 'platform IOS[[:space:]]*$'
 mkdir -p "$build_dir/Payload"
 ditto "$app" "$build_dir/Payload/$scheme.app"
+cp LICENSE.t3code "$build_dir/Payload/$scheme.app/T3-LICENSE.txt"
+cp assets/fonts/*-OFL.txt "$build_dir/Payload/$scheme.app/"
 ipa="Breadboard-iPhone.ipa"
 (cd "$build_dir" && /usr/bin/zip -qry "$ipa" Payload)
 unzip -tq "$build_dir/$ipa"
