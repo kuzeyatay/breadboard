@@ -8,7 +8,7 @@ export function pushRequirement(){
   if(Platform.OS==="ios" && Constants.expoConfig?.extra?.personalIOS)
     return "Free seven-day signing doesn’t include Apple Push Notifications. Use the Home Screen web app for background alerts, or a build signed with push credentials.";
   if(isRunningInExpoGo())return Platform.OS==="ios" ?
-    "For iPhone alerts, choose Install on iPhone on your PC. Open Breadboard from the Home Screen and turn on notifications there. Expo Go can’t receive remote alerts." :
+    "For iPhone alerts, select the iPhone web app on your PC and add it in Safari. Open Breadboard from the Home Screen and turn on notifications there. Expo Go can’t receive remote alerts." :
     "Expo Go can’t receive remote alerts. Open the installed web app or a build configured for push.";
   if(!project || (Platform.OS==="android" && !Constants.expoConfig?.extra?.hasFirebase))
     return "This build has no push credentials. Use the Home Screen web app for background notifications.";

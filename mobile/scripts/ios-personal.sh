@@ -1,6 +1,7 @@
 #!/bin/bash
 # Device build, ready to sign locally. The Mac never needs an Apple identity.
 set -euo pipefail
+trap 'echo "iPhone build failed at line $LINENO" >&2' ERR
 cd "$(dirname "$0")/.."
 export CI=1 BREADBOARD_PERSONAL_IOS=1 EXPO_NO_DOTENV=1 EXPO_NO_TELEMETRY=1
 export COCOAPODS_DISABLE_STATS=1 LANG=en_US.UTF-8
@@ -17,7 +18,12 @@ fi
 if [[ ! -x node_modules/.bin/expo ]]; then npm ci --include=dev --no-fund --no-audit; fi
 node scripts/bundle-reader.mjs
 node node_modules/expo/bin/cli prebuild --platform ios --no-install
+if find ios ! -path '*/Pods/*' -name '*.entitlements' -exec grep -lE 'aps-environment|com.apple.developer.icloud' {} + | grep .; then
+  echo "A paid-only entitlement was requested." >&2
+  exit 1
+fi
 pod install --project-directory=ios
+grep -q "BreadboardControls" ios/Podfile.lock || { echo "Missing native controls pod." >&2; exit 1; }
 build_dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/breadboard-iphone.XXXXXX")"
 workspace="$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)"
 if [[ -z "$workspace" ]]; then echo "Missing iOS workspace." >&2; exit 1; fi
@@ -47,11 +53,7 @@ test -s "$app/main.jsbundle"
 test -s "$app/Assets.car"
 test ! -e "$app/embedded.mobileprovision"
 xcrun lipo -verify_arch arm64 "$app/$executable"
-xcrun vtool -show-build "$app/$executable" | grep -E 'platform IOS$'
-if find ios -not -path '*/Pods/*' -name '*.entitlements' -exec grep -lE 'aps-environment|com.apple.developer.icloud' {} + | grep -q .; then
-  echo "A paid-only entitlement was requested." >&2
-  exit 1
-fi
+xcrun vtool -show-build "$app/$executable" | grep -E 'platform IOS[[:space:]]*$'
 mkdir -p "$build_dir/Payload"
 ditto "$app" "$build_dir/Payload/$scheme.app"
 ipa="Breadboard-iPhone.ipa"

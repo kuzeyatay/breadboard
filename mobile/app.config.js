@@ -9,7 +9,13 @@ module.exports = ({config}) => {
     // A free personal profile cannot sign the APNs entitlement. Keep local
     // file picking and QR pairing independent of Apple developer services.
     ...(personal && {
-      plugins:config.plugins.filter(entry=>(Array.isArray(entry) ? entry[0] : entry) !== "expo-notifications"),
+      // Removing the plugin would let Expo autolink it again with its defaults.
+      plugins: config.plugins.map(entry => {
+        const [name, options] = Array.isArray(entry) ? entry : [entry];
+        return name === "expo-notifications"
+          ? [name, { ...options, enableRemoteNotifications: false }]
+          : entry;
+      }),
     }),
     android: { ...config.android, ...(googleServicesFile && {googleServicesFile}) },
     extra: { ...config.extra, hasFirebase: !!googleServicesFile,
