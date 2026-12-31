@@ -1,0 +1,72 @@
+# Publishes the daily list of popular and new public skills that every
+# Breadboard adds to its own search index. See dashboard/scripts/skill-feed.mjs.
+name: Daily skill list
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Longest time to read repositories, in minutes
+        default: "240"
+
+permissions:
+  contents: write # The release files.
+  actions: write # Keeps this schedule on; GitHub stops it after 60 quiet days.
+
+concurrency:
+  group: skill-feed
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'kuzeyatay/breadboard'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch the job's own files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
+          git fetch --no-tags --depth=1 --filter=blob:none origin "$GITHUB_SHA"
+          git sparse-checkout set --no-cone /dashboard/scripts/skill-feed.mjs /dashboard/scripts/skill-search-parquet.mjs /dashboard/src/lib/skill-search/safety.ts
+          git checkout --detach "$GITHUB_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install the YAML reader
+        run: npm install --prefix dashboard --no-save --no-package-lock --ignore-scripts --no-audit --no-fund js-yaml@4.1.1
+      - name: Get yesterday's list
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p previous
+          if gh release view skill-feed >/dev/null 2>&1; then
+            gh release download skill-feed --dir previous --pattern manifest.json
+            gh release download skill-feed --dir previous --pattern "$(jq -r .full.name previous/manifest.json)"
+          fi
+      - name: Read popular and new repositories
+        env:
+          SKILL_FEED_MINUTES: ${{ inputs.minutes || '240' }}
+        run: node --max-old-space-size=8192 dashboard/scripts/skill-feed.mjs previous output
+      - name: Publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release view skill-feed >/dev/null 2>&1 || gh release create skill-feed --prerelease --latest=false \
+            --title "Daily skill list (data, not an app version)" \
+            --notes "Names, descriptions and places of popular and new public skills. Breadboard downloads this by itself. Skill files stay with their authors on GitHub."
+          # The manifest goes last: until then everyone keeps using the old files.
+          gh release upload skill-feed output/*.gz --clobber
+          gh release upload skill-feed output/manifest.json --clobber
+          keep=$(jq -r '.full.name, .popular.name, .changes[].name, "manifest.json"' output/manifest.json)
+          previous=$(jq -r '.full.name, .popular.name' previous/manifest.json 2>/dev/null || true)
+          gh release view skill-feed --json assets --jq '.assets[].name' | while read -r name; do
+            grep -qxF "$name" <<<"$keep"$'\n'"$previous" || gh release delete-asset skill-feed "$name" --yes
+          done
+      - name: Keep the schedule on
+        run: gh workflow enable skill-feed.yml
