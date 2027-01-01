@@ -1,12 +1,12 @@
 import { memo, useMemo, useState } from "react";
-import { Platform, ScrollView, Text, View, useWindowDimensions } from "react-native";
+import { Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { webTarget } from "../lib/web-target";
 import type { Token } from "marked";
 import { readMarkdown } from "../lib/markdown";
 import { typeset } from "../lib/equations";
 import { EquationImage } from "./EquationImage";
 import { OriginButton, type Origin } from "./Presentation";
-import { headingFont, mono, semibold, useTheme } from "../lib/theme";
+import { continuous, headingFont, mono, semibold, useTheme } from "../lib/theme";
 import { Button, Label } from "./ui/controls";
 
 type Props = { text: string; chat?: boolean; compact?:boolean; progress?:boolean; navigate?: (url: string) => void;
@@ -89,27 +89,27 @@ export const Markdown = memo(function Markdown({ text, navigate, chat, compact, 
         case "heading": {
           const size=token.depth===1?(chat?23:27):token.depth===2?(chat?20:23):token.depth===3?18:16;
           return <Label key={index} accessibilityRole="header" size={size} title tone="heading" {...interaction}
-            style={{marginTop:index?(chat?11:14):0,marginBottom:3,lineHeight:Math.round(size*1.29),
+            style={{marginTop:index?(chat?8:12):0,marginBottom:0,lineHeight:Math.round(size*1.29),
               letterSpacing:-size*.023,fontWeight:Platform.OS==="web"?"700":undefined}}>{inline(token.tokens??[],0,true)}</Label>;
         }
         case "texBlock": return display(token.text,token.raw,index);
-        case "hr": return <View key={index} style={{ height: 1, backgroundColor: t.line }} />;
+        case "hr": return <View key={index} style={{ height: StyleSheet.hairlineWidth, backgroundColor: t.line, marginVertical: 4 }} />;
         case "code": return /^(?:math|tex|latex)$/i.test(token.lang?.trim()??"") ?
-          display(token.text,token.raw,index) : <ScrollView horizontal key={index} style={{ backgroundColor: t.wash, borderRadius: 14 }}
-          contentContainerStyle={{ padding: 14 }}><Label size={13} {...interaction} style={{ fontFamily: mono, lineHeight: 21 }}>{token.text}</Label></ScrollView>;
-        case "blockquote": return <View key={index} style={{ borderLeftWidth: 3, borderColor: t.accent, paddingLeft: 13, gap: 7 }}>
+          display(token.text,token.raw,index) : <ScrollView horizontal key={index} style={{ ...continuous, flexGrow: 0, backgroundColor: t.wash, borderRadius: 12 }}
+          contentContainerStyle={{ paddingHorizontal: 14, paddingVertical: 12 }}><Label size={13} {...interaction} style={{ fontFamily: mono, lineHeight: 21 }}>{token.text}</Label></ScrollView>;
+        case "blockquote": return <View key={index} style={{ borderLeftWidth: 3, borderColor: t.accent, paddingLeft: 13, gap: 8 }}>
           {blocks(token.tokens ?? [], depth + 1)}</View>;
-        case "list": return <View key={index} style={{ gap: chat ? 3 : 7 }}>
+        case "list": return <View key={index} style={{ gap: chat ? 4 : 8 }}>
           {token.items.map((item: { tokens: Token[]; task?: boolean; checked?: boolean }, n: number) =>
-            <View key={n} style={{ flexDirection: "row", gap: 9 }}>
+            <View key={n} style={{ flexDirection: "row", gap: 8 }}>
               <Label tone={chat ? "ink" : "accent"} style={{ lineHeight: 25 }}>{item.task ? item.checked ? "✓" : "○" : token.ordered ? (Number(token.start) + n) + "." : "•"}</Label>
-              <View style={{ flex: 1, gap: 7 }}>{blocks(item.tokens, depth + 1)}</View>
+              <View style={{ flex: 1, gap: 8 }}>{blocks(item.tokens, depth + 1)}</View>
             </View>)}
         </View>;
-        case "table": return <ScrollView horizontal key={index} nestedScrollEnabled style={{flexGrow:0,maxWidth:"100%"}}
-          contentContainerStyle={chat ? { flexGrow: 1, justifyContent: "center" } : undefined}>
-          <View style={{ borderWidth: 1, borderColor: t.line, borderRadius: 12, overflow: "hidden" }}>
-            {[token.header, ...token.rows].map((row, n) => <View key={n} style={{ flexDirection: "row", backgroundColor: n % 2 ? t.card : t.wash }}>
+        case "table": return <ScrollView horizontal key={index} nestedScrollEnabled style={{flexGrow:0,maxWidth:"100%"}}>
+          <View style={{ ...continuous, borderWidth: StyleSheet.hairlineWidth, borderColor: t.line, borderRadius: 12, overflow: "hidden" }}>
+            {[token.header, ...token.rows].map((row, n) => <View key={n} style={{ flexDirection: "row", backgroundColor: n ? "transparent" : t.wash,
+              borderTopWidth: n ? StyleSheet.hairlineWidth : 0, borderTopColor: t.line }}>
               {row.map((cell: { tokens: Token[] }, j: number) => <Label key={j} size={15} bold={!n} selectable
                 style={{width:Math.max(90*fontScale,Math.min(195,Math.floor((available-4)/row.length))),padding:10,textAlign:token.align?.[j]??"left",
                   fontWeight:!n && Platform.OS==="web"?"700":undefined}}>{inline(cell.tokens)}</Label>)}
@@ -147,7 +147,7 @@ export const Markdown = memo(function Markdown({ text, navigate, chat, compact, 
       }
     });
   }
-  return <View style={{ gap:progress?8:compact?6:chat?10:13,minWidth:0,maxWidth:"100%" }}>
+  return <View style={{ gap:progress?8:compact?6:chat?12:14,minWidth:0,maxWidth:"100%" }}>
     {body ? blocks(body) : <Label selectable>{text.slice(0, limit)}</Label>}
     {text.length > limit && <Button title="Continue reading" kind="secondary" onPress={() => setLimit(limit + 48_000)} />}
   </View>;

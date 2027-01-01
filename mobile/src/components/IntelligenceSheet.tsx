@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, View, useWindowDimensions } from "react-native";
+import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 import { Check, X } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Intelligence } from "../lib/intelligence";
-import { dark, useTheme } from "../lib/theme";
+import { continuous, useTheme } from "../lib/theme";
 import type { Choice, Model } from "../types";
 import { Button, Label, Notice, Press, Round, SearchBox } from "./ui/controls";
 
@@ -12,13 +12,13 @@ function Option({ title, description, checked, select }: {
 }) {
   const t = useTheme();
   return <Press label={title} selected={checked} onPress={select} style={{ flexDirection:"row", alignItems:"center",
-    gap:8, paddingVertical:description?9:10, paddingHorizontal:12, minHeight:44, borderRadius:10,
-    backgroundColor:checked ? t.card : "transparent" }}>
+    gap:8, paddingVertical:description?9:10, paddingHorizontal:12, minHeight:44, borderRadius:10, ...continuous,
+    backgroundColor:checked ? t.selected : "transparent" }}>
     <View style={{flex:1,gap:1}}>
       <Label bold={checked} size={16} tone={checked ? "heading" : "ink"}>{title}</Label>
       {!!description && <Label tone="muted" size={14}>{description}</Label>}
     </View>
-    {checked && <Check size={17} color={t.ink} strokeWidth={1.9} />}
+    {checked && <Check size={17} color={t.accentInk} strokeWidth={1.9} />}
   </Press>;
 }
 
@@ -64,7 +64,7 @@ export function IntelligenceSheet({ selection, close }: { selection: Intelligenc
       {!ios && <Pressable accessibilityLabel="Dismiss Intelligence" onPress={close}
         style={{position:"absolute", top:0, bottom:0, left:0, right:0, backgroundColor:"#03070585"}} />}
       <View accessibilityViewIsModal style={{ width:"100%", maxWidth:ios ? undefined:640, maxHeight:"100%", height:ios ? "100%" : Math.min(height*.9,760),
-        borderTopRightRadius:ios?0:24,borderTopLeftRadius:ios?0:24,backgroundColor:t === dark ? t.composer : t.card,
+        borderTopRightRadius:ios?0:24,borderTopLeftRadius:ios?0:24,borderCurve:"continuous",backgroundColor:t.card,
         paddingBottom:Math.max(insets.bottom,12), paddingTop:ios?12:8, overflow:"hidden" }}>
         <View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between",paddingHorizontal:10}}>
           <Round icon={X} bare label="Cancel" onPress={close} />
@@ -82,7 +82,7 @@ export function IntelligenceSheet({ selection, close }: { selection: Intelligenc
           </View>}
           {list.data && <>
             <View onLayout={e=>{modelStart.current=e.nativeEvent.layout.y;}}
-              style={{borderTopWidth:1,borderColor:t.strong+"78",marginHorizontal:9,paddingTop:10,gap:8,marginTop:8}}>
+              style={{borderTopWidth:StyleSheet.hairlineWidth,borderColor:t.line,marginHorizontal:9,paddingTop:10,gap:8,marginTop:8}}>
               <View style={{flexDirection:"row",gap:10,alignItems:"center"}}>
                 <Label tone="dim" size={14} bold>Model</Label>
                 <Label size={14} tone="heading" numberOfLines={1} style={{flex:1,textAlign:"right"}}>
@@ -92,7 +92,7 @@ export function IntelligenceSheet({ selection, close }: { selection: Intelligenc
               <SearchBox value={query} onChange={search} placeholder="Search models." label="Search models" />
             </View>
             {[...groups].map(([name, entries]) => <View key={name}>
-              <Label tone="muted" bold size={12} style={{marginLeft:12,marginTop:13,marginBottom:4,letterSpacing:.65}}>{name.toUpperCase()}</Label>
+              <Label tone="muted" bold size={13} style={{marginLeft:12,marginTop:13,marginBottom:4,letterSpacing:.5}}>{name.toUpperCase()}</Label>
               {entries.map(row => <Option key={row.id} title={row.label} checked={selected?.id===row.id} select={()=>{
                 Keyboard.dismiss();
                 search("");
@@ -107,7 +107,7 @@ export function IntelligenceSheet({ selection, close }: { selection: Intelligenc
             {!groups.size && <Label tone="dim" style={{margin:12}}>No matching models</Label>}
           </>}
         </ScrollView>
-        {selection.override && !query && <View style={{borderTopWidth:0.5,borderColor:t.strong+"78"}}>
+        {selection.override && !query && <View style={{borderTopWidth:StyleSheet.hairlineWidth,borderColor:t.line}}>
           <Button kind="quiet" compact title="Use desktop default" onPress={()=>commit(undefined)} />
         </View>}
       </View>

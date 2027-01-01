@@ -4,9 +4,12 @@ import { Platform } from "react-native";
 import type { NotificationResponse } from "expo-notifications";
 
 const project=Constants.easConfig?.projectId || Constants.expoConfig?.extra?.eas?.projectId;
+/** An iPhone app signed with a free Apple account cannot register with
+ * Apple's push service. Its alerts arrive through the ntfy notification app. */
+export const relayedAlerts=Platform.OS==="ios" && !!Constants.expoConfig?.extra?.personalIOS;
 export function pushRequirement(){
-  if(Platform.OS==="ios" && Constants.expoConfig?.extra?.personalIOS)
-    return "Free seven-day signing doesn’t include Apple Push Notifications. Use the Home Screen web app for background alerts, or a build signed with push credentials.";
+  if(relayedAlerts)
+    return "This copy of Breadboard was signed with a free Apple account, which Apple doesn’t let receive push notifications directly. Pair this phone again with a fresh code from your computer to get alerts through the free ntfy app.";
   if(isRunningInExpoGo())return Platform.OS==="ios" ?
     "For iPhone alerts, select the iPhone web app on your PC and add it in Safari. Open Breadboard from the Home Screen and turn on notifications there. Expo Go can’t receive remote alerts." :
     "Expo Go can’t receive remote alerts. Open the installed web app or a build configured for push.";

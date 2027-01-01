@@ -5,7 +5,7 @@ type Crypto = {
 export class BridgeError extends Error {}
 const encode = (text: string) => new TextEncoder().encode(text);
 const decode = (data: Uint8Array) => new TextDecoder().decode(data);
-const lost = "Couldn’t reach this pairing. Open Mobile access on your computer and scan a fresh code.";
+const lost = "Can’t reach your computer. Keep Breadboard open on it and check both connections.";
 
 export async function bridgeRequest(host: string, path: string, key: string, init: RequestInit,
   transport: typeof fetch, crypto: Crypto) {

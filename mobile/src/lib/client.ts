@@ -1,6 +1,6 @@
 import type { Connection, Device, FerryReceipt, Upload } from "../types";
-import { parsePairingUrl } from "../features/connection/pairing";
-import { browserOrigin, identity, uuid, transport } from "./platform";
+import { parsePairingUrl, permittedHost, permittedMailbox } from "../features/connection/pairing";
+import { browserOrigin, identity, uuid, transport, moveConnection } from "./platform";
 import { bridgeRequest, BridgeError } from "./bridge";
 import { linkCrypto } from "./linkCrypto";
 import { FerryQueue } from "./ferry";
@@ -68,12 +68,44 @@ function post(data: object): RequestInit {
 
 export async function pair(raw: string) {
   const { host, code, encrypted } = parsePairingUrl(raw, browserOrigin);
-  const result = await request<{ key?: string; device: Device }>(host, "pair",
+  const result = await request<{ key?: string; device: Device; mailbox?: string }>(host, "pair",
     post({ ...(encrypted ? {} : { token: code }), name: identity, client: browserOrigin ? "web" : "native" }),
     encrypted ? { key: "qr:join:" + code, timeout: 45_000 } : {});
   if (encrypted && !result.key?.startsWith("qr:" + result.device?.id + ":")) throw new ClientError("Invalid pairing reply.");
   if (!result.device?.id || (!result.key && !browserOrigin)) throw new ClientError("Not a Breadboard pairing code.");
-  return { ...result, host };
+  const { mailbox, ...link } = result;
+  return { ...link, host, ...(encrypted && !browserOrigin && permittedMailbox(mailbox) && { mailbox }) };
+}
+
+// A linked computer leaves its current address in a mailbox that only this
+// phone can name. The note is sealed with the link's own key, so the mailbox
+// service cannot read it and nobody else can write one the phone accepts.
+async function currentHost(connection: Connection, signal?: AbortSignal) {
+  const parts = /^qr:([a-f0-9-]{36}):([0-9a-f]{64})$/.exec(connection.key ?? "");
+  if (!parts || !permittedMailbox(connection.mailbox)) return undefined;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
+  const abort = () => controller.abort();
+  signal?.addEventListener("abort", abort);
+  try {
+    const reply = await transport(connection.mailbox + "/json?poll=1&since=all",
+      { method: "GET", credentials: "omit", redirect: "error", cache: "no-store", signal: controller.signal });
+    if (!reply.ok) return undefined;
+    const info = new TextEncoder().encode("breadboard-v1:where:" + parts[1]);
+    let best: { origin: string; time: number } | undefined;
+    for (const line of (await reply.text()).split("\n").slice(-40)) {
+      try {
+        const note = JSON.parse(line) as { event?: string; message?: string };
+        if (note.event !== "message" || typeof note.message !== "string" || !/^[\w-]{40,600}$/.test(note.message)) continue;
+        const packet = Uint8Array.from(atob(note.message.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+        const found = JSON.parse(new TextDecoder().decode(await linkCrypto.decrypt(parts[2], packet, info))) as { origin?: unknown; time?: unknown };
+        if (typeof found.origin === "string" && typeof found.time === "number" && permittedHost(found.origin) &&
+            (!best || found.time > best.time)) best = { origin: found.origin, time: found.time };
+      } catch { /* Not a note for this phone. */ }
+    }
+    return best?.origin;
+  } catch { return undefined; }
+  finally { clearTimeout(timer); signal?.removeEventListener("abort", abort); }
 }
 
 export class Client {
@@ -94,8 +126,35 @@ export class Client {
   }
   get writable() { return this.connection.device.scope === "control"; }
   get encrypted() { return !!this.connection.key?.startsWith("qr:"); }
-  private fetch<T>(path: string, init: RequestInit, opts: Parameters<typeof request>[3] = {}) {
-    return request<T>(this.connection.host, path, init, { ...opts, key: this.connection.key, notify: this.notify });
+  private looking?: Promise<boolean>;
+  private looked = 0;
+  /** True when the computer has moved and this phone now knows where to. */
+  private relocate(signal?: AbortSignal) {
+    if (!this.connection.mailbox || Date.now() - this.looked < 15_000) return this.looking ?? Promise.resolve(false);
+    this.looked = Date.now();
+    return this.looking = currentHost(this.connection, signal).then(async host => {
+      if (!host || host === this.connection.host) return false;
+      this.connection = { ...this.connection, host };
+      this.views.clear();
+      await moveConnection(this.connection).catch(() => {});
+      return true;
+    });
+  }
+  private async fetch<T>(path: string, init: RequestInit, opts: Parameters<typeof request>[3] = {}) {
+    const go = (quiet: boolean) => request<T>(this.connection.host, path, init,
+      { ...opts, key: this.connection.key, notify: quiet ? code => { if (code) this.notify(code); } : this.notify });
+    if (!this.connection.mailbox) return go(false);
+    const host = this.connection.host;
+    try { return await go(true); }
+    catch (error) {
+      // Status 0 means nothing trustworthy answered at the saved address.
+      if (!(error instanceof ClientError) || error.status !== 0 || opts.signal?.aborted) throw error;
+      // A streamed body can be sent only once.
+      const replayable = !init.body || typeof init.body === "string" || init.body instanceof Uint8Array;
+      if (replayable && (this.connection.host !== host || await this.relocate(opts.signal))) return go(false);
+      this.notify(0);
+      throw error;
+    }
   }
   get<T>(path: string, signal?: AbortSignal, reuseGarden?: boolean) {
     const view = path.split("?")[0];

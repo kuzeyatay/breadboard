@@ -5,7 +5,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AlertCircle, ArrowLeft, ChevronRight, Search, X, type LucideIcon } from "lucide-react-native";
-import { bodyFont, continuous, headingFont, raised, semibold, useTheme } from "../../lib/theme";
+import { bodyFont, chosen, continuous, headingFont, raised, semibold, useTheme } from "../../lib/theme";
 import { NativeAction, NativeSegments, NativeSymbol } from "../../native/Controls";
 import { GlassSurface } from "./GlassSurface";
 
@@ -55,7 +55,7 @@ export function Button({ title, icon: Icon, onPress, kind = "primary", disabled,
     style={[kind === "secondary" ? raised(t) : {}, { ...continuous, flexDirection: "row", alignItems: "center",
       justifyContent: "center", gap: 7, minHeight: compact ? 44 : 47, paddingVertical: 8, paddingHorizontal: compact ? 12 : 16,
       borderRadius: compact ? 10 : 12, backgroundColor: kind === "primary" ? t.accent :
-        kind === "secondary" ? t.card : kind === "danger" ? t.red + "12" : "transparent" }]}>
+        kind === "secondary" ? t.card : kind === "danger" ? t.red + "1a" : "transparent" }]}>
     {Icon && <Icon size={compact ? 16 : 18} color={color} strokeWidth={1.75} />}
     <Label bold size={compact ? 15 : 16} style={{ color, flexShrink: 1, textAlign: "center" }}>{title}</Label>
   </Press>;
@@ -135,10 +135,10 @@ export function SearchBox({ value, onChange, placeholder, onSubmit, label, launc
 }) {
   const t = useTheme();
   const [focused, setFocused] = useState(false);
-  const input = <View testID={launcher ? "terminal-search" : undefined} style={{ flexDirection: "row", alignItems: "center", borderRadius: launcher ? 999 : 10,
+  const input = <View testID={launcher ? "terminal-search" : undefined} style={{ ...continuous, flexDirection: "row", alignItems: "center", borderRadius: launcher ? 999 : 12,
     paddingLeft: leading ? 9 : launcher ? 14 : 12, paddingRight:launcher ? (value ? 4 : 16) : 0,
-    backgroundColor: launcher ? "transparent" : t.wash, minHeight: launcher ? 52 : 44,
-    gap: 9, marginBottom: launcher ? 0 : 5, borderColor:launcher ? "transparent" : focused ? t.accent : t.rule, borderWidth: 1 }}>
+    backgroundColor: launcher ? "transparent" : t.field, minHeight: launcher ? 52 : 44,
+    gap: 9, marginBottom: launcher ? 0 : 5, borderColor:launcher ? "transparent" : focused ? t.accent : t.fieldLine, borderWidth: 1 }}>
     {leading ?? <Search size={launcher ? 19 : 17} strokeWidth={1.7} color={t.dim} />}
     <View style={{ flex:1,minWidth:0,justifyContent:"center" }}>
       <TextInput style={{ minWidth:0, minHeight:launcher?50:42, fontSize: 16, fontFamily: bodyFont, color: t.ink, paddingVertical: 9, paddingHorizontal:0 }}
@@ -206,11 +206,11 @@ export function Empty({ icon: Icon, title, detail, children }: {
 export function Segments({ options, selected, onChange }: { options: string[]; selected: string; onChange: (s: string) => void }) {
   const t = useTheme();
   if (NativeSegments) return <NativeSegments options={options} selected={selected} onChange={onChange} />;
-  return <View style={{ flexDirection: "row", backgroundColor: t.wash, padding: 3, borderRadius: 11, marginVertical: 6 }}>
+  return <View style={{ ...continuous, flexDirection: "row", backgroundColor: t.field, padding: 3, borderRadius: 12, marginVertical: 6 }}>
     {options.map(option => <Press key={option} onPress={() => onChange(option)} label={option} selected={selected === option}
-      style={[selected === option ? raised(t) : {}, { flex: 1, alignItems: "center", justifyContent: "center",
+      style={[selected === option ? chosen(t) : {}, { flex: 1, alignItems: "center", justifyContent: "center",
         minHeight: 40, borderRadius: 9 }]}>
-      <Label size={15} bold={selected === option} tone={selected === option ? "ink" : "dim"}>{option}</Label>
+      <Label size={15} bold={selected === option} tone={selected === option ? "heading" : "dim"}>{option}</Label>
     </Press>)}
   </View>;
 }

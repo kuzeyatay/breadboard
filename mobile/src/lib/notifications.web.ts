@@ -1,6 +1,8 @@
 import { installedWebApp } from "./platform.web";
 
 const apple=/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
+// Only the free-signed iPhone app needs a relay for its alerts.
+export const relayedAlerts=false;
 export function pushRequirement(){
   if(apple && !installedWebApp)return "Install Breadboard from Safari and open the Home Screen icon to receive alerts on iPhone or iPad.";
   if(!installedWebApp && location.hostname.endsWith(".trycloudflare.com"))

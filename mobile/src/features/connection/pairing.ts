@@ -14,6 +14,16 @@ export function permitsNativeTransport(url:URL,init?:RequestInit) {
     !headers.has("authorization") && !headers.has("cookie") && headers.get("content-type")==="application/octet-stream" &&
     /^(?:join|[a-f0-9-]{36})$/.test(headers.get("x-breadboard-session")??"") && init.body instanceof Uint8Array;
 }
+/** An address a linked computer may move to: the relay or the same private network. */
+export function permittedHost(origin: string) {
+  try {
+    const url = new URL(origin);
+    return url.origin === origin && !url.username && !url.password &&
+      (/^https:\/\/[a-z0-9-]{7,63}\.trycloudflare\.com$/.test(origin) || privateLan(url));
+  } catch { return false; }
+}
+export const permittedMailbox = (value: unknown): value is string =>
+  typeof value === "string" && /^https:\/\/[a-z0-9.-]{4,80}(?::\d{2,5})?\/bb[0-9a-f]{40}$/.test(value);
 export function parsePairingUrl(payload: string, browserOrigin?: string) {
   const error = new Error("Use a fresh link from Settings → Connections → Mobile access.");
   if (!payload || payload.length > 2048) throw error;

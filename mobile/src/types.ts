@@ -1,7 +1,10 @@
 export type Device = {
   id: string; name: string; scope: "read" | "control"; createdAt: number; expiresAt: number; remembered?: boolean;
+  /** Paired by QR and kept until someone disconnects it. */
+  linked?: boolean;
 };
-export type Connection = { host: string; key?: string; device: Device; launch?: string };
+/** `mailbox` is where a linked computer leaves its current address, sealed for this phone. */
+export type Connection = { host: string; key?: string; device: Device; launch?: string; mailbox?: string };
 export type FerryFile = { name: string; size: number; read: (offset: number, length: number) => Promise<Uint8Array>; release: () => void };
 export type FerryReceipt = { id: string; name: string; size: number; sent: number };
 export type IncomingFile = FerryReceipt & { mime:string; expires:number };

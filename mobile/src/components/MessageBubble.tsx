@@ -2,7 +2,7 @@ import { memo, useEffect, useState } from "react";
 import { View } from "react-native";
 import { CheckCheck, ChevronDown, ChevronRight, Copy, Paperclip, Reply, RotateCw, Star } from "lucide-react-native";
 import { copy } from "../lib/platform";
-import { dark, useTheme } from "../lib/theme";
+import { continuous, useTheme } from "../lib/theme";
 import { assistantLiveActivityReady } from "../lib/assistant-activity-timing";
 import { formatResponseDuration } from "../lib/chat-token-usage";
 import { parseChatTimestamp } from "../lib/chat-time-separators";
@@ -106,13 +106,12 @@ export const Bubble = memo(function Bubble(props:Props) {
       setTimeout(() => setCopied(false), 1500);
     } catch { warn("Select the text to copy it."); }
   }
-  const clock = separator ? <Label tone="muted" size={12} style={{textAlign:"center",marginTop:16,marginBottom:4}}>
+  const clock = separator ? <Label tone="muted" size={13} style={{textAlign:"center",marginTop:16,marginBottom:4}}>
     {separator}
   </Label> : null;
-  if (mine) return <>{clock}<View style={{alignItems:"flex-end",marginTop:13,marginBottom:26}}>
-    <View style={{maxWidth:"89%", backgroundColor:t.bubble, paddingVertical:13, paddingHorizontal:16, borderRadius:11,
-      borderTopRightRadius:4, borderWidth:1,borderColor:t===dark?"#52605a87":t.line,
-      borderCurve:"continuous", gap:6,boxShadow:t===dark?"0 4px 12px #00000038":"0 2px 5px #15281c0c"}}>
+  if (mine) return <>{clock}<View style={{alignItems:"flex-end",marginTop:12,marginBottom:20}}>
+    <View style={{...continuous, maxWidth:"86%", backgroundColor:t.bubble, paddingVertical:10, paddingHorizontal:16,
+      borderRadius:20, gap:6}}>
       {message.textSelection && !inline && <Quote reference={message.textSelection} compact/>}
       {message.files?.map(name => <View key={name} style={{flexDirection:"row", gap:7, alignItems:"center", paddingVertical:3}}>
         <Paperclip size={15} color={t.accentInk} />
@@ -137,7 +136,7 @@ export const Bubble = memo(function Bubble(props:Props) {
     {!!error && <Label tone="red" size={14} style={{marginTop:8}}>{error}</Label>}
     {ask && range?.text.trim() && !message.active ?
       <View style={{marginTop:10}}><PassageActions ask={(mode,origin)=>{ask({...source,highlight:range},mode,origin);select(undefined);}}/></View> :
-      !message.active && <View style={{flexDirection:"row",alignItems:"center",marginLeft:-12,marginTop:8}}>
+      !message.active && <View style={{flexDirection:"row",alignItems:"center",marginLeft:-14,marginTop:4}}>
       {!!message.text && <Press label="Copy response" onPress={copyMessage} style={action}>
         {copied ? <CheckCheck size={16} color={t.accent} /> : <Copy size={16} color={t.muted} strokeWidth={1.65}/>}
       </Press>}
@@ -155,7 +154,7 @@ export const Bubble = memo(function Bubble(props:Props) {
       {retry && message.canRegenerate && <Press style={action} label="Regenerate response" onPress={retry}>
         <RotateCw size={16} color={t.muted} strokeWidth={1.65}/>
       </Press>}
-      {!!message.model && <Label tone="muted" size={12} style={{flexShrink:1,marginLeft:6}} numberOfLines={1}>{message.model}</Label>}
+      {!!message.model && <Label tone="muted" size={13} style={{flexShrink:1,marginLeft:6}} numberOfLines={1}>{message.model}</Label>}
     </View>}
   </View></>;
 });

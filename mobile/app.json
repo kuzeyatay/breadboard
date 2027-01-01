@@ -2,13 +2,13 @@
   "expo": {
     "name": "Breadboard",
     "slug": "breadboard-mobile",
-    "version": "0.5.0",
+    "version": "0.6.0",
     "scheme": "breadboard-mobile",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "buildNumber": "5",
+      "buildNumber": "6",
       "bundleIdentifier": "com.kuzeyatay.breadboard.mobile",
       "infoPlist": {
         "NSCameraUsageDescription": "Scan your computer’s pairing code or use the camera on websites you allow.",
@@ -19,7 +19,7 @@
     },
     "android": {
       "package": "com.kuzeyatay.breadboard.mobile",
-      "versionCode": 5,
+      "versionCode": 6,
       "allowBackup": false,
       "permissions": ["android.permission.MODIFY_AUDIO_SETTINGS"],
       "adaptiveIcon": { "foregroundImage": "./assets/foreground.png", "monochromeImage": "./assets/foreground.png", "backgroundColor": "#faf7ef" },
@@ -32,7 +32,7 @@
         "imageWidth": 88,
         "resizeMode": "contain",
         "backgroundColor": "#faf7ef",
-        "dark": { "image": "./assets/splash-dark.png", "backgroundColor": "#181d1a" }
+        "dark": { "image": "./assets/splash-dark.png", "backgroundColor": "#0f1210" }
       }],
       ["expo-camera", { "barcodeScannerEnabled": true, "recordAudioAndroid": true, "microphonePermission": "Use the microphone for recording or calls on websites you allow.", "cameraPermission": "Scan your computer’s pairing code or use the camera on websites you allow." }],
       ["expo-notifications", { "defaultChannel": "breadboard", "color": "#4f6f68", "icon": "./assets/foreground.png" }],

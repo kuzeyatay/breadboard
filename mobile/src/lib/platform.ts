@@ -56,6 +56,23 @@ export async function saveConnection(value: Connection | null) {
   clearExports();
   if (value) await SecureStore.setItemAsync(key, JSON.stringify(value), config);
 }
+/** The computer moved: keep everything saved on this phone and note only the new address. */
+export async function moveConnection(value: Connection) {
+  if ((await loadConnection())?.device.id === value.device.id) await SecureStore.setItemAsync(key, JSON.stringify(value), config);
+}
+const openLink = (url: string) => /^breadboard-mobile:\/\/open\?ref=([a-f0-9-]{36})$/.exec(url)?.[1];
+/** A tap on an alert in the notification app returns here with its reference. */
+export function watchAlerts(open: (ref: string) => void) {
+  let last = "";
+  const take = (url: string | null) => {
+    const ref = url && openLink(url);
+    if (ref && ref !== last) { last = ref; open(ref); }
+  };
+  void Linking.getInitialURL().then(take).catch(() => {});
+  const handle = Linking.addEventListener("url", ({ url }) => take(url));
+  return () => handle.remove();
+}
+export function openExternal(url: string) { return Linking.openURL(url); }
 export async function initialLink() {
   clearExports();
   const link = await Linking.getInitialURL();

@@ -26,10 +26,10 @@ export function WelcomeRouteScreen({ connect, busy, error }: {
         {scan ? <Scanner close={() => setScan(false)} connect={connect} /> : <>
           <View style={{ gap: 13 }}>
             <Label accessibilityRole="header" size={30} title tone="heading">Pair this device</Label>
-            <Label size={17} tone="dim" style={{ lineHeight: 25 }}>On your computer, choose{" "}
+            <Label size={17} style={{ lineHeight: 25 }}>On your computer, choose{" "}
               <Label size={17} bold>Show pairing code</Label> in Breadboard’s Mobile access window.
             </Label>
-            <Label size={16} tone="dim">{scanner ? "Scan the code here to connect to your signed-in account." :
+            <Label size={16}>{scanner ? "Scan it once. This device stays linked until you disconnect it." :
               "Paste the link below to connect to your signed-in account."}</Label>
           </View>
           <Notice text={error} />

@@ -15,7 +15,7 @@ export function Quote({reference,remove,compact=false}:{reference:Passage;remove
   const preview=reference.quote.replace(/^#{1,6}\s+/gm,"").replace(/\*\*([^\n]+?)\*\*/g,"$1")
     .replace(/^[-*] /gm,"• ");
   const quote=<View style={{paddingHorizontal:11,paddingVertical:6,borderLeftWidth:2,borderLeftColor:t.amber,gap:4}}>
-    {!!source && <Label size={12} bold tone="dim" numberOfLines={1}>{source}</Label>}
+    {!!source && <Label size={13} bold tone="dim" numberOfLines={1}>{source}</Label>}
     {(!compact && expanded) || (math && reference.quote.length<=130) ?
       <Markdown chat compact text={reference.quote}/> :
       <Label size={14} style={{lineHeight:20}} tone="heading" numberOfLines={3}>{preview}</Label>}

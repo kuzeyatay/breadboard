@@ -13,7 +13,7 @@ import { Quote } from "../components/Passage";
 import { partitionConversation, type SideThread } from "../lib/passages";
 import { webTarget } from "../lib/web-target";
 import { useResource, useScreenFocus, useSession } from "../lib/session";
-import { bodyFont, dark, useTheme } from "../lib/theme";
+import { bodyFont, continuous, dark, lift, useTheme } from "../lib/theme";
 import { displayName, linkedPage, related } from "../lib/library";
 import { uuid } from "../lib/platform";
 import { ClientError, problem } from "../lib/client";
@@ -235,8 +235,8 @@ export function ChatScreen({ id: original, bot:initialBot, garden, file, coding,
     thread.refresh();
   },[client,id,thread.refresh,starred,back]);
   const controls = {width:44,height:44,alignItems:"center",justifyContent:"center"} as const;
-  const disc = {width:38,height:38,alignItems:"center",justifyContent:"center",borderRadius:19,backgroundColor:t.composer,
-    boxShadow:t === dark ? "0 2px 7px #00000060, 0 -1px 3px #ffffff0c" : "0 2px 5px #201d1220"} as const;
+  // One calm field: the tools are plain glyphs, only Send is a filled shape.
+  const disc = {width:36,height:36,alignItems:"center",justifyContent:"center",borderRadius:18} as const;
   const folder = repository?.name;
   const latest = messages.at(-1);
   const responding = (!!inFlight || latest?.role === "user") && !error && !active &&
@@ -336,11 +336,13 @@ export function ChatScreen({ id: original, bot:initialBot, garden, file, coding,
           setText(inFlight.text); setInFlight(undefined); setError("");
         }} />}
       </ScrollView>
-      {jump && !before && !starred && <View style={{ alignSelf: "center", marginTop: -50, marginBottom: 6 }}>
+      {jump && !before && !starred && <View style={[{ alignSelf: "center", marginTop: -50, marginBottom: 6, borderRadius: 22 },
+        // UIKit draws its own glass disc. Elsewhere the arrow needs a surface to stay legible over the answer.
+        Platform.OS === "ios" ? null : { backgroundColor: t.composer, borderWidth: 1, borderColor: t.line, ...lift(t, "0 2px 8px #25372618") }]}>
         <Round label="Latest message" icon={ArrowDown} onPress={bottom} />
       </View>}
       {!!pending && !starred && <Button kind="secondary" title="Bread needs your input" icon={ListChecks} onPress={() => open({ screen: "tasks" })} />}
-      <View testID="chat-composer" style={{ paddingHorizontal: 9, paddingTop: 4,
+      <View testID="chat-composer" style={{ paddingHorizontal: 12, paddingTop: 4,
         paddingBottom: keyboard ? 7 : Math.max(12, insets.bottom + (Platform.OS === "android" ? 10 : 0)) }}>
         {starred ? <Button kind="secondary" title="Open chat" onPress={() => {
           nearBottom.current = true;
@@ -352,8 +354,8 @@ export function ChatScreen({ id: original, bot:initialBot, garden, file, coding,
         </View> : client.writable ? <>
           {mention && team.data && <BotMentions bots={team.data.bots} query={mention.query}
             pick={insertMention} dismiss={()=>hideMention(true)}/>}
-          {(menu === "actions" || menu === "add") && <GlassSurface radius={14} fallbackColor={t.composer}
-            style={{paddingHorizontal:15,paddingVertical:6,marginBottom:9,marginHorizontal:4, borderColor:t.strong}}>
+          {(menu === "actions" || menu === "add") && <GlassSurface radius={18} fallbackColor={t.composer}
+            style={{...continuous,paddingHorizontal:16,paddingVertical:6,marginBottom:8, borderColor:t.line}}>
             {menu === "add" && !code && <>
               <Label size={13} tone="muted" bold style={{marginTop:7}}>Add</Label>
               {home?.bots && <Row title="Mention a bot" icon={<AtSign size={18} color={t.dim}/>} onPress={()=>insertMention()}/>}
@@ -372,14 +374,14 @@ export function ChatScreen({ id: original, bot:initialBot, garden, file, coding,
               <Row title="Super Agent" icon={<Sparkles size={18} color={t.dim} />} last={!canCode}
                 end={superAgent?<Check size={18} color={t.accent}/>:<View/>}
                 onPress={()=>{setCode(""); setConfirm(false); setSuperAgent(!superAgent); close();}} />
-              {canCode && <Row title="T3 Code" detail={repository.name} icon={<Code2 size={18} color={t.dim}/>}
+              {canCode && <Row title="Bread Code" detail={repository.name} icon={<Code2 size={18} color={t.dim}/>}
                 end={code?<Check size={18} color={t.accent}/>:<View/>} last
                 onPress={()=>{setCode(code?"":"Plan");setSuperAgent(false);setConfirm(false);close();}} />}
             </>}
           </GlassSurface>}
-          <View style={{borderRadius:29,boxShadow:t===dark ? "0 4px 18px #00000064, 0 -1px 14px #dbeede08" : "0 3px 12px #25372618"}}>
-          <GlassSurface radius={29} fallbackColor={t.composer} tintColor={t === dark ? "#21282380" : "#ffffff45"}
-            style={{padding:5,borderWidth:1,borderColor:t===dark ? "#3c4942":t.line}}>
+          <View style={{borderRadius:27,...lift(t,"0 3px 12px #25372618")}}>
+          <GlassSurface radius={27} fallbackColor={t.composer} tintColor={t === dark ? t.composer+"80" : "#ffffff45"}
+            style={{padding:5,borderWidth:1,borderColor:t.line}}>
             {passage && !inFlight && <View style={{marginLeft:9,marginTop:5,marginRight:4}}>
               <Quote compact reference={passage} remove={()=>attach(undefined)}/>
             </View>}
@@ -389,13 +391,13 @@ export function ChatScreen({ id: original, bot:initialBot, garden, file, coding,
             </View>}
             {!!code && <View style={{ paddingHorizontal: 11,paddingBottom:4 }}>
               <View style={{flexDirection:"row",alignItems:"center",gap:7}}><Code2 size={17} color={t.sage}/>
-                <Label size={14} bold style={{flex:1}}>T3 Code</Label>
-                <Round bare icon={X} label="Close T3 Code" disabled={!editable} onPress={()=>{setCode("");setConfirm(false);}}/>
+                <Label size={14} bold style={{flex:1}}>Bread Code</Label>
+                <Round bare icon={X} label="Close Bread Code" disabled={!editable} onPress={()=>{setCode("");setConfirm(false);}}/>
               </View>
               <Segments options={["Plan", "Review", "Implement"]} selected={code}
                 onChange={choice => { setCode(choice); setConfirm(false); }} />
               <Label size={14} tone={code === "Implement" ? "amber" : "dim"} style={{ marginHorizontal: 5 }}>
-                {code === "Implement" ? "T3 Code can modify" : "Read-only task in"} {repository?.name}’s connected repository.
+                {code === "Implement" ? "Bread Code can modify" : "Read-only task in"} {repository?.name}’s connected repository.
               </Label>
             </View>}
             {attached && <ScrollView ref={fileStrip} horizontal showsHorizontalScrollIndicator={false}
@@ -414,7 +416,7 @@ export function ChatScreen({ id: original, bot:initialBot, garden, file, coding,
               </View>)}
             </ScrollView>}
             <View style={{minHeight:44,justifyContent:"center"}}>
-              <TextInput ref={input} accessibilityLabel={code ? "Message T3 Code" : "Message "+(bot?.name || "Bread")} multiline editable={editable} value={text}
+              <TextInput ref={input} accessibilityLabel={code ? "Message Bread Code" : "Message "+(bot?.name || "Bread")} multiline editable={editable} value={text}
                 onFocus={close}
                 onSelectionChange={({nativeEvent:e})=>point(e.selection.end)}
                 onContentSizeChange={Platform.OS==="web"?undefined:({nativeEvent:e})=>setHeight(Math.min(152,Math.max(44,Math.ceil(e.contentSize.height))))}
@@ -427,11 +429,11 @@ export function ChatScreen({ id: original, bot:initialBot, garden, file, coding,
               <View style={{position:"absolute",left:0,bottom:0,flexDirection:"row",alignItems:"center"}}>
                 {!passage && (!compact || code) && <Press label={menu==="actions"?"Close capabilities":"Use a capability"} disabled={!editable}
                   onPress={()=>show("actions")} style={controls}>
-                  <View style={disc}>{menu==="actions"?<X size={17} color={t.ink}/>:<Label size={20} tone="heading">/</Label>}</View>
+                  <View style={disc}>{menu==="actions"?<X size={18} color={t.ink}/>:<Label size={20} tone="dim">/</Label>}</View>
                 </Press>}
                 {!code && <Press label={menu==="add"?"Close additions":"Add to chat"} disabled={!editable}
                   onPress={()=>show("add")} style={controls}>
-                  <View style={disc}>{menu==="add"?<X size={17} color={t.ink}/>:<Plus size={19} strokeWidth={1.7} color={t.ink}/>}</View>
+                  <View style={disc}>{menu==="add"?<X size={18} color={t.ink}/>:<Plus size={21} strokeWidth={1.7} color={t.dim}/>}</View>
                 </Press>}
               </View>
               <View style={{position:"absolute",bottom:0,right:0,flexDirection:"row",alignItems:"center",gap:2}}>
@@ -439,14 +441,13 @@ export function ChatScreen({ id: original, bot:initialBot, garden, file, coding,
                   style={{height:44,justifyContent:"center"}}>
                   <View style={[disc,{width:pillWidth,paddingHorizontal:7,
                       flexDirection:"row",gap:4}]}>
-                    <Label size={14} maxFontSizeMultiplier={1.05} numberOfLines={1} tone="heading" style={{flexShrink:1}}>{selection.caption}</Label>
+                    <Label size={14} maxFontSizeMultiplier={1.05} numberOfLines={1} tone="dim" style={{flexShrink:1}}>{selection.caption}</Label>
                     <ChevronDown size={13} color={t.muted}/>
                   </View>
                 </Press>}
                 <Press label={working ? "Stop response" : confirm ? "Cancel coding task" : "Send message"}
                   disabled={working?stopping:!canSend} onPress={()=>working ? void stop() : confirm ? setConfirm(false) : void send()} style={controls}>
-                  <View style={[disc,{borderWidth:1.5,borderColor:t===dark?"#d3dce4":t.strong,
-                    backgroundColor:working || canSend ? t.heading : t.composer}]}>
+                  <View style={[disc,{backgroundColor:working || canSend ? t.heading : t.selected}]}>
                     {working ? <Square size={13} fill={t.page} color={t.page}/> : confirm ? <X size={17} color={t.page}/> :
                       <ArrowUp size={19} strokeWidth={2} color={canSend?t.page:t.muted}/>}
                   </View>

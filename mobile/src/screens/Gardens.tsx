@@ -201,8 +201,8 @@ export function NewNote({ garden, folder, editing }: { garden: Garden; folder?: 
   return <Page loading={saving}>
     <Top title={editing ? title : "New note"} back={() => !saving && (dirty ? setConfirm(true) : close())}
       detail={folder || garden.name}
-      right={<Button compact title="Save" disabled={saving || !dirty || !title.trim() || !content.trim()} onPress={create} />} />
-    <KeyboardAvoidingView style={{ flex: 1, paddingHorizontal: 20 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      right={<View style={{ marginRight: 9 }}><Button compact title="Save" disabled={saving || !dirty || !title.trim() || !content.trim()} onPress={create} /></View>} />
+    <KeyboardAvoidingView style={{ flex: 1, paddingHorizontal: 18 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <Notice text={error} />
       {!!error && <Button compact title={copied ? "Draft copied" : "Copy draft"} kind="secondary" icon={Copy}
         onPress={() => void copy(content).then(() => setCopied(true), () => setError("Select the note text to copy your draft."))} />}
@@ -214,7 +214,7 @@ export function NewNote({ garden, folder, editing }: { garden: Garden; folder?: 
       {!editing && <TextInput accessibilityLabel="Note title" value={title} onChangeText={setTitle} maxLength={160}
         style={{ fontSize: 26, color: t.heading, fontFamily: headingFont, letterSpacing: -1, paddingVertical: 16 }} placeholder="Title" placeholderTextColor={t.muted} />}
       <TextInput accessibilityLabel="Note content" value={content} onChangeText={value => { setContent(value); setCopied(false); }} multiline maxLength={100000}
-        textAlignVertical="top" style={{ flex: 1, fontSize: 18, fontFamily: bodyFont, lineHeight: 27, color: t.ink, paddingBottom: 24 }}
+        textAlignVertical="top" style={{ flex: 1, fontSize: 17, fontFamily: bodyFont, lineHeight: 26, color: t.ink, paddingTop: editing ? 14 : 0, paddingBottom: 24 }}
         placeholder="Write a note in Markdown…" placeholderTextColor={t.muted} />
     </KeyboardAvoidingView>
   </Page>;

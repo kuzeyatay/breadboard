@@ -33,10 +33,11 @@ export function Settings() {
         onChange={theme => { if (theme === "Dark" || theme === "Light" || theme === "System") updateAppearance({ theme }); }} />
       <Row title="Broski" detail="Show Broski in place of the thinking orb." last
         end={<Switch accessibilityLabel="Broski" value={appearance.broski} onValueChange={broski => updateAppearance({ broski })}
-          {...(Platform.OS==="web" ? {activeThumbColor:t.heading,activeTrackColor:t.sage,thumbColor:t.heading} : {})} trackColor={{ true: t.sage, false: t.line }} />} />
+          {...(Platform.OS==="web" ? {activeThumbColor:t.heading,activeTrackColor:t.sage,thumbColor:t.heading} : {})} trackColor={{ true: t.sage, false: t.strong }} />} />
       <Heading title="This device" />
       <Row title={device.name} icon={<Fingerprint color={t.accent} size={23} />}
-        detail={(device.remembered ? "Remembered until " : "Paired until ") + new Date(device.expiresAt).toLocaleDateString() +
+        detail={device.linked ? "Linked to your computer until you disconnect" :
+          (device.remembered ? "Remembered until " : "Paired until ") + new Date(device.expiresAt).toLocaleDateString() +
           (device.remembered ? " or desktop sign-out" : " or until sharing stops")} />
       <Row title={client.writable ? "Read and control" : "Read only"} icon={<ShieldCheck color={t.accent} size={23} />}
         detail={client.writable ? "You can send messages, add files and review requests." : "Pair again with control access to make changes."} />

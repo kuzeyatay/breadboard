@@ -3,7 +3,7 @@ import { BackHandler, Platform, StatusBar, View } from "react-native";
 import { SafeAreaProvider, initialWindowMetrics } from "react-native-safe-area-context";
 import type { Connection, Home, Route, Tab, Tasks } from "./types";
 import { Client, pair, problem } from "./lib/client";
-import { browserOrigin, initialLink, launchId, loadConnection, watchLinks } from "./lib/platform";
+import { browserOrigin, initialLink, launchId, loadConnection, watchAlerts, watchLinks } from "./lib/platform";
 import { parsePairingUrl } from "./features/connection/pairing";
 import { changeConnection, savedItems } from "./lib/reading-list";
 import { useAppForeground } from "./lib/appState";
@@ -107,7 +107,7 @@ function Workspace({ connection, forget }: { connection: Connection; forget: (re
   useEffect(()=>{
     let disposed=false;
     const renew=()=>{void refreshPush(client).catch(()=>{});};
-    const listen=observeNotifications(ref=>{
+    const show=(ref:string)=>{
       void client.send<{screen:string;id?:string}>("notifications",{action:"open",ref}).then(target=>{
         if(disposed || !live.current || guard.current)return;
         const screen=target.screen;
@@ -117,8 +117,10 @@ function Workspace({ connection, forget }: { connection: Connection; forget: (re
         if(web)history.pushState({breadboardDepth:(history.state?.breadboardDepth || 0)+1},"");
         setStack(routes=>[...routes,next]);
       }).catch(()=>{});
-    },renew);
-    return ()=>{ disposed=true;listen(); };
+    };
+    const listen=observeNotifications(show,renew);
+    const alerts=watchAlerts(show);
+    return ()=>{ disposed=true;listen();alerts(); };
   },[client]);
   useEffect(()=>{
     if(foreground)void refreshPush(client).catch(()=>{});

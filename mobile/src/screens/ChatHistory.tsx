@@ -110,7 +110,7 @@ export function Chats({ garden, detail = false, showAll = false }: {
       style={{flex:1}} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets
       contentInsetAdjustmentBehavior="never" showsVerticalScrollIndicator={false}
       initialNumToRender={14} maxToRenderPerBatch={15} windowSize={6} removeClippedSubviews={false}
-      contentContainerStyle={{paddingHorizontal:20, paddingBottom:insets.bottom + (!detail && Platform.OS === "ios" ? 92 : 28)}}
+      contentContainerStyle={{paddingHorizontal:18, paddingBottom:insets.bottom + (!detail && Platform.OS === "ios" ? 92 : 28)}}
       refreshing={loading && !!chats && !q} onRefresh={reload}
       ListEmptyComponent={loading || error || !chats ? undefined :
         <Empty title={q.trim() ? "No matching chats" : "No saved chats"} icon={q.trim() ? Search : MessagesSquare}
@@ -138,7 +138,7 @@ export function StarredMessages({garden}: {garden?:Garden}) {
     </View>
     <FlatList data={items} keyExtractor={row => row.id} style={{flex:1}}
       keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets keyboardDismissMode="on-drag"
-      contentContainerStyle={{paddingHorizontal:20, paddingBottom:24+insets.bottom}}
+      contentContainerStyle={{paddingHorizontal:18, paddingBottom:24+insets.bottom}}
       refreshing={loading} onRefresh={refresh} renderItem={({item}) => {
         const context = gardens.get(item.garden ?? "");
         const title = item.title?.trim() || "New chat";

@@ -1,4 +1,4 @@
-import { Pressable, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Folder, House, LayoutGrid, MessagesSquare, Settings } from "lucide-react-native";
 import { bodyFont, semibold, useTheme } from "../../../lib/theme";
@@ -11,7 +11,7 @@ export function WorkspaceNativeTabs({ selected, hidden, select, children }: Work
   const insets = useSafeAreaInsets();
   return <View style={{ flex: 1 }}>
     {children(selected)}
-    {!hidden && <View accessibilityRole="tablist" style={{ flexDirection: "row", borderTopWidth: 1, borderColor: t.line,
+    {!hidden && <View accessibilityRole="tablist" style={{ flexDirection: "row", borderTopWidth: StyleSheet.hairlineWidth, borderColor: t.line,
       backgroundColor: t.page, paddingBottom: insets.bottom, paddingHorizontal: Math.max(6, insets.left, insets.right) }}>
       {tabs.map(tab => {
         const Icon = icons[tab];

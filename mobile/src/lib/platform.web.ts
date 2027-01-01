@@ -44,6 +44,10 @@ export async function saveConnection(value: Connection | null) {
   if (value && installedWebApp) await writePrivate(savedPair,new TextEncoder().encode(JSON.stringify(value)));
   else if (value) connectionStore.setItem(key, JSON.stringify(value));
 }
+// A browser client lives at the computer's address, so it cannot follow a move.
+export async function moveConnection(_value: Connection) {}
+export function watchAlerts(_open: (ref: string) => void) { return () => {}; }
+export function openExternal(url: string) { window.open(url, "_blank", "noopener"); return Promise.resolve(); }
 export async function initialLink() {
   if (!/^#(?:token|link)=/.test(location.hash)) return installedWebApp ? takeInstall() : null;
   const url = location.href;
